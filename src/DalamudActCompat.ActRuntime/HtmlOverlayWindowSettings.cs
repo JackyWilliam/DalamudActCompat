@@ -53,6 +53,13 @@ public sealed class HtmlOverlayWindowSettings
 
     public string SourceUrl { get; set; } = string.Empty;
 
+    // A template page keeps the player's own setup (Skyline's colours, Kagerou's columns) in
+    // browser storage, and that storage belongs to the site the page was loaded from. So an
+    // overlay never changes site once it has been used: overlays saved before this flag
+    // existed stay on IINACT's plaintext proxy, and only newly added ones get the overlay's
+    // own https site, where it has one that works (SelfHostedActRuntime.CanLoadOfficialPage).
+    public bool UseOfficialTemplatePage { get; set; }
+
     public OverlayConnectionMode ConnectionMode { get; set; } = OverlayConnectionMode.Auto;
 
     public OverlayConnectionMode? DetectedConnectionMode { get; set; }
@@ -72,6 +79,21 @@ public sealed class HtmlOverlayWindowSettings
     public int? Width { get; set; }
 
     public int? Height { get; set; }
+
+    // Decides, the first time a template overlay is shown, which site it loads from, and
+    // returns that choice from then on. "Used" has to be read from the saved state because
+    // settings are created on first lookup, so an entry existing says nothing by itself.
+    internal bool ClaimTemplatePageSource()
+    {
+        var used = HasBeenOpened || OpenOnStartup ||
+                   Left is not null || Top is not null || Width is not null || Height is not null;
+        if (!used)
+        {
+            UseOfficialTemplatePage = true;
+        }
+
+        return UseOfficialTemplatePage;
+    }
 
     public void SetEditing(bool editing)
     {
@@ -126,6 +148,7 @@ public sealed class HtmlOverlayWindowSettings
         ZoomFactor = 1.0f;
         DisplayName = string.Empty;
         SourceUrl = string.Empty;
+        UseOfficialTemplatePage = false;
         ConnectionMode = OverlayConnectionMode.Auto;
         DetectedConnectionMode = null;
         ConnectionState = OverlayConnectionState.None;

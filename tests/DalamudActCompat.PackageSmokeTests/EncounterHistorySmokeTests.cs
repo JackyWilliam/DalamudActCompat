@@ -5,6 +5,7 @@ using DalamudActCompat.Core.State;
 using DalamudActCompat.Encounters;
 using DalamudActCompat.Infrastructure.Logging;
 using DalamudActCompat.Infrastructure.Storage;
+using DalamudActCompat.Parser;
 using DalamudActCompat.Plugin;
 
 // History keeps duties and open-world fights apart: separate allowances in the list and on disk,
@@ -17,8 +18,66 @@ internal static class EncounterHistorySmokeTests
     {
         SeparateAllowances();
         RowsAndFilters();
+        AfterCombatResetRecords();
         await SnapshotsFollowHistoryAsync(testRoot);
-        Console.WriteLine("Encounter history: separate duty/open-world allowances, snapshot files following their entries, open-world run folding and list filters passed.");
+        Console.WriteLine("Encounter history: separate duty/open-world allowances, snapshot files following their entries, open-world run folding, after-combat-reset records and list filters passed.");
+    }
+
+    // Player feedback f381f850: with the after-combat reset on, every open-world fight was listed
+    // under 副本 and 野外 stayed empty, because those records list their fights like a duty folder.
+    private static void AfterCombatResetRecords()
+    {
+        // Both records come from the classes that really save them, so a change to what either
+        // one saves fails here instead of in a player's list.
+        var session = ResetSession(40, fights: 2);
+        Check(session.SegmentRecords.Count == 2 && EncounterHistoryRules.IsOpenWorld(session),
+            "An open-world record saved under the after-combat reset was filed as a duty.");
+        var duty = new DutyEncounterFolderAccumulator().Add(ResetSession(0));
+        Check(duty.SegmentRecords.Count == 1 && !EncounterHistoryRules.IsOpenWorld(duty),
+            "A duty folder was filed as an open-world fight.");
+
+        var later = ResetSession(50);
+        var plain = Fight(55);
+        IReadOnlyList<Encounter> history = [plain, later, session, duty];
+        var kept = EncounterHistoryRules.Retain(history, 1);
+        Check(kept.Count == 2 && ReferenceEquals(kept[0], plain) && ReferenceEquals(kept[1], duty),
+            "After-combat-reset records still use up the duty allowance.");
+
+        var all = EncounterHistoryRules.BuildRows(history, HistoryFilter.All);
+        Check(all.Count == 2 && all[0].IsOpenWorldRun && !all[1].OpenWorld && ReferenceEquals(all[1].Entry, duty),
+            $"Expected one folder of open-world fights and one duty, got {all.Count} rows.");
+        var listed = all[0].Entry.SegmentRecords;
+        Check(listed.Select(static fight => fight.Id).SequenceEqual(
+                  new[] { session.SegmentRecords[0].Id, session.SegmentRecords[1].Id, later.SegmentRecords[0].Id, plain.Id }) &&
+              listed.All(static fight => fight.SegmentRecords.Count == 0),
+            "The folder must list the fights themselves, oldest first, not the records that grouped them.");
+        Check(EncounterHistoryRules.BuildRows(history, HistoryFilter.Duty).Single().Entry.Id == duty.Id &&
+              EncounterHistoryRules.BuildRows(history, HistoryFilter.OpenWorld).Single().Entry.Id == all[0].Entry.Id,
+            "The filters did not separate after-combat-reset records from duties.");
+
+        // On its own the saved record is already a folder of its fights and is shown as it is.
+        var lone = EncounterHistoryRules.BuildRows([session], HistoryFilter.OpenWorld).Single();
+        Check(lone.IsOpenWorldRun && ReferenceEquals(lone.Entry, session),
+            "A single after-combat-reset record was not shown as a folder of open-world fights.");
+    }
+
+    // What the after-combat reset saves outside a duty: the fights of one countdown as a single
+    // record. Real fights always have a combatant; the totals are what tells the record from a
+    // duty folder.
+    private static Encounter ResetSession(int minute, int fights = 1)
+    {
+        var accumulator = new DutyEncounterAccumulator();
+        var end = At;
+        for (var index = 0; index < fights; index++)
+        {
+            var fight = Fight(minute + index) with
+            {
+                Combatants = [new Combatant("10000001", "Local Player", "Sam", true, 1000, 0, 0)],
+            };
+            end = fight.EndTime!.Value;
+            accumulator.Update(fight, finished: true, end);
+        }
+        return accumulator.Complete(end)!;
     }
 
     private static void SeparateAllowances()

@@ -167,6 +167,20 @@ try
         await OverlayLocalOnlyHandlerSmokeTests.RunAsync();
         return 0;
     }
+    if (args.Contains("--overlay-dialog-live-only", StringComparer.Ordinal))
+    {
+        await OverlayCompatibilitySmokeTests.RunLiveAsync(testRoot,
+            Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Release",
+                "net10.0-windows", "win-x64", "WebView2Loader.dll"));
+        return 0;
+    }
+    if (args.Contains("--feedback-1013-only", StringComparer.Ordinal))
+    {
+        // The two fixes of 1.0.1.3 (feedback f381f850 and a50f567d), without the full suite.
+        await EncounterHistorySmokeTests.RunAsync(testRoot);
+        await OverlayCompatibilitySmokeTests.RunAsync(FindProjectRoot());
+        return 0;
+    }
     if (args.Contains("--diagnostic-report-only", StringComparer.Ordinal))
     {
         ValidateDiagnosticReport(testRoot);
@@ -476,6 +490,7 @@ try
     await ValidateEncounterShutdownFlushAsync(testRoot);
     await ValidateEncounterRetentionAsync(testRoot);
     await EncounterHistorySmokeTests.RunAsync(testRoot);
+    await OverlayCompatibilitySmokeTests.RunAsync(FindProjectRoot());
     await ValidateAtomicEncounterStateUpdatesAsync();
     await ValidateFactoryResetRollbackAsync(testRoot);
     await ValidatePortableConfigurationArchiveAsync(testRoot);
@@ -11158,6 +11173,84 @@ static void ValidateHtmlOverlayDefaults()
             .Where(static template => template.IsCactbot)
             .All(template => SelfHostedActRuntime.IsCactbotOverlayName(template.Name)),
         "Overlay templates lost their Cactbot classification.");
+
+    // 1.0.1.3: IINACT's proxy began serving Skyline's scripts in an encoding browsers refuse
+    // over plain http, so the template opened blank. New overlays load the page from its own
+    // https site; saved ones must not move, because the page's settings stay with the site.
+    var loopbackSocket = new Uri("ws://127.0.0.1:10501/ws");
+    var skylineOfficial = SelfHostedActRuntime.ProbeTemplatePageUri("Skyline", loopbackSocket, officialPage: true);
+    var nextUiOfficial = SelfHostedActRuntime.ProbeTemplatePageUri("NextUI", loopbackSocket, officialPage: true);
+    var skylineSaved = SelfHostedActRuntime.ProbeTemplatePageUri("Skyline", loopbackSocket, officialPage: false);
+    var skylineRemoteSocket = SelfHostedActRuntime.ProbeTemplatePageUri(
+        "Skyline",
+        new Uri("ws://192.168.1.20:10501/ws"),
+        officialPage: true);
+    Assert(
+        skylineOfficial.AbsoluteUri.StartsWith("https://skyline.dsrkafuu.net/", StringComparison.Ordinal) &&
+        skylineOfficial.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal) &&
+        nextUiOfficial.AbsoluteUri.StartsWith("https://kaminaris.github.io/Next-UI/", StringComparison.Ordinal) &&
+        nextUiOfficial.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal),
+        "A newly added OVERLAY_WS template overlay did not load from the overlay's own https site with its WebSocket parameter.");
+    // Ikegami is blank through the proxy for the same reason as Skyline. Horizoverlay appends
+    // "MiniParse" straight onto HOST_PORT, so the address has to end in a slash.
+    var hostPortOfficial = new[] { "Horizoverlay", "Ikegami", "Kagerou", "MopiMopi" }
+        .Select(name => SelfHostedActRuntime.ProbeTemplatePageUri(name, loopbackSocket, officialPage: true))
+        .ToArray();
+    Assert(
+        hostPortOfficial.All(static uri => uri.Scheme == Uri.UriSchemeHttps &&
+                                           uri.Host != "proxy.iinact.com" &&
+                                           uri.AbsoluteUri.Contains("HOST_PORT=ws://127.0.0.1:10501/&", StringComparison.Ordinal)) &&
+        hostPortOfficial.Single(static uri => uri.Host == "bsides.github.io").AbsolutePath == "/horizoverlay/",
+        "A newly added HOST_PORT template overlay did not load from its own https site with a slash-terminated address.");
+    // Ember's own site opens no socket from HOST_PORT; only the proxy's adapted copy connects.
+    Assert(
+        new[] { "Ember Overlay", "Ember Spell Timers" }
+            .Select(name => SelfHostedActRuntime.ProbeTemplatePageUri(name, loopbackSocket, officialPage: true))
+            .All(static uri => uri.Host == "proxy.iinact.com" &&
+                               uri.AbsoluteUri.Contains("HOST_PORT=ws://127.0.0.1:10501/&", StringComparison.Ordinal)),
+        "An Ember template overlay left the proxy, whose adapted copy is the only one that connects.");
+    var horizoverlaySaved = SelfHostedActRuntime.ProbeTemplatePageUri("Horizoverlay", loopbackSocket, officialPage: false);
+    Assert(
+        horizoverlaySaved.AbsoluteUri ==
+        "http://proxy.iinact.com/overlay/horizoverlay/?HOST_PORT=ws://127.0.0.1:10501/&",
+        "A saved Horizoverlay overlay did not keep the proxy page or did not get a slash-terminated address.");
+    Assert(
+        skylineSaved.AbsoluteUri.StartsWith("http://proxy.iinact.com/overlay/skyline/", StringComparison.Ordinal) &&
+        skylineSaved.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal),
+        "A template overlay saved before 1.0.1.3 changed site, which would hide the page settings stored on the old one.");
+    Assert(
+        skylineRemoteSocket.Host == "proxy.iinact.com",
+        "An https template page was paired with a ws:// socket on another machine, which browsers block.");
+
+    var addedTemplateOverlay = new HtmlOverlayWindowSettings();
+    Assert(
+        addedTemplateOverlay.ClaimTemplatePageSource() && addedTemplateOverlay.UseOfficialTemplatePage,
+        "A template overlay that was never used did not claim the official page.");
+    addedTemplateOverlay.HasBeenOpened = true;
+    addedTemplateOverlay.OpenOnStartup = true;
+    addedTemplateOverlay.Left = 40;
+    Assert(
+        addedTemplateOverlay.ClaimTemplatePageSource(),
+        "A template overlay left the official page once it had been opened and laid out.");
+    var reloadedTemplateOverlay = Newtonsoft.Json.JsonConvert.DeserializeObject<HtmlOverlayWindowSettings>(
+        Newtonsoft.Json.JsonConvert.SerializeObject(addedTemplateOverlay))!;
+    Assert(
+        reloadedTemplateOverlay.UseOfficialTemplatePage && reloadedTemplateOverlay.ClaimTemplatePageSource(),
+        "The page source of a newly added template overlay was not saved with the configuration.");
+    // What a configuration written by 1.0.1.2 holds for an overlay: no flag at all.
+    var savedTemplateOverlays = new[]
+    {
+        "{\"HasBeenOpened\":true}",
+        "{\"OpenOnStartup\":true}",
+        "{\"Left\":120,\"Top\":80,\"Width\":900,\"Height\":500}",
+    }.Select(static json => Newtonsoft.Json.JsonConvert.DeserializeObject<HtmlOverlayWindowSettings>(json)!).ToArray();
+    Assert(
+        savedTemplateOverlays.All(static saved => !saved.ClaimTemplatePageSource() && !saved.UseOfficialTemplatePage),
+        "A template overlay saved by an earlier version was treated as newly added.");
+    addedTemplateOverlay.ResetRegistration();
+    Assert(
+        !addedTemplateOverlay.UseOfficialTemplatePage,
+        "Resetting an overlay registration kept its page source.");
 
     var localCactbotRoot = Path.Combine(
         Path.GetTempPath(),

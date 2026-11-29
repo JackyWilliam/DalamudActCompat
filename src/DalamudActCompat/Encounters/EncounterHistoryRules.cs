@@ -13,6 +13,8 @@ public enum HistoryFilter
 
 // One row of the 近期战斗 list. Entry is a saved record or, for a run of open-world fights, a
 // folder that exists only for display; its SegmentRecords are the rows shown under it when open.
+// A single open-world record saved under the after-combat reset lists its fights too and is
+// shown as such a folder without being rebuilt.
 internal sealed record HistoryRow(Encounter Entry, bool OpenWorld)
 {
     public bool IsOpenWorldRun => OpenWorld && Entry.SegmentRecords.Count > 0;
@@ -25,10 +27,14 @@ internal static class EncounterHistoryRules
     // so yesterday's practice does not merge with today's.
     internal static readonly TimeSpan OpenWorldRunGap = TimeSpan.FromMinutes(30);
 
-    // A duty (and a large-scale field duty) is always saved as one folder holding its pulls,
-    // so a record saved without children is an open-world fight. This holds for top-level
-    // history entries only: the pulls inside a folder have no children either.
-    internal static bool IsOpenWorld(Encounter entry) => entry.SegmentRecords.Count == 0;
+    // A duty (and a large-scale field duty) is always saved as one folder that only holds its
+    // pulls: the folder has no totals of its own. Everything else is an open-world fight.
+    // Having children is not enough to tell them apart: with 统计重置方式 set to reset after
+    // combat, the open-world fights of one countdown are saved as a single record that carries
+    // their combined totals and lists them, and those records were filed under duties.
+    // This holds for top-level history entries only: the pulls inside a folder are leaves.
+    internal static bool IsOpenWorld(Encounter entry)
+        => entry.SegmentRecords.Count == 0 || entry.Combatants.Count > 0 || entry.ParsedPlayers is { Count: > 0 };
 
     // Duties and open-world fights each keep their own newest "limit" entries. With one shared
     // allowance an evening of FATEs or hunt marks pushed every raid record out of history.
@@ -94,7 +100,11 @@ internal static class EncounterHistoryRules
     private static Encounter BuildRunFolder(List<Encounter> newestFirst)
     {
         // Oldest first, like the pulls of a duty folder, so "record 1" is the first fight.
-        var fights = Enumerable.Reverse(newestFirst).ToArray();
+        // A record saved under the after-combat reset already lists its fights; the folder
+        // shows those, since the list draws one level and a folder inside a folder would hide them.
+        var fights = Enumerable.Reverse(newestFirst)
+            .SelectMany(static entry => entry.SegmentRecords.Count > 0 ? entry.SegmentRecords : [entry])
+            .ToArray();
         var zone = fights.Select(static fight => fight.ZoneName).LastOrDefault(static name => !string.IsNullOrWhiteSpace(name)) ?? string.Empty;
         return new Encounter(
             RunFolderId(fights[0].Id),
