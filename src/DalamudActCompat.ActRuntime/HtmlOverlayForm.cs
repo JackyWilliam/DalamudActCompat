@@ -539,6 +539,8 @@ internal sealed class HtmlOverlayForm : IDisposable
     private Form? form;
     private Form? inputProxy;
     private EditChromeForm? editChrome;
+    // The window standing in for a page's alert / confirm / prompt while it is open.
+    private OverlayScriptDialog? scriptDialog;
     private WebView2? webView;
     private BrowserInputRegion? browserInputRegion;
     private CoreWebView2DevToolsProtocolEventReceiver? consoleEventReceiver;
@@ -1163,6 +1165,9 @@ internal sealed class HtmlOverlayForm : IDisposable
 
     private void DetachWebViewEvents(WebView2? control)
     {
+        // The page a pending question belongs to is going away; closing the window answers
+        // "cancel" while the browser can still take the answer.
+        scriptDialog?.Close();
         if (control is not null)
         {
             control.NavigationCompleted -= OnNavigationCompleted;
@@ -1170,6 +1175,7 @@ internal sealed class HtmlOverlayForm : IDisposable
             {
                 control.CoreWebView2.ProcessFailed -= OnProcessFailed;
                 control.CoreWebView2.WebMessageReceived -= OnBrowserWebMessage;
+                control.CoreWebView2.ScriptDialogOpening -= OnScriptDialogOpening;
             }
         }
 
@@ -1183,6 +1189,122 @@ internal sealed class HtmlOverlayForm : IDisposable
             exceptionEventReceiver.DevToolsProtocolEventReceived -= OnBrowserException;
             exceptionEventReceiver = null;
         }
+    }
+
+    private void OnScriptDialogOpening(object? sender, CoreWebView2ScriptDialogOpeningEventArgs args)
+    {
+        if (args.Kind == CoreWebView2ScriptDialogKind.Beforeunload)
+        {
+            // Nobody can be asked "leave this page?" on an overlay, and reloading or closing
+            // one must not wait for an answer.
+            args.Accept();
+            return;
+        }
+
+        var owner = form;
+        if (disposing || owner is null || owner.IsDisposed)
+        {
+            // Left unanswered, the browser treats the dialog as cancelled.
+            return;
+        }
+
+        var deferral = args.GetDeferral();
+        // WebView2 must not be re-entered from inside its own event, so the window opens on
+        // the next message; the page stays paused until the deferral completes.
+        owner.BeginInvoke(() => ShowScriptDialog(args, deferral));
+    }
+
+    private void ShowScriptDialog(
+        CoreWebView2ScriptDialogOpeningEventArgs args,
+        CoreWebView2Deferral deferral)
+    {
+        OverlayScriptDialog? dialog = null;
+        try
+        {
+            var owner = form;
+            if (disposing || owner is null || owner.IsDisposed)
+            {
+                CompleteScriptDialog(deferral);
+                return;
+            }
+
+            // Two frames of one page can each raise a dialog; the earlier one is cancelled so
+            // a question is never left waiting behind a window that no longer shows.
+            scriptDialog?.Close();
+            var prompt = args.Kind == CoreWebView2ScriptDialogKind.Prompt;
+            dialog = new OverlayScriptDialog(
+                ResolveDisplayTitle(),
+                args.Message,
+                prompt ? args.DefaultText ?? string.Empty : null,
+                cancellable: args.Kind != CoreWebView2ScriptDialogKind.Alert,
+                owner.Bounds,
+                activate: IsPlayerUsingOverlay(owner));
+            var shown = dialog;
+            shown.FormClosed += (_, _) =>
+            {
+                if (ReferenceEquals(scriptDialog, shown))
+                {
+                    scriptDialog = null;
+                }
+
+                try
+                {
+                    if (shown.Accepted)
+                    {
+                        if (prompt)
+                        {
+                            args.ResultText = shown.InputText;
+                        }
+                        args.Accept();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // The browser can be gone by the time the player answers (page reloaded,
+                    // overlay closed); there is then nobody left to tell.
+                    log.Debug($"{title} script dialog answer was not delivered: {ex.Message}");
+                }
+                finally
+                {
+                    CompleteScriptDialog(deferral);
+                }
+            };
+            scriptDialog = shown;
+            shown.Show(owner);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, $"{title} could not show a page dialog; the page receives a cancel.");
+            if (ReferenceEquals(scriptDialog, dialog))
+            {
+                scriptDialog = null;
+            }
+            dialog?.Dispose();
+            CompleteScriptDialog(deferral);
+        }
+    }
+
+    // The page is paused until this runs, so it runs on every path; a second completion or a
+    // browser that is already gone only throws, which changes nothing for the page.
+    private static void CompleteScriptDialog(CoreWebView2Deferral deferral)
+    {
+        try
+        {
+            deferral.Complete();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    // True while the game is not the window being typed into: the player clicked the overlay
+    // (which is what makes a page ask something) or is in the overlay's own window.
+    private bool IsPlayerUsingOverlay(Form owner)
+    {
+        var foreground = GetForegroundWindow();
+        return foreground != 0 &&
+               (foreground == owner.Handle ||
+                inputProxy is { IsDisposed: false, IsHandleCreated: true } proxy && foreground == proxy.Handle);
     }
 
     private void AcquireLoader()
@@ -1385,6 +1507,10 @@ internal sealed class HtmlOverlayForm : IDisposable
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = debugMode;
             core.Settings.IsStatusBarEnabled = false;
+            // The browser's own alert / confirm / prompt windows cannot be used on an overlay;
+            // OverlayScriptDialog says why.
+            core.Settings.AreDefaultScriptDialogsEnabled = false;
+            core.ScriptDialogOpening += OnScriptDialogOpening;
             if (debugMode)
             {
                 try
@@ -2884,6 +3010,9 @@ internal sealed class HtmlOverlayForm : IDisposable
         int width,
         int height,
         uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int virtualKey);

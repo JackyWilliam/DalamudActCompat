@@ -506,7 +506,8 @@ public sealed class Plugin : IDalamudPlugin
             configuration.IsActCapabilityAllowed,
             () => configuration.ParserScope,
             () => Volatile.Read(ref observedPlayerIdentitySnapshot),
-            () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds));
+            () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds),
+            zoneNameLocalizer.LocalizeAsAct);
         actRuntime.ConfigureExternalPluginBridges(
             text => hostSupervisor.RequestTts(text, "game-side-act"),
             (action, payload) => hostSupervisor.InvokePluginAction(

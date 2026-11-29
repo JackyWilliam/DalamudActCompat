@@ -167,6 +167,20 @@ try
         await OverlayLocalOnlyHandlerSmokeTests.RunAsync();
         return 0;
     }
+    if (args.Contains("--overlay-dialog-live-only", StringComparer.Ordinal))
+    {
+        await OverlayCompatibilitySmokeTests.RunLiveAsync(testRoot,
+            Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Release",
+                "net10.0-windows", "win-x64", "WebView2Loader.dll"));
+        return 0;
+    }
+    if (args.Contains("--feedback-1013-only", StringComparer.Ordinal))
+    {
+        // The two fixes of 1.0.1.3 (feedback f381f850 and a50f567d), without the full suite.
+        await EncounterHistorySmokeTests.RunAsync(testRoot);
+        await OverlayCompatibilitySmokeTests.RunAsync(FindProjectRoot());
+        return 0;
+    }
     if (args.Contains("--diagnostic-report-only", StringComparer.Ordinal))
     {
         ValidateDiagnosticReport(testRoot);
@@ -476,6 +490,7 @@ try
     await ValidateEncounterShutdownFlushAsync(testRoot);
     await ValidateEncounterRetentionAsync(testRoot);
     await EncounterHistorySmokeTests.RunAsync(testRoot);
+    await OverlayCompatibilitySmokeTests.RunAsync(FindProjectRoot());
     await ValidateAtomicEncounterStateUpdatesAsync();
     await ValidateFactoryResetRollbackAsync(testRoot);
     await ValidatePortableConfigurationArchiveAsync(testRoot);
