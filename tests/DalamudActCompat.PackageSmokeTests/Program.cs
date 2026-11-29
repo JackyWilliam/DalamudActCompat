@@ -11179,7 +11179,7 @@ static void ValidateHtmlOverlayDefaults()
     // https site; saved ones must not move, because the page's settings stay with the site.
     var loopbackSocket = new Uri("ws://127.0.0.1:10501/ws");
     var skylineOfficial = SelfHostedActRuntime.ProbeTemplatePageUri("Skyline", loopbackSocket, officialPage: true);
-    var kagerouOfficial = SelfHostedActRuntime.ProbeTemplatePageUri("Kagerou", loopbackSocket, officialPage: true);
+    var nextUiOfficial = SelfHostedActRuntime.ProbeTemplatePageUri("NextUI", loopbackSocket, officialPage: true);
     var skylineSaved = SelfHostedActRuntime.ProbeTemplatePageUri("Skyline", loopbackSocket, officialPage: false);
     var skylineRemoteSocket = SelfHostedActRuntime.ProbeTemplatePageUri(
         "Skyline",
@@ -11188,10 +11188,16 @@ static void ValidateHtmlOverlayDefaults()
     Assert(
         skylineOfficial.AbsoluteUri.StartsWith("https://skyline.dsrkafuu.net/", StringComparison.Ordinal) &&
         skylineOfficial.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal) &&
-        kagerouOfficial.Scheme == Uri.UriSchemeHttps &&
-        kagerouOfficial.Host != "proxy.iinact.com" &&
-        kagerouOfficial.AbsoluteUri.Contains("HOST_PORT=ws://127.0.0.1:10501", StringComparison.Ordinal),
-        "A newly added template overlay did not load from the overlay's own https site with its WebSocket parameter.");
+        nextUiOfficial.AbsoluteUri.StartsWith("https://kaminaris.github.io/Next-UI/", StringComparison.Ordinal) &&
+        nextUiOfficial.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal),
+        "A newly added OVERLAY_WS template overlay did not load from the overlay's own https site with its WebSocket parameter.");
+    // Ember's own site does not connect with HOST_PORT; only the proxy's adapted copy does.
+    Assert(
+        new[] { "Ember Overlay", "Ember Spell Timers", "Horizoverlay", "Ikegami", "Kagerou", "MopiMopi" }
+            .Select(name => SelfHostedActRuntime.ProbeTemplatePageUri(name, loopbackSocket, officialPage: true))
+            .All(static uri => uri.Host == "proxy.iinact.com" &&
+                               uri.AbsoluteUri.Contains("HOST_PORT=ws://127.0.0.1:10501", StringComparison.Ordinal)),
+        "A HOST_PORT template overlay left the proxy, whose adapted copy is the one that connects.");
     Assert(
         skylineSaved.AbsoluteUri.StartsWith("http://proxy.iinact.com/overlay/skyline/", StringComparison.Ordinal) &&
         skylineSaved.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal),

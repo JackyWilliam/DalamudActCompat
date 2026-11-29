@@ -56,8 +56,8 @@ public sealed class HtmlOverlayWindowSettings
     // A template page keeps the player's own setup (Skyline's colours, Kagerou's columns) in
     // browser storage, and that storage belongs to the site the page was loaded from. So an
     // overlay never changes site once it has been used: overlays saved before this flag
-    // existed stay on IINACT's plaintext proxy, and only newly added ones get the overlay's
-    // own https site.
+    // existed stay on IINACT's plaintext proxy, and only newly added ones can get the
+    // overlay's own https site (see SelfHostedActRuntime.CanLoadOfficialPage for which).
     public bool UseOfficialTemplatePage { get; set; }
 
     public OverlayConnectionMode ConnectionMode { get; set; } = OverlayConnectionMode.Auto;

@@ -475,10 +475,13 @@ public sealed class SelfHostedActRuntime : IDisposable
             }
             else
             {
+                // The claim is made only where the official page can be used, so an overlay
+                // that had to start on the proxy is never recorded as living elsewhere.
+                var socketUri = new Uri(overlayWebSocketUri);
                 pageUri = BuildTemplateUri(
                     source,
-                    new Uri(overlayWebSocketUri),
-                    settings.ClaimTemplatePageSource());
+                    socketUri,
+                    CanLoadOfficialPage(source, socketUri) && settings.ClaimTemplatePageSource());
             }
             clientSize = new Size(template.Width, template.Height);
             windowName = template.Name;
@@ -1094,20 +1097,25 @@ public sealed class SelfHostedActRuntime : IDisposable
             webSocketUri,
             officialPage);
 
+    // A template's own https site can stand in for IINACT's plaintext proxy only where that is
+    // known to work. The socket must be on this machine, because WebView2 lets an https page
+    // open ws:// to a loopback address and nowhere else. And the page must take the socket as
+    // OVERLAY_WS: the HOST_PORT pages follow the older ACTWebSocket convention and the proxy
+    // serves adapted copies of some of them (Ember connects through the proxy's copy and not
+    // through its own site), so those stay on the proxy.
+    private static bool CanLoadOfficialPage(OverlayTemplateSource template, Uri webSocketUri)
+        => webSocketUri.IsLoopback && template.Features.Contains("overlay_ws");
+
     private static Uri BuildTemplateUri(
         OverlayTemplateSource template,
         Uri webSocketUri,
         bool officialPage)
     {
-        // IINACT's plaintext proxy is for hosts where an https page may not open a ws://
-        // socket. WebView2 allows it when the socket is on this machine, which is also how
-        // ACT's own OverlayPlugin loads these pages, so the proxy is left for a socket on
-        // another address and for overlays whose page settings already live on it. Depending
-        // on it for everything broke Skyline when the proxy began serving that page's scripts
-        // in an encoding browsers refuse over plain http.
+        // Loading every template through the proxy left Skyline blank when the proxy began
+        // serving that page's scripts in an encoding browsers refuse over plain http.
         var plaintextProxy = !string.IsNullOrWhiteSpace(template.PlaintextUri) &&
                              webSocketUri.Scheme == "ws" &&
-                             (!officialPage || !webSocketUri.IsLoopback);
+                             !(officialPage && CanLoadOfficialPage(template, webSocketUri));
         var pageUri = new Uri(plaintextProxy ? template.PlaintextUri! : template.Uri);
         if (template.Features.Contains("overlay_ws"))
         {
