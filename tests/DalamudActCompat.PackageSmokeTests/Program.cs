@@ -11191,13 +11191,29 @@ static void ValidateHtmlOverlayDefaults()
         nextUiOfficial.AbsoluteUri.StartsWith("https://kaminaris.github.io/Next-UI/", StringComparison.Ordinal) &&
         nextUiOfficial.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal),
         "A newly added OVERLAY_WS template overlay did not load from the overlay's own https site with its WebSocket parameter.");
-    // Ember's own site does not connect with HOST_PORT; only the proxy's adapted copy does.
+    // Ikegami is blank through the proxy for the same reason as Skyline. Horizoverlay appends
+    // "MiniParse" straight onto HOST_PORT, so the address has to end in a slash.
+    var hostPortOfficial = new[] { "Horizoverlay", "Ikegami", "Kagerou", "MopiMopi" }
+        .Select(name => SelfHostedActRuntime.ProbeTemplatePageUri(name, loopbackSocket, officialPage: true))
+        .ToArray();
     Assert(
-        new[] { "Ember Overlay", "Ember Spell Timers", "Horizoverlay", "Ikegami", "Kagerou", "MopiMopi" }
+        hostPortOfficial.All(static uri => uri.Scheme == Uri.UriSchemeHttps &&
+                                           uri.Host != "proxy.iinact.com" &&
+                                           uri.AbsoluteUri.Contains("HOST_PORT=ws://127.0.0.1:10501/&", StringComparison.Ordinal)) &&
+        hostPortOfficial.Single(static uri => uri.Host == "bsides.github.io").AbsolutePath == "/horizoverlay/",
+        "A newly added HOST_PORT template overlay did not load from its own https site with a slash-terminated address.");
+    // Ember's own site opens no socket from HOST_PORT; only the proxy's adapted copy connects.
+    Assert(
+        new[] { "Ember Overlay", "Ember Spell Timers" }
             .Select(name => SelfHostedActRuntime.ProbeTemplatePageUri(name, loopbackSocket, officialPage: true))
             .All(static uri => uri.Host == "proxy.iinact.com" &&
-                               uri.AbsoluteUri.Contains("HOST_PORT=ws://127.0.0.1:10501", StringComparison.Ordinal)),
-        "A HOST_PORT template overlay left the proxy, whose adapted copy is the one that connects.");
+                               uri.AbsoluteUri.Contains("HOST_PORT=ws://127.0.0.1:10501/&", StringComparison.Ordinal)),
+        "An Ember template overlay left the proxy, whose adapted copy is the only one that connects.");
+    var horizoverlaySaved = SelfHostedActRuntime.ProbeTemplatePageUri("Horizoverlay", loopbackSocket, officialPage: false);
+    Assert(
+        horizoverlaySaved.AbsoluteUri ==
+        "http://proxy.iinact.com/overlay/horizoverlay/?HOST_PORT=ws://127.0.0.1:10501/&",
+        "A saved Horizoverlay overlay did not keep the proxy page or did not get a slash-terminated address.");
     Assert(
         skylineSaved.AbsoluteUri.StartsWith("http://proxy.iinact.com/overlay/skyline/", StringComparison.Ordinal) &&
         skylineSaved.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal),

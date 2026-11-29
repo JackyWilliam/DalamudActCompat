@@ -1097,22 +1097,27 @@ public sealed class SelfHostedActRuntime : IDisposable
             webSocketUri,
             officialPage);
 
-    // A template's own https site can stand in for IINACT's plaintext proxy only where that is
-    // known to work. The socket must be on this machine, because WebView2 lets an https page
-    // open ws:// to a loopback address and nowhere else. And the page must take the socket as
-    // OVERLAY_WS: the HOST_PORT pages follow the older ACTWebSocket convention and the proxy
-    // serves adapted copies of some of them (Ember connects through the proxy's copy and not
-    // through its own site), so those stay on the proxy.
+    // Ember's own site opens no socket when it is handed HOST_PORT; the copy on IINACT's proxy
+    // is adapted and does. These templates have no page of their own that works here.
+    private static readonly HashSet<string> ProxyOnlyTemplates = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Ember Overlay",
+        "Ember Spell Timers",
+    };
+
+    // A template's own https site stands in for IINACT's plaintext proxy wherever it works.
+    // The socket must be on this machine, because WebView2 lets an https page open ws:// to a
+    // loopback address and nowhere else, and the page must be able to connect by itself.
     private static bool CanLoadOfficialPage(OverlayTemplateSource template, Uri webSocketUri)
-        => webSocketUri.IsLoopback && template.Features.Contains("overlay_ws");
+        => webSocketUri.IsLoopback && !ProxyOnlyTemplates.Contains(template.Name);
 
     private static Uri BuildTemplateUri(
         OverlayTemplateSource template,
         Uri webSocketUri,
         bool officialPage)
     {
-        // Loading every template through the proxy left Skyline blank when the proxy began
-        // serving that page's scripts in an encoding browsers refuse over plain http.
+        // Loading every template through the proxy left Skyline and Ikegami blank: the proxy
+        // serves their scripts in an encoding browsers refuse over plain http.
         var plaintextProxy = !string.IsNullOrWhiteSpace(template.PlaintextUri) &&
                              webSocketUri.Scheme == "ws" &&
                              !(officialPage && CanLoadOfficialPage(template, webSocketUri));
@@ -1124,10 +1129,14 @@ public sealed class SelfHostedActRuntime : IDisposable
 
         if (template.Features.Contains("host_port"))
         {
+            // ACTWebSocket addresses end in a slash, and Horizoverlay appends "MiniParse" to
+            // the value as it is: without the slash it asked for ws://host:portMiniParse and
+            // never connected. The other HOST_PORT templates accept either form. Custom
+            // overlays keep the address they have always been given.
             return BuildOverlayUri(
                 pageUri,
                 "HOST_PORT",
-                webSocketUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.SafeUnescaped));
+                webSocketUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.SafeUnescaped) + "/");
         }
 
         return pageUri;
