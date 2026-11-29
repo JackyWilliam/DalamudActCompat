@@ -475,7 +475,10 @@ public sealed class SelfHostedActRuntime : IDisposable
             }
             else
             {
-                pageUri = BuildTemplateUri(source, new Uri(overlayWebSocketUri));
+                pageUri = BuildTemplateUri(
+                    source,
+                    new Uri(overlayWebSocketUri),
+                    settings.ClaimTemplatePageSource());
             }
             clientSize = new Size(template.Width, template.Height);
             windowName = template.Name;
@@ -1067,7 +1070,8 @@ public sealed class SelfHostedActRuntime : IDisposable
         var webSocket = new Uri("ws://127.0.0.1:10501/ws");
         foreach (var source in sources)
         {
-            _ = BuildTemplateUri(source, webSocket);
+            _ = BuildTemplateUri(source, webSocket, officialPage: false);
+            _ = BuildTemplateUri(source, webSocket, officialPage: true);
         }
 
         return sources
@@ -1081,12 +1085,30 @@ public sealed class SelfHostedActRuntime : IDisposable
             .ToArray();
     }
 
-    private static Uri BuildTemplateUri(OverlayTemplateSource template, Uri webSocketUri)
+    internal static Uri ProbeTemplatePageUri(string templateName, Uri webSocketUri, bool officialPage)
+        => BuildTemplateUri(
+            LoadOverlayTemplateConfig().Overlays.First(template => string.Equals(
+                template.Name,
+                templateName,
+                StringComparison.OrdinalIgnoreCase)),
+            webSocketUri,
+            officialPage);
+
+    private static Uri BuildTemplateUri(
+        OverlayTemplateSource template,
+        Uri webSocketUri,
+        bool officialPage)
     {
-        var pageUri = new Uri(
-            webSocketUri.Scheme == "ws" && !string.IsNullOrWhiteSpace(template.PlaintextUri)
-                ? template.PlaintextUri
-                : template.Uri);
+        // IINACT's plaintext proxy is for hosts where an https page may not open a ws://
+        // socket. WebView2 allows it when the socket is on this machine, which is also how
+        // ACT's own OverlayPlugin loads these pages, so the proxy is left for a socket on
+        // another address and for overlays whose page settings already live on it. Depending
+        // on it for everything broke Skyline when the proxy began serving that page's scripts
+        // in an encoding browsers refuse over plain http.
+        var plaintextProxy = !string.IsNullOrWhiteSpace(template.PlaintextUri) &&
+                             webSocketUri.Scheme == "ws" &&
+                             (!officialPage || !webSocketUri.IsLoopback);
+        var pageUri = new Uri(plaintextProxy ? template.PlaintextUri! : template.Uri);
         if (template.Features.Contains("overlay_ws"))
         {
             return BuildOverlayUri(pageUri, "OVERLAY_WS", webSocketUri.ToString());

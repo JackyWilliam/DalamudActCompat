@@ -11174,6 +11174,62 @@ static void ValidateHtmlOverlayDefaults()
             .All(template => SelfHostedActRuntime.IsCactbotOverlayName(template.Name)),
         "Overlay templates lost their Cactbot classification.");
 
+    // 1.0.1.3: IINACT's proxy began serving Skyline's scripts in an encoding browsers refuse
+    // over plain http, so the template opened blank. New overlays load the page from its own
+    // https site; saved ones must not move, because the page's settings stay with the site.
+    var loopbackSocket = new Uri("ws://127.0.0.1:10501/ws");
+    var skylineOfficial = SelfHostedActRuntime.ProbeTemplatePageUri("Skyline", loopbackSocket, officialPage: true);
+    var kagerouOfficial = SelfHostedActRuntime.ProbeTemplatePageUri("Kagerou", loopbackSocket, officialPage: true);
+    var skylineSaved = SelfHostedActRuntime.ProbeTemplatePageUri("Skyline", loopbackSocket, officialPage: false);
+    var skylineRemoteSocket = SelfHostedActRuntime.ProbeTemplatePageUri(
+        "Skyline",
+        new Uri("ws://192.168.1.20:10501/ws"),
+        officialPage: true);
+    Assert(
+        skylineOfficial.AbsoluteUri.StartsWith("https://skyline.dsrkafuu.net/", StringComparison.Ordinal) &&
+        skylineOfficial.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal) &&
+        kagerouOfficial.Scheme == Uri.UriSchemeHttps &&
+        kagerouOfficial.Host != "proxy.iinact.com" &&
+        kagerouOfficial.AbsoluteUri.Contains("HOST_PORT=ws://127.0.0.1:10501", StringComparison.Ordinal),
+        "A newly added template overlay did not load from the overlay's own https site with its WebSocket parameter.");
+    Assert(
+        skylineSaved.AbsoluteUri.StartsWith("http://proxy.iinact.com/overlay/skyline/", StringComparison.Ordinal) &&
+        skylineSaved.AbsoluteUri.Contains("OVERLAY_WS=ws://127.0.0.1:10501/ws", StringComparison.Ordinal),
+        "A template overlay saved before 1.0.1.3 changed site, which would hide the page settings stored on the old one.");
+    Assert(
+        skylineRemoteSocket.Host == "proxy.iinact.com",
+        "An https template page was paired with a ws:// socket on another machine, which browsers block.");
+
+    var addedTemplateOverlay = new HtmlOverlayWindowSettings();
+    Assert(
+        addedTemplateOverlay.ClaimTemplatePageSource() && addedTemplateOverlay.UseOfficialTemplatePage,
+        "A template overlay that was never used did not claim the official page.");
+    addedTemplateOverlay.HasBeenOpened = true;
+    addedTemplateOverlay.OpenOnStartup = true;
+    addedTemplateOverlay.Left = 40;
+    Assert(
+        addedTemplateOverlay.ClaimTemplatePageSource(),
+        "A template overlay left the official page once it had been opened and laid out.");
+    var reloadedTemplateOverlay = Newtonsoft.Json.JsonConvert.DeserializeObject<HtmlOverlayWindowSettings>(
+        Newtonsoft.Json.JsonConvert.SerializeObject(addedTemplateOverlay))!;
+    Assert(
+        reloadedTemplateOverlay.UseOfficialTemplatePage && reloadedTemplateOverlay.ClaimTemplatePageSource(),
+        "The page source of a newly added template overlay was not saved with the configuration.");
+    // What a configuration written by 1.0.1.2 holds for an overlay: no flag at all.
+    var savedTemplateOverlays = new[]
+    {
+        "{\"HasBeenOpened\":true}",
+        "{\"OpenOnStartup\":true}",
+        "{\"Left\":120,\"Top\":80,\"Width\":900,\"Height\":500}",
+    }.Select(static json => Newtonsoft.Json.JsonConvert.DeserializeObject<HtmlOverlayWindowSettings>(json)!).ToArray();
+    Assert(
+        savedTemplateOverlays.All(static saved => !saved.ClaimTemplatePageSource() && !saved.UseOfficialTemplatePage),
+        "A template overlay saved by an earlier version was treated as newly added.");
+    addedTemplateOverlay.ResetRegistration();
+    Assert(
+        !addedTemplateOverlay.UseOfficialTemplatePage,
+        "Resetting an overlay registration kept its page source.");
+
     var localCactbotRoot = Path.Combine(
         Path.GetTempPath(),
         $"actcompat-cactbot-uri-{Guid.NewGuid():N}");
