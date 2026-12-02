@@ -164,50 +164,51 @@ public static partial class LegacyAssemblyRewriter
                              throwOnError: true)!
                          ?? throw new TypeLoadException(
                              "Matcha opcode enum is missing.");
-        // 7.58 shipped CN and Global as the same 2026.11.03 build with identical opcodes
-        // (FFXIVOpcodes PR #300 a0ffb40: all 182 shared CN/Global entries match). Values use
-        // FFXIVOpcodes' names AirshipTimers, SubmarineTimers, CFNotify and MiniCactpotInit
-        // for Matcha's legacy names. CEDirector also matches OverlayPlugin 0.19.112 (622).
-        // FFXIVOpcodes has no FateInfo/WorldVisitQueue; both come from Matcha upstream
-        // fb92f67 (zhyupe/ffxiv-opcode-worker 91303cd, opcodediff mapped from the 7.57
-        // 0x0259/0x007C pair and checked against the CN 2026.11.03 binary), the same
-        // source DACT used for CN 7.57. Its other 26 entries equal this table.
-        var patch758 = new Dictionary<ushort, string>
+        // 2026.11.25 (Global 7.58 hotfix, CN 7.59) is again one build for both regions. Each
+        // value is the 7.58 entry of this table followed through the CN client opcode dumps
+        // (Yarukon/FFXIVNetworkOpcodes 4a63f09: the packet that held the 7.58 number in
+        // CN_2026.11.03, read from CN_2026.11.25). Independent sources agree where they
+        // overlap: Machina fb6b78f (ActorControl, ActorControlSelf, NpcSpawn, PlayerSpawn,
+        // SystemLogMessage, StatusEffectList), OverlayPlugin 0.19.114 (CEDirector 772),
+        // Unscrambler 7.58.1 (InitZone, Examine) and FFXIVOpcodes' client list
+        // (MarketBoardRequestItemListingInfo, ClientTrigger).
+        // FFXIVOpcodes' 7.58h server list (PR #302) is not usable: only 6 of 112 packets that
+        // can be checked against the CN dump carry the right number. FishCaught,
+        // InventoryTransaction, ItemInfo and ResumeEventScene32 (MiniCactpotInit) exist only
+        // there, so they have no trustworthy 2026.11.25 value yet. A stale 7.58 number would
+        // feed an unrelated packet into those parsers, so they stay out until a verified
+        // source publishes them (Matcha loses fish-caught, item and Mini Cactpot events).
+        var patch758Hotfix = new Dictionary<ushort, string>
         {
-            [0x02DF] = "ActorControl",
-            [0x00A9] = "ActorControlSelf",
-            [0x026E] = "CEDirector",
-            [0x014F] = "CompanyAirshipStatus",
-            [0x0260] = "CompanySubmersibleStatus",
-            [0x03BF] = "ContentFinderNotifyPop",
-            // Matcha uses this legacy name for MiniCactpotInit, not EventPlay32.
-            [0x03B1] = "ResumeEventScene32",
-            [0x020B] = "EventPlay",
-            [0x039F] = "EventStart",
-            [0x0289] = "Examine",
-            [0x0374] = "FateInfo",
-            [0x00AB] = "InitZone",
-            [0x033D] = "InventoryTransaction",
-            [0x03DA] = "ItemInfo",
-            [0x00B5] = "MarketBoardItemListing",
-            [0x0265] = "MarketBoardItemListingCount",
-            [0x01EB] = "MarketBoardItemListingHistory",
-            [0x83C7] = "MarketBoardRequestItemListingInfo",
-            [0x0176] = "NpcSpawn",
-            [0x01AE] = "PlayerSetup",
-            [0x02FC] = "PlayerSpawn",
-            [0x00F2] = "SubmarineStatusList",
-            [0x0356] = "WorldVisitQueue",
-            [0x0108] = "EventPlay4",
-            [0x01DE] = "SystemLogMessage",
-            [0x0127] = "FishCaught",
-            [0x015D] = "StatusEffectList",
-            [0x8235] = "ClientTrigger",
+            [0x0175] = "ActorControl",
+            [0x034E] = "ActorControlSelf",
+            [0x0304] = "CEDirector",
+            [0x0285] = "CompanyAirshipStatus",
+            [0x0267] = "CompanySubmersibleStatus",
+            [0x008B] = "ContentFinderNotifyPop",
+            [0x015C] = "EventPlay",
+            [0x0152] = "EventStart",
+            [0x008A] = "Examine",
+            [0x031D] = "FateInfo",
+            [0x00CA] = "InitZone",
+            [0x0163] = "MarketBoardItemListing",
+            [0x02A8] = "MarketBoardItemListingCount",
+            [0x03DA] = "MarketBoardItemListingHistory",
+            [0x80ED] = "MarketBoardRequestItemListingInfo",
+            [0x012C] = "NpcSpawn",
+            [0x015F] = "PlayerSetup",
+            [0x00D1] = "PlayerSpawn",
+            [0x0150] = "SubmarineStatusList",
+            [0x00CD] = "WorldVisitQueue",
+            [0x03B4] = "EventPlay4",
+            [0x02E2] = "SystemLogMessage",
+            [0x0393] = "StatusEffectList",
+            [0x8125] = "ClientTrigger",
         };
 
         // Normalize older installed builds as well as the bundled DLL without changing its
         // public ABI. The ClientTrigger high bit encodes direction and must survive normalization.
-        foreach (var (region, verified) in new[] { ("Global", patch758), ("China", patch758) })
+        foreach (var (region, verified) in new[] { ("Global", patch758Hotfix), ("China", patch758Hotfix) })
         {
             var field = storageType.GetField(region, BindingFlags.Public | BindingFlags.Static)
                         ?? throw new MissingFieldException(storageType.FullName, region);

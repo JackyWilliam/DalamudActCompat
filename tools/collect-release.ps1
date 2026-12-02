@@ -12,16 +12,16 @@ param(
     [int] $ExpectedDalamudApiLevel = 15,
 
     [Parameter(Mandatory = $false)]
-    [string] $ExpectedIinactVersion = "2.10.3.12",
+    [string] $ExpectedIinactVersion = "2.10.4.0",
 
     [Parameter(Mandatory = $false)]
-    [string] $ExpectedOverlayPluginVersion = "0.19.112.0",
+    [string] $ExpectedOverlayPluginVersion = "0.19.113.0",
 
     [Parameter(Mandatory = $false)]
-    [string] $ExpectedUnscramblerVersion = "7.58.0.0",
+    [string] $ExpectedUnscramblerVersion = "7.58.1.0",
 
     [Parameter(Mandatory = $false)]
-    [string] $ExpectedFfxivActPluginVersion = "3.0.3.5",
+    [string] $ExpectedFfxivActPluginVersion = "3.0.3.7",
 
     [Parameter(Mandatory = $false)]
     [string] $ExpectedMachinaVersion = "2.3.1.3",
