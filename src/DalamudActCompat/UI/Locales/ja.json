@@ -1591,7 +1591,7 @@
   "Retrying": "再試行待ち",
   "Self-installed": "手動導入",
   "Self-installed ACT extension; listed once installed, with its own permissions": "手動導入した ACT 拡張機能です。導入後に表示され、権限を個別に設定できます",
-  "Settings are encrypted on this PC before upload, so the server cannot read them; up to 2 versions with different content are kept, and every restore is previewed first.": "設定はこの PC で暗号化してからアップロードされ、サーバーは読み取れません。内容の異なる最新 2 版まで保持し、復元前には必ずプレビューします。",
+  "Settings are encrypted on this PC before upload, so the server cannot read them; the CN and Global clients each keep their own 2 latest versions with different content, and every restore is previewed first.": "設定はこの PC で暗号化してからアップロードされ、サーバーは読み取れません。中国サーバー版とグローバル版はそれぞれ内容の異なる最新 2 版を保持し、復元前には必ずプレビューします。",
   "Sync": "同期",
   "System plugins": "システムプラグイン",
   "The ranking region follows the game region on Home.": "ランキングの地域はホームのゲーム地域に従います。",
@@ -2247,5 +2247,11 @@
   "Automatic text color": "文字色を自動に戻す",
   "Text outline": "文字の縁取り",
   "Draws an edge of the opposite brightness around the text, so it stays readable over bright scenery when the panel is transparent. Saved per meter template.": "文字のまわりに反対の明るさの縁を付けます。背景を透明にしていても、雪原や空のような明るい景色の上で読みやすくなります。メーターのテンプレートごとに保存されます。",
-  "Meter text color and outline": "統計ウィンドウの文字色と縁取り"
+  "Meter text color and outline": "統計ウィンドウの文字色と縁取り",
+  "Cloud versions of an account that has not signed in to DACT for more than 90 days are removed automatically; the account itself stays and can upload again after signing in.": "90 日を超えて DACT にサインインしていないアカウントのクラウド版は自動的に削除されます。アカウント自体は残り、サインインすれば再びアップロードできます。",
+  "Show versions from other regions": "他のリージョンの版も表示",
+  "CN": "中国サーバー",
+  "TC": "繁体字中国語版",
+  "KR": "韓国サーバー",
+  "No region": "リージョン未設定"
 }

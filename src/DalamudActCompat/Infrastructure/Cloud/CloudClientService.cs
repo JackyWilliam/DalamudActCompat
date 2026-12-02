@@ -627,9 +627,14 @@ internal sealed partial class CloudClientService : IDisposable, ICloudFriendsSes
                         "当前是默认配置，已跳过云同步；云端备份保持不变。", false);
                     return false;
                 }
+                // Compare with this region's own latest version: the newest version overall
+                // may be the other region's, and it must neither hide a change made here
+                // nor be re-uploaded every time the player switches clients.
                 if (skipIfUnchanged &&
-                    currentBackups.FirstOrDefault()?.ContentId is { } latestContentId &&
-                    latestContentId.Equals(exported.ContentId, StringComparison.Ordinal))
+                    CloudBackupRegions.HasUnchangedVersion(
+                        currentBackups,
+                        CloudBackupRegions.Current,
+                        exported.ContentId))
                 {
                     SetSignedIn(
                         current,
