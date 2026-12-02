@@ -287,6 +287,17 @@ public sealed class Plugin : IDalamudPlugin
         logger = new PluginLogger(log);
         paths = new PluginPaths(pluginInterface, configuration.ActPluginDirectory);
         paths.EnsureCreated();
+        // Cloud versions are filed per game region. Until the native client code has been read
+        // (and unless the player chose a region by hand) the region counts as unknown, so an
+        // early request can never file a CN client's version under the international region.
+        CloudBackupRegions.Provider = () =>
+        {
+            var selection = ResolveGameRegionSelection();
+            if (!selection.IsManualOverride && !selection.HasDetectedRegion) return null;
+            return selection.EffectiveRegion == HostGameRegion.Chinese
+                ? CloudBackupRegions.Chinese
+                : CloudBackupRegions.Global;
+        };
         cloudClient = new CloudClientService(paths);
         friendsController = new FriendsChatController(cloudClient,
             new FriendsLocalStateStore(Path.Combine(paths.ConfigDirectory, "friends-state")));
@@ -5090,6 +5101,9 @@ public sealed class Plugin : IDalamudPlugin
         friendsNotificationSound.Dispose();
         friendsController.Dispose();
         cloudClient.Dispose();
+        // The provider captures this plugin instance; drop it so an unloaded plugin is not
+        // kept alive, and a reload starts from "region unknown" again.
+        CloudBackupRegions.Provider = null;
         cloudOperationCancellation.Dispose();
 
         // A reset owns configuration files until its rollback/commit finishes. Waiting here

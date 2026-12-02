@@ -311,6 +311,7 @@ try
     {
         await SkinSmokeTests.CloudAsync(testRoot);
         await CloudDefaultConfigurationSmokeTests.RunAsync(testRoot);
+        await CloudBackupRegionSmokeTests.RunAsync();
         await UltimateSkinCloudSmokeTests.RunAsync(testRoot);
         return 0;
     }
@@ -500,6 +501,7 @@ try
     await EncounterResetSmokeTests.AdapterAsync(testRoot);
     await SkinSmokeTests.CloudAsync(testRoot);
     await CloudDefaultConfigurationSmokeTests.RunAsync(testRoot);
+    await CloudBackupRegionSmokeTests.RunAsync();
     await ValidateEncryptedConfigurationBackupAsync(testRoot);
     await ValidateRealConfigurationBackupFixtureAsync(testRoot);
     ValidateCloudKeyEnvelopeAndCredentialProtection(testRoot);
@@ -5164,9 +5166,9 @@ static void ValidateControlCenterPresentation()
         controlCenterSource.Contains("DrawCombatLogDirectorySettings();", StringComparison.Ordinal) &&
         controlCenterSource.Contains("DactUi.PathField(getCombatLogDirectory())", StringComparison.Ordinal) &&
         controlCenterSource.Contains("text.Get(\"更改目录...\", \"Change directory...\")", StringComparison.Ordinal) &&
-        controlCenterSource.Contains("最多保留最近 2 个不同内容的版本", StringComparison.Ordinal) &&
+        controlCenterSource.Contains("国服和国际服各自保留最近 2 个不同内容的版本", StringComparison.Ordinal) &&
         !controlCenterSource.Contains("最多保留最近 10 个密文版本", StringComparison.Ordinal) &&
-        controlCenterSource.Contains("up to 2 versions with different content are kept", StringComparison.Ordinal) &&
+        controlCenterSource.Contains("each keep their own 2 latest versions with different content", StringComparison.Ordinal) &&
         !controlCenterSource.Contains("The latest 10 encrypted versions are retained", StringComparison.Ordinal) &&
         controlCenterSource.Contains("打开游戏后自动同步配置", StringComparison.Ordinal) &&
         controlCenterSource.Contains("每次打开游戏并登录后检查一次", StringComparison.Ordinal) &&

@@ -1591,7 +1591,7 @@
   "Retrying": "等待重試",
   "Self-installed": "自行安裝",
   "Self-installed ACT extension; listed once installed, with its own permissions": "自行安裝的 ACT 擴充；裝好後才顯示，可單獨設定權限",
-  "Settings are encrypted on this PC before upload, so the server cannot read them; up to 2 versions with different content are kept, and every restore is previewed first.": "設定在本機加密後上傳，伺服器無法讀取；最多保留最近 2 個不同內容的版本，復原前一律先預覽。",
+  "Settings are encrypted on this PC before upload, so the server cannot read them; the CN and Global clients each keep their own 2 latest versions with different content, and every restore is previewed first.": "設定在本機加密後上傳，伺服器無法讀取；國服與國際服各自保留最近 2 個不同內容的版本，互不覆蓋，復原前一律先預覽。",
   "Sync": "同步",
   "System plugins": "系統外掛",
   "The ranking region follows the game region on Home.": "榜單區域跟隨首頁的遊戲區域。",
@@ -2247,5 +2247,11 @@
   "Automatic text color": "恢復自動文字顏色",
   "Text outline": "文字描邊",
   "Draws an edge of the opposite brightness around the text, so it stays readable over bright scenery when the panel is transparent. Saved per meter template.": "替文字加一圈反色的邊。底板透明時，文字在雪地、天空這類明亮背景上也看得清楚。各統計範本分別儲存。",
-  "Meter text color and outline": "統計視窗文字顏色與描邊"
+  "Meter text color and outline": "統計視窗文字顏色與描邊",
+  "Cloud versions of an account that has not signed in to DACT for more than 90 days are removed automatically; the account itself stays and can upload again after signing in.": "超過 90 天沒有登入 DACT 的帳號，雲端保存的設定檔會被自動清除；帳號本身保留，重新登入後可再次上傳。",
+  "Show versions from other regions": "顯示其他區服的版本",
+  "CN": "國服",
+  "TC": "繁中服",
+  "KR": "韓服",
+  "No region": "未標記區服"
 }

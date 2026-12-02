@@ -1591,7 +1591,7 @@
   "Retrying": "Neuer Versuch",
   "Self-installed": "Selbst installiert",
   "Self-installed ACT extension; listed once installed, with its own permissions": "Selbst installierte ACT-Erweiterung; erscheint nach der Installation und hat eigene Berechtigungen",
-  "Settings are encrypted on this PC before upload, so the server cannot read them; up to 2 versions with different content are kept, and every restore is previewed first.": "Einstellungen werden vor dem Hochladen auf diesem PC verschlüsselt, der Server kann sie nicht lesen; bis zu 2 Versionen mit unterschiedlichem Inhalt werden behalten, und jede Wiederherstellung wird vorher angezeigt.",
+  "Settings are encrypted on this PC before upload, so the server cannot read them; the CN and Global clients each keep their own 2 latest versions with different content, and every restore is previewed first.": "Einstellungen werden vor dem Hochladen auf diesem PC verschlüsselt, der Server kann sie nicht lesen; der CN- und der globale Client behalten jeweils ihre eigenen 2 neuesten Versionen mit unterschiedlichem Inhalt, und jede Wiederherstellung wird vorher angezeigt.",
   "Sync": "Synchronisierung",
   "System plugins": "Systemplugins",
   "The ranking region follows the game region on Home.": "Die Ranglistenregion folgt der Spielregion auf der Startseite.",
@@ -2247,5 +2247,11 @@
   "Automatic text color": "Automatische Textfarbe",
   "Text outline": "Textkontur",
   "Draws an edge of the opposite brightness around the text, so it stays readable over bright scenery when the panel is transparent. Saved per meter template.": "Zeichnet eine Kontur in der entgegengesetzten Helligkeit um den Text, damit er bei transparentem Hintergrund auch vor heller Umgebung lesbar bleibt. Wird pro Anzeigevorlage gespeichert.",
-  "Meter text color and outline": "Textfarbe und Kontur der Statistik"
+  "Meter text color and outline": "Textfarbe und Kontur der Statistik",
+  "Cloud versions of an account that has not signed in to DACT for more than 90 days are removed automatically; the account itself stays and can upload again after signing in.": "Cloud-Versionen eines Kontos, das sich seit mehr als 90 Tagen nicht bei DACT angemeldet hat, werden automatisch entfernt; das Konto selbst bleibt bestehen und kann nach der Anmeldung erneut hochladen.",
+  "Show versions from other regions": "Versionen anderer Regionen anzeigen",
+  "CN": "CN",
+  "TC": "TC",
+  "KR": "KR",
+  "No region": "Ohne Region"
 }

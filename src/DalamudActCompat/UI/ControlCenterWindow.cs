@@ -195,6 +195,7 @@ public sealed partial class ControlCenterWindow : Window
     private string? selectedCloudBackupId;
     private string? cloudPreviewRequestedBackupId;
     private bool confirmCloudRestore;
+    private bool showOtherRegionCloudBackups;
     private bool confirmCloudRollback;
     private bool cloudQuickPopupRequested;
 
@@ -702,9 +703,9 @@ public sealed partial class ControlCenterWindow : Window
                     ? text.Get("全部已启用", "All enabled")
                     : text.Format($"{plugins.Count - enabledPlugins} 个已停用", $"{plugins.Count - enabledPlugins} disabled")),
             new("cloud", text.Get("云同步", "Cloud sync"), cloudLabel, cloudColor,
-                cloudSnapshot.Backups.Count == 0
+                RegionCloudBackups(cloudSnapshot).Count == 0
                     ? text.Get("自动同步已开启", "Automatic sync on")
-                    : text.Format($"云端保留 {cloudSnapshot.Backups.Count} 个版本", $"{cloudSnapshot.Backups.Count} cloud versions kept")),
+                    : text.Format($"云端保留 {RegionCloudBackups(cloudSnapshot).Count} 个版本", $"{RegionCloudBackups(cloudSnapshot).Count} cloud versions kept")),
             new("users", text.Get("好友", "Friends"), text.Format($"{onlineFriends} 人在线", $"{onlineFriends} online"), palette.Text,
                 unreadMessages == 0
                     ? text.Get("没有未读消息", "No unread messages")
@@ -2011,6 +2012,22 @@ public sealed partial class ControlCenterWindow : Window
         DactUi.EndCard();
     }
 
+    // Cloud versions are kept per game region (two each). Counts, "latest backup" and sync
+    // status describe this client's region; the other region's versions are listed only when
+    // the player asks for them in the restore card.
+    private static IReadOnlyList<CloudBackupVersion> RegionCloudBackups(CloudClientSnapshot snapshot)
+        => CloudBackupRegions.ForRegion(snapshot.Backups, CloudBackupRegions.Current);
+
+    private string CloudRegionName(string? region)
+        => region switch
+        {
+            CloudBackupRegions.Chinese => text.Get("国服", "CN"),
+            CloudBackupRegions.Global => text.Get("国际服", "Global"),
+            "TW" => text.Get("繁中服", "TC"),
+            "KR" => text.Get("韩服", "KR"),
+            _ => text.Get("未标记区服", "No region"),
+        };
+
     private (string Label, Vector4 Color) ResolveCloudStatus(CloudClientSnapshot snapshot)
     {
         if (!snapshot.IsSignedIn)
@@ -2029,7 +2046,7 @@ public sealed partial class ControlCenterWindow : Window
         {
             return (text.Get("自动同步已关闭", "Auto-sync off"), new Vector4(0.62f, 0.66f, 0.71f, 1));
         }
-        if (snapshot.Backups.Count == 0)
+        if (RegionCloudBackups(snapshot).Count == 0)
         {
             return (text.Get("等待首次同步", "Awaiting first sync"), Gold);
         }
@@ -2066,11 +2083,12 @@ public sealed partial class ControlCenterWindow : Window
             if (snapshot.CanUseDact && Friends is not null) Friends.DrawAccountName(snapshot);
             else DactUi.Text(snapshot.IsSignedIn ? snapshot.Username ?? "—" : text.Get("尚未登录", "Signed out"));
         });
-        var latest = snapshot.Backups.FirstOrDefault();
+        var regionBackups = RegionCloudBackups(snapshot);
+        var latest = regionBackups.FirstOrDefault();
         CloudInfoRow(text.Get("最近备份", "Latest backup"), () => DactUi.Text(
             latest is null ? text.Get("暂无", "None") : latest.CreatedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm"),
             latest is null ? palette.Muted : palette.Text));
-        CloudInfoRow(text.Get("云端版本", "Cloud versions"), () => DactUi.Text($"{snapshot.Backups.Count} / 2"));
+        CloudInfoRow(text.Get("云端版本", "Cloud versions"), () => DactUi.Text($"{regionBackups.Count} / 2"));
         DactUi.Divider();
 
         var autoSync = configuration.AutoCloudSyncEnabled;
@@ -2117,7 +2135,7 @@ public sealed partial class ControlCenterWindow : Window
     private PillTone CloudStatusTone(CloudClientSnapshot snapshot)
         => !snapshot.IsSignedIn || !configuration.AutoCloudSyncEnabled ? PillTone.Off
             : snapshot.StatusIsError ? PillTone.Error
-            : snapshot.IsBusy || snapshot.Backups.Count == 0 ? PillTone.Warn
+            : snapshot.IsBusy || RegionCloudBackups(snapshot).Count == 0 ? PillTone.Warn
             : PillTone.Ok;
 
     private void DrawCloudSummaryCard(CloudClientSnapshot snapshot)
@@ -2133,10 +2151,10 @@ public sealed partial class ControlCenterWindow : Window
         {
             (text.Get("自动同步", "Auto-sync"), configuration.AutoCloudSyncEnabled ? text.Get("已开启", "On") : text.Get("已关闭", "Off"),
                 configuration.AutoCloudSyncEnabled ? palette.Accent : palette.Muted),
-            (text.Get("云端版本", "Cloud versions"), $"{snapshot.Backups.Count} / 2", palette.Text),
-            (text.Get("最近备份", "Latest backup"), snapshot.Backups.FirstOrDefault() is { } latest
+            (text.Get("云端版本", "Cloud versions"), $"{RegionCloudBackups(snapshot).Count} / 2", palette.Text),
+            (text.Get("最近备份", "Latest backup"), RegionCloudBackups(snapshot).FirstOrDefault() is { } latest
                 ? latest.CreatedAt.LocalDateTime.ToString("MM-dd HH:mm") : text.Get("暂无", "None"),
-                snapshot.Backups.Count > 0 ? palette.Text : palette.Muted),
+                RegionCloudBackups(snapshot).Count > 0 ? palette.Text : palette.Muted),
         };
         var origin = ImGui.GetCursorScreenPos();
         var column = (ImGui.GetContentRegionAvail().X - 24 * s) / 3;
@@ -2199,11 +2217,21 @@ public sealed partial class ControlCenterWindow : Window
         var s = DactUi.S;
         DactUi.BeginCard("cloud-backup", text.Get("备份与恢复", "Backup & restore"));
         DactUi.Hint(text.Get(
-            "配置在本机加密后上传，服务器无法读取；最多保留最近 2 个不同内容的版本，恢复前始终先预览。",
-            "Settings are encrypted on this PC before upload, so the server cannot read them; up to 2 versions with different content are kept, and every restore is previewed first."));
+            "配置在本机加密后上传，服务器无法读取；国服和国际服各自保留最近 2 个不同内容的版本，互不覆盖，恢复前始终先预览。",
+            "Settings are encrypted on this PC before upload, so the server cannot read them; the CN and Global clients each keep their own 2 latest versions with different content, and every restore is previewed first."));
+        DactUi.Hint(text.Get(
+            "超过 90 天没有登录 DACT 的账号，云端保存的配置文件会被自动清除；账号本身保留，重新登录后可再次上传。",
+            "Cloud versions of an account that has not signed in to DACT for more than 90 days are removed automatically; the account itself stays and can upload again after signing in."));
+
+        // The other region's versions are settings made for a different game client, so they
+        // stay out of the list until the player asks for them.
+        var currentRegion = CloudBackupRegions.Current;
+        var hasOtherRegions = CloudBackupRegions.HasOtherRegions(snapshot.Backups, currentRegion);
+        if (!hasOtherRegions) showOtherRegionCloudBackups = false;
+        var listedBackups = showOtherRegionCloudBackups ? snapshot.Backups : RegionCloudBackups(snapshot);
 
         DactUi.BeginField(text.Get("云端版本", "Cloud version"));
-        if (snapshot.Backups.Count == 0)
+        if (listedBackups.Count == 0)
         {
             var none = 0;
             DactUi.Select("cloud-backups", [text.Get("暂无备份", "No backups")], ref none, disabled: true);
@@ -2216,26 +2244,42 @@ public sealed partial class ControlCenterWindow : Window
         }
         else
         {
-            if (snapshot.Backups.All(backup => backup.Id != selectedCloudBackupId))
+            if (listedBackups.All(backup => backup.Id != selectedCloudBackupId))
             {
-                selectedCloudBackupId = snapshot.Backups[0].Id;
+                selectedCloudBackupId = listedBackups[0].Id;
                 cloudPreviewRequestedBackupId = null;
                 confirmCloudRestore = false;
             }
-            var index = snapshot.Backups.ToList().FindIndex(backup => backup.Id == selectedCloudBackupId);
-            var labels = snapshot.Backups
-                .Select(backup => $"{backup.CreatedAt.LocalDateTime:yyyy-MM-dd HH:mm:ss}  {FormatCloudBytes(backup.SizeBytes)}")
+            var index = listedBackups.ToList().FindIndex(backup => backup.Id == selectedCloudBackupId);
+            // Name the region only when versions of more than one region are listed.
+            var labels = listedBackups
+                .Select(backup => showOtherRegionCloudBackups
+                    ? $"{backup.CreatedAt.LocalDateTime:yyyy-MM-dd HH:mm:ss}  {FormatCloudBytes(backup.SizeBytes)}  ·  {CloudRegionName(backup.GameRegion)}"
+                    : $"{backup.CreatedAt.LocalDateTime:yyyy-MM-dd HH:mm:ss}  {FormatCloudBytes(backup.SizeBytes)}")
                 .ToArray();
             if (DactUi.Select("cloud-backups", labels, ref index) && index >= 0)
             {
-                selectedCloudBackupId = snapshot.Backups[index].Id;
+                selectedCloudBackupId = listedBackups[index].Id;
                 cloudPreviewRequestedBackupId = null;
                 confirmCloudRestore = false;
             }
             DactUi.EndField();
         }
+        if (hasOtherRegions)
+        {
+            var otherRegions = showOtherRegionCloudBackups;
+            if (DactUi.Checkbox(text.Get("显示其他区服的版本", "Show versions from other regions") + "##cloud-other-regions", ref otherRegions))
+            {
+                showOtherRegionCloudBackups = otherRegions;
+                // The list changed under the selection: start over rather than keep a preview
+                // or a pending restore of a version that may no longer be shown.
+                selectedCloudBackupId = null;
+                cloudPreviewRequestedBackupId = null;
+                confirmCloudRestore = false;
+            }
+        }
 
-        var canUseSelection = !snapshot.IsBusy && !string.IsNullOrWhiteSpace(selectedCloudBackupId) && snapshot.Backups.Count > 0;
+        var canUseSelection = !snapshot.IsBusy && !string.IsNullOrWhiteSpace(selectedCloudBackupId) && listedBackups.Count > 0;
         if (DactUi.Button(text.Get("预览恢复内容", "Preview restore") + "##cloud-preview", disabled: !canUseSelection))
         {
             cloudPreviewRequestedBackupId = selectedCloudBackupId;
