@@ -75,24 +75,9 @@ internal static class Patch758SmokeTests
         var previousRegion = OpcodeManager.Instance.GameRegion;
         try
         {
-            // Machina parses the restored packets with its own table, so every packet both sides
-            // know must carry the same 7.58 opcode in each region DACT ships for.
-            var machinaNames = new Dictionary<string, string>
-            {
-                ["PlayerSpawn"] = "PlayerSpawn", ["NpcSpawn"] = "NpcSpawn", ["NpcSpawn2"] = "NpcSpawn2",
-                ["ActionEffect01"] = "Ability1", ["ActionEffect08"] = "Ability8",
-                ["ActionEffect16"] = "Ability16", ["ActionEffect24"] = "Ability24", ["ActionEffect32"] = "Ability32",
-                ["StatusEffectList"] = "StatusEffectList", ["StatusEffectList3"] = "StatusEffectList3",
-                ["ActorControl"] = "ActorControl", ["ActorCast"] = "ActorCast",
-            };
-            foreach (var region in new[] { GameRegion.Chinese, GameRegion.Global })
-            {
-                OpcodeManager.Instance.SetRegion(region);
-                var machina = OpcodeManager.Instance.CurrentOpcodes;
-                Require(machinaNames.All(pair => machina[pair.Value] == expected[pair.Key]),
-                    $"{region} Machina 7.58 opcodes disagree with Unscrambler 7.58.");
-            }
-
+            // Machina ships one table per region and now carries the 2026.11.25 numbers, so
+            // the Machina alignment check lives in Patch758HotfixSmokeTests. The 7.58 profile
+            // itself stays covered here.
             ValidateInternationalPath(bundledPolicy);
         }
         finally
@@ -102,7 +87,7 @@ internal static class Patch758SmokeTests
 
         ValidateSyntheticDecode("Global", globalDecoder);
         ValidateSyntheticDecode("CN", chineseDecoder);
-        Console.WriteLine("7.58 CN/Global: official Unscrambler 7.58.0 profile, CN runtime key table, Machina alignment and synthetic ActorCast/ActionEffect decoding passed.");
+        Console.WriteLine("7.58 CN/Global: official Unscrambler 7.58 profile, CN runtime key table and synthetic ActorCast/ActionEffect decoding passed.");
     }
 
     private static void ValidateInternationalPath(MethodInfo bundledPolicy)

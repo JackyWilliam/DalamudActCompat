@@ -455,6 +455,7 @@ try
     Patch757SmokeTests.Run();
     Patch757HotfixSmokeTests.Run();
     Patch758SmokeTests.Run();
+    Patch758HotfixSmokeTests.Run();
     ValidatePluginRepositoryMetadata();
     Validate758Opcodes();
     ValidateMeterRows();
@@ -5595,37 +5596,39 @@ static void ValidateInstalledPluginVersionDisplay(string testRoot)
 
 static void Validate758Opcodes()
 {
-    // Assert the published 7.58 values independently of runtime resource selection.
-    // CN, Global and KR shipped the same 2026.11.03 build: marzent/machina 26307e3 publishes
-    // the Global table, and FFXIVOpcodes PR #300 (a0ffb40) lists identical CN/KR values.
+    // Assert the published 2026.11.25 values independently of runtime resource selection.
+    // Global (7.58 hotfix), CN (7.59) and KR shipped the same build: marzent/machina fb6b78f
+    // publishes the Global table, and the CN client dump (Yarukon/FFXIVNetworkOpcodes 4a63f09,
+    // CN_2026.11.25 machina.txt) lists the same 26 values. KR follows OverlayPlugin 0.19.114
+    // and FFXIVOpcodes, which both give KR the same numbers as Global on this build.
     var expected = new Dictionary<string, ushort>
     {
-        ["StatusEffectList"] = 0x015D,
-        ["StatusEffectList2"] = 0x00A4,
-        ["StatusEffectList3"] = 0x035D,
-        ["BossStatusEffectList"] = 0x0320,
-        ["StatusEffectListForay3"] = 0x0178,
-        ["Ability1"] = 0x0190,
-        ["Ability8"] = 0x0233,
-        ["Ability16"] = 0x0119,
-        ["Ability24"] = 0x039C,
-        ["Ability32"] = 0x00DD,
-        ["ActorCast"] = 0x0160,
-        ["EffectResult"] = 0x0293,
-        ["EffectResultBasic"] = 0x024A,
-        ["ActorControl"] = 0x02DF,
-        ["ActorControlSelf"] = 0x00A9,
-        ["ActorControlTarget"] = 0x0100,
-        ["UpdateHpMpTp"] = 0x03AC,
-        ["PlayerSpawn"] = 0x02FC,
-        ["NpcSpawn"] = 0x0176,
-        ["NpcSpawn2"] = 0x02FD,
-        ["ActorMove"] = 0x00AE,
-        ["ActorSetPos"] = 0x03A6,
-        ["ActorGauge"] = 0x0323,
-        ["PresetWaymark"] = 0x0177,
-        ["Waymark"] = 0x00E9,
-        ["SystemLogMessage"] = 0x01DE,
+        ["StatusEffectList"] = 0x0393,
+        ["StatusEffectList2"] = 0x00EC,
+        ["StatusEffectList3"] = 0x0271,
+        ["BossStatusEffectList"] = 0x009D,
+        ["StatusEffectListForay3"] = 0x02DC,
+        ["Ability1"] = 0x034A,
+        ["Ability8"] = 0x0368,
+        ["Ability16"] = 0x02BC,
+        ["Ability24"] = 0x0078,
+        ["Ability32"] = 0x0069,
+        ["ActorCast"] = 0x0324,
+        ["EffectResult"] = 0x025D,
+        ["EffectResultBasic"] = 0x0126,
+        ["ActorControl"] = 0x0175,
+        ["ActorControlSelf"] = 0x034E,
+        ["ActorControlTarget"] = 0x027F,
+        ["UpdateHpMpTp"] = 0x020D,
+        ["PlayerSpawn"] = 0x00D1,
+        ["NpcSpawn"] = 0x012C,
+        ["NpcSpawn2"] = 0x019F,
+        ["ActorMove"] = 0x03C2,
+        ["ActorSetPos"] = 0x03AB,
+        ["ActorGauge"] = 0x039A,
+        ["PresetWaymark"] = 0x033B,
+        ["Waymark"] = 0x0156,
+        ["SystemLogMessage"] = 0x02E2,
     };
     foreach (var region in new[] { GameRegion.Chinese, GameRegion.Global, GameRegion.Korean })
     {
@@ -5749,11 +5752,11 @@ static void ValidatePostNamazuOverlayHandlerResponse()
 static void ValidateParserDependencyVersions()
 {
     Assert(
-        typeof(IINACT.Plugin).Assembly.GetName().Version == new Version(2, 10, 3, 12),
-        "IINACT is not at 2.10.3.12.");
+        typeof(IINACT.Plugin).Assembly.GetName().Version == new Version(2, 10, 4, 0),
+        "IINACT is not at 2.10.4.0.");
     Assert(
-        typeof(FFXIVMemory).Assembly.GetName().Version == new Version(0, 19, 112, 0),
-        "OverlayPlugin Core is not at 0.19.112.");
+        typeof(FFXIVMemory).Assembly.GetName().Version == new Version(0, 19, 113, 0),
+        "OverlayPlugin Core is not at 0.19.113.");
 
     var runtimeDirectory = Path.Combine(
         FindProjectRoot(),
@@ -5763,17 +5766,17 @@ static void ValidateParserDependencyVersions()
         "Release");
     AssertFileVersion(
         Path.Combine(runtimeDirectory, "Unscrambler.dll"),
-        "7.58.0.0",
+        "7.58.1.0",
         "Unscrambler.XIV");
     AssertFileVersion(
         Path.Combine(runtimeDirectory, "FFXIV_ACT_Plugin.dll"),
-        "3.0.3.5",
+        "3.0.3.7",
         "FFXIV_ACT_Plugin");
     var logfileAssemblyPath = Path.Combine(runtimeDirectory, "FFXIV_ACT_Plugin.Logfile.dll");
     Assert(
         FetchDependencies.LogFormatIdentity.Matches(
             logfileAssemblyPath,
-            new Version(2, 10, 3, 12)),
+            new Version(2, 10, 4, 0)),
         $"FFXIV_ACT_Plugin.Logfile identifies a stale IINACT version: {FetchDependencies.LogFormatIdentity.ReadTemplate(logfileAssemblyPath)}");
 
     var overlayAssembly = typeof(FFXIVMemory).Assembly;
@@ -5790,20 +5793,21 @@ static void ValidateParserDependencyVersions()
             AllowTrailingCommas = true,
             CommentHandling = JsonCommentHandling.Skip,
         });
-    // OverlayPlugin looks opcodes up by exact game version. CN, Global and KR all moved to
-    // the same 7.58 build (2026.11.03) with identical opcodes.
-    var patch758 = new Dictionary<string, int>
+    // OverlayPlugin looks opcodes up by exact game version. CN (7.59), Global (7.58 hotfix)
+    // and KR all moved to the same 2026.11.25 build with identical opcodes (OverlayPlugin
+    // 0.19.114, identical to the table IINACT 2.10.4.0 ships as 0.19.113).
+    var patch758Hotfix = new Dictionary<string, int>
     {
-        ["MapEffect"] = 151, ["MapEffect4"] = 583, ["MapEffect8"] = 357,
-        ["MapEffect12"] = 394, ["CEDirector"] = 622, ["RSVData"] = 594,
-        ["NpcYell"] = 837, ["BattleTalk2"] = 236, ["Countdown"] = 604,
-        ["CountdownCancel"] = 137, ["ActorMove"] = 174, ["ActorSetPos"] = 934,
+        ["MapEffect"] = 334, ["MapEffect4"] = 187, ["MapEffect8"] = 955,
+        ["MapEffect12"] = 780, ["CEDirector"] = 772, ["RSVData"] = 360,
+        ["NpcYell"] = 185, ["BattleTalk2"] = 847, ["Countdown"] = 612,
+        ["CountdownCancel"] = 981, ["ActorMove"] = 962, ["ActorSetPos"] = 939,
     };
     foreach (var region in new[] { "Chinese", "Global", "Korean" })
     {
-        const string version = "2026.11.03.0000.0000";
+        const string version = "2026.11.25.0000.0000";
         Assert(document.RootElement.GetProperty(region).TryGetProperty(version, out var opcodes) &&
-               patch758.All(pair => opcodes.GetProperty(pair.Key).GetProperty("opcode").GetInt32() == pair.Value),
+               patch758Hotfix.All(pair => opcodes.GetProperty(pair.Key).GetProperty("opcode").GetInt32() == pair.Value),
             $"OverlayPlugin {region} {version} opcodes are missing or stale.");
     }
 
@@ -5813,7 +5817,7 @@ static void ValidateParserDependencyVersions()
     var logFormatType = logfileAssembly.GetType("FFXIV_ACT_Plugin.Logfile.LogFormat", throwOnError: true)!;
     var formatVersion = logFormatType.GetMethod("FormatVersion", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!;
     var header = (string)formatVersion.Invoke(Activator.CreateInstance(logFormatType, nonPublic: true), null)!;
-    Assert(header == "This is IINACT 2.10.3.12 (API 1.6.0) based on FFXIV_ACT_Plugin 3.0.3.5",
+    Assert(header == "This is IINACT 2.10.4.0 (API 1.6.0) based on FFXIV_ACT_Plugin 3.0.3.7",
         $"The actual FFLogs version header is stale: {header}");
     Console.WriteLine($"Verified FFLogs version header: {header}");
 }

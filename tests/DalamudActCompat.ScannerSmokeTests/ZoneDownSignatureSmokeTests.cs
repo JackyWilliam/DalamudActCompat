@@ -11,6 +11,9 @@ internal static class ZoneDownSignatureSmokeTests
         // 7.58 (CN/Global 2026.11.03) still has both 7.57 call-site variants three times
         // each in the shipped CN executable.
         const string patch758 = "2026.11.03.0000.0000";
+        // 2026.11.25 (Global 7.58 hotfix, CN 7.59): DACT 1.0.1.3 sent it to the pre-7.57
+        // pattern and the parser never started ("No supported zone receive signature").
+        const string patch758Hotfix = "2026.11.25.0000.0000";
         const string previous = "2026.09.15.0000.0000";
         // Concrete instruction bytes reproduce the failure without loading or hooking a game.
         byte[][] callSites =
@@ -28,8 +31,8 @@ internal static class ZoneDownSignatureSmokeTests
             {
                 var start = (nint)pointer;
                 nint[] Scan(string signature, int count) => MultiSigScanner.Scan(start, bytes.Length, signature, count);
-                string[] accepted = variant == 2 ? [previous] : [current, hotfix, patch758];
-                string[] rejected = variant == 2 ? [current, hotfix, patch758] : [previous];
+                string[] accepted = variant == 2 ? [previous] : [current, hotfix, patch758, patch758Hotfix];
+                string[] rejected = variant == 2 ? [current, hotfix, patch758, patch758Hotfix] : [previous];
                 foreach (var version in accepted)
                     Check(ZoneDownSignatureResolver.Resolve(version, Scan) == start + 144,
                         $"The zone channel for {version} must be the third complete receive match.");
@@ -49,7 +52,7 @@ internal static class ZoneDownSignatureSmokeTests
             throw new Exception("An unrelated scanner error was swallowed.");
         }
         catch (InvalidOperationException ex) when (ex.Message == "scanner failure") { }
-        Console.WriteLine("7.57/7.57h/7.58 receive signatures: both published variants, old client, channel selection and missing/partial failures passed.");
+        Console.WriteLine("7.57/7.57h/7.58/7.58h receive signatures: both published variants, old client, channel selection and missing/partial failures passed.");
     }
 
     private static void ExpectMissing(Action action)

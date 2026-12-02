@@ -65,14 +65,31 @@ internal static class MatchaFishingSmokeTests
         Assert(events.Count(e => e.GetType().Name == "FishBiteDTO") == 1, "duplicate bite was emitted.");
         Send(Transition(6), start + 6000);
         Send(Transition(2), start + 6200);
-        Send(Bytes(opcodes.FishCaught, 48, (0, 12345)), start + 6500);
-        Assert((string?)Field(Last(), "Action") == "catch" && (uint?)Field(Last(), "FishId") == 12345 &&
-            Equals(Field(Last(), "CastId"), castId) && (long?)Field(Last(), "HookTime") == start + 6000,
-            "hook/reel/catch did not retain the cast identity.");
+        if (opcodes.FishCaught is { } fishCaught)
+        {
+            Send(Bytes(fishCaught, 48, (0, 12345)), start + 6500);
+            Assert((string?)Field(Last(), "Action") == "catch" && (uint?)Field(Last(), "FishId") == 12345 &&
+                Equals(Field(Last(), "CastId"), castId) && (long?)Field(Last(), "HookTime") == start + 6000,
+                "hook/reel/catch did not retain the cast identity.");
 
-        count = events.Count;
-        Send(Bytes(opcodes.FishCaught, 48, (0, 12345)), start + 6500);
-        Send(Transition(4), start + 7000);
+            count = events.Count;
+            Send(Bytes(fishCaught, 48, (0, 12345)), start + 6500);
+            Send(Transition(4), start + 7000);
+        }
+        else
+        {
+            // No verified FishCaught number on this build: the previous build's number is an
+            // unrelated packet now and must not be reported as a catch. The cast then ends at
+            // "ready" like any cast whose catch packet never arrived.
+            count = events.Count;
+            Send(Bytes(MatchaFishingOpcodes.StaleFishCaught758, 48, (0, 12345)), start + 6500);
+            Assert(events.Count == count, "a stale FishCaught opcode was parsed as a catch.");
+            Send(Transition(4), start + 7000);
+            Assert((string?)Field(Last(), "Action") == "end" && Equals(Field(Last(), "CastId"), castId),
+                "ready did not finish the cast that had no catch packet.");
+            count = events.Count;
+        }
+
         Send(Transition(1)[..60], start + 7100);
         Send(Transition(1), start + 7200, client: true);
         Assert(events.Count == count, "duplicate catch, truncated, or wrong-direction packet emitted an event.");
@@ -92,11 +109,13 @@ internal static class MatchaFishingSmokeTests
         var reset = Activator.CreateInstance(packetType, Enum.Parse(senderType, "Server"), Bytes(opcodes.InitZone, 168), start + 10000)!;
         Assert(handlerType.GetMethod("Handle")!.Invoke(handler, [reset]) is false &&
             (string?)Field(Last(), "Action") == "reset", "zone reset consumed the normal zone handler.");
-        Console.WriteLine($"Matcha {region}: cast/bite/hook/reel/catch/end/quit/reset, bait/status/mooch, timestamps, duplicates, and direction passed.");
+        var catchStep = opcodes.FishCaught is null ? "no-catch end" : "catch";
+        Console.WriteLine($"Matcha {region}: cast/bite/hook/reel/{catchStep}/end/quit/reset, bait/status/mooch, timestamps, duplicates, and direction passed.");
     }
 }
 
 // ClientTrigger is the raw client-direction opcode; Matcha's table stores it with the 0x8000 bit.
+// FishCaught is null while a build has no verified number for it.
 internal sealed record MatchaFishingOpcodes(
     ushort EventPlay,
     ushort EventPlay4,
@@ -104,10 +123,13 @@ internal sealed record MatchaFishingOpcodes(
     ushort StatusEffectList,
     ushort ClientTrigger,
     ushort SystemLogMessage,
-    ushort FishCaught,
+    ushort? FishCaught,
     ushort InitZone)
 {
-    // CN and Global share the 7.58 build (FFXIVOpcodes PR #300 a0ffb40).
-    public static MatchaFishingOpcodes Patch758 { get; } =
-        new(0x020B, 0x0108, 0x00A9, 0x015D, 0x0235, 0x01DE, 0x0127, 0x00AB);
+    public const ushort StaleFishCaught758 = 0x0127;
+
+    // CN (7.59) and Global (7.58 hotfix) share the 2026.11.25 build; values follow the Host's
+    // Matcha table (CN client dump, Yarukon/FFXIVNetworkOpcodes 4a63f09).
+    public static MatchaFishingOpcodes Patch758Hotfix { get; } =
+        new(0x015C, 0x03B4, 0x034E, 0x0393, 0x0125, 0x02E2, null, 0x00CA);
 }
