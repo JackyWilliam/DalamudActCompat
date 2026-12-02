@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -440,9 +441,49 @@ public sealed class HostIpcClient : IAsyncDisposable
         }
     }
 
+    // The watchdog measures the Host from inside the game process. When this process itself
+    // stops running for a while (the runtime suspending every managed thread while it handles
+    // a fatal exception from another plugin, a debugger or dump tool, the PC going to sleep),
+    // the reader loop is paused together with the watchdog: heartbeats the Host kept sending
+    // wait unread in the pipe, and the first tick afterwards sees a stale timestamp. Two
+    // players' crash logs ended in "ACT Host heartbeat missing for 20 seconds" plus a Host
+    // restart for exactly this reason, which made a crash in another plugin look like DACT's.
+    // A tick that arrives this late means the pause was ours, so it is taken off the clocks
+    // below and the Host gets a normal window to be heard again. A Host that is really gone
+    // still faults: no pause is forgiven while the watchdog keeps its one-second rhythm.
+    internal static readonly TimeSpan WatchdogPeriod = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan WatchdogPauseThreshold = TimeSpan.FromSeconds(3);
+
+    internal static TimeSpan MeasureWatchdogPause(TimeSpan sincePreviousTick)
+        => sincePreviousTick >= WatchdogPauseThreshold ? sincePreviousTick - WatchdogPeriod : TimeSpan.Zero;
+
+    // Moves a "last seen" timestamp forward by the pause, never past the present: the reader
+    // may already have stored a fresh value after the pause ended.
+    internal static long ForgivePause(long baselineUtcTicks, TimeSpan pause, long nowUtcTicks)
+        => Math.Min(nowUtcTicks, baselineUtcTicks + pause.Ticks);
+
+    private void ForgiveWatchdogPause(TimeSpan pause)
+    {
+        var now = DateTimeOffset.UtcNow.UtcTicks;
+        Volatile.Write(ref lastHeartbeatTicks,
+            ForgivePause(Volatile.Read(ref lastHeartbeatTicks), pause, now));
+        Volatile.Write(ref lastHostProgressTicks,
+            ForgivePause(Volatile.Read(ref lastHostProgressTicks), pause, now));
+        // Zero means "no write pending" and must stay zero.
+        var pendingWrite = Volatile.Read(ref pendingWriteStartedTicks);
+        if (pendingWrite != 0)
+            Interlocked.CompareExchange(ref pendingWriteStartedTicks, ForgivePause(pendingWrite, pause, now), pendingWrite);
+        logger.Warning(
+            $"The game process did not run for {pause.TotalSeconds:0.0} seconds; the ACT Host is not treated " +
+            "as lost for that time. This also happens while the game is already crashing, so the cause of a " +
+            "crash that follows is to be found before this line.");
+    }
+
     private async Task WatchdogLoopAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        using var timer = new PeriodicTimer(WatchdogPeriod);
+        // Monotonic, so a clock adjustment is not mistaken for a pause.
+        var previousTick = Stopwatch.GetTimestamp();
         while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
         {
             if (Status == HostConnectionStatus.Faulted) return;
@@ -452,6 +493,12 @@ public sealed class HostIpcClient : IAsyncDisposable
             if (!string.Equals(directory, publishedCombatLogDirectory, StringComparison.Ordinal) &&
                 TryEnqueue(HostMessageTypes.CombatLogDirectory, HostMessagePriority.State, directory))
                 publishedCombatLogDirectory = directory;
+            // Measured right before the checks, so that time this tick lost above (the
+            // directory callback runs plugin code) is not charged to the Host either.
+            var tick = Stopwatch.GetTimestamp();
+            var pause = MeasureWatchdogPause(Stopwatch.GetElapsedTime(previousTick, tick));
+            previousTick = tick;
+            if (pause > TimeSpan.Zero) ForgiveWatchdogPause(pause);
             var elapsed = DateTimeOffset.UtcNow -
                           new DateTimeOffset(Volatile.Read(ref lastHeartbeatTicks), TimeSpan.Zero);
             if (elapsed >= HostProtocol.DeadAfter)
