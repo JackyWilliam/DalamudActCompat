@@ -260,13 +260,13 @@ public static partial class HostPluginBridge
         var replacements = new Dictionary<string, (string Chinese, string Global)>(
             StringComparer.Ordinal)
         {
-            // CN and Global share the 7.58 build (2026.11.03); values follow FFXIVOpcodes
-            // PR #300 (a0ffb40) and match Machina 7.58 for ActorControlSelf.
-            ["InitZone"] = ("0x00AB", "0x00AB"),
-            // FateInfo is absent from FFXIVOpcodes; it follows the Host's Matcha 7.58 table
-            // (Matcha upstream fb92f67), the same packet both plugins already shared on 7.57.
-            ["FateInfo"] = ("0x0374", "0x0374"),
-            ["ActorControlSelf"] = ("0x00A9", "0x00A9"),
+            // CN (7.59) and Global (7.58 hotfix) share the 2026.11.25 build. InitZone matches
+            // Unscrambler 7.58.1 and ActorControlSelf matches Machina fb6b78f; all three are
+            // the Host's Matcha 2026.11.25 values (CN client dump, Yarukon 4a63f09).
+            ["InitZone"] = ("0x00CA", "0x00CA"),
+            // Same packet as Matcha's FateInfo, as on 7.57 and 7.58.
+            ["FateInfo"] = ("0x031D", "0x031D"),
+            ["ActorControlSelf"] = ("0x034E", "0x034E"),
         };
         var found = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in data.OfType<JObject>())
@@ -288,7 +288,7 @@ public static partial class HostPluginBridge
             return payload;
         }
 
-        root["version"] = "20261103";
+        root["version"] = "20261125";
         return root.ToString(Newtonsoft.Json.Formatting.None);
     }
 

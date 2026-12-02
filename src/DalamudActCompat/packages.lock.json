@@ -100,8 +100,8 @@
       },
       "Unscrambler.XIV": {
         "type": "Transitive",
-        "resolved": "7.58.0",
-        "contentHash": "1Z1tQimX1vQ2C60btzcSefngGLBjSqmRrVuJCFhM7sNYtd2ECMNtLAIaLlr4J7mucGbwvu1gQqS5FGMCS4OGig=="
+        "resolved": "7.58.1",
+        "contentHash": "UHf9lFur9kHoWZKFclpKAdQNYocmUWe87I1Fv1d/4KHxtsgqqyHaNKAFwDTG2u+v512/NDj5EyvGwmB4NDvJRw=="
       },
       "Advanced Combat Tracker": {
         "type": "Project"
@@ -110,7 +110,7 @@
         "type": "Project",
         "dependencies": {
           "DalamudActCompat.Protocol": "[1.0.0, )",
-          "IINACT": "[2.10.3.12, )"
+          "IINACT": "[2.10.4, )"
         }
       },
       "dalamudactcompat.protocol": {
@@ -128,9 +128,9 @@
           "Machina": "[2.3.1.3, )",
           "Machina.FFXIV": "[2.4.5.5, )",
           "NAudio": "[2.2.1, )",
-          "OverlayPlugin.Core": "[0.19.112, )",
+          "OverlayPlugin.Core": "[0.19.113, )",
           "System.Speech": "[10.0.0, )",
-          "Unscrambler.XIV": "[7.58.0, )"
+          "Unscrambler.XIV": "[7.58.1, )"
         }
       },
       "machina": {

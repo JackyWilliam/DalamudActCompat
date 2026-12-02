@@ -4505,40 +4505,38 @@ void ValidateMatchaAssemblyContract(string packagePath)
                                 throwOnError: true)!
                             ?? throw new TypeLoadException(
                                 "Cafe.Matcha.Constant.OpcodeStorage");
-        // CN and Global share the 7.58 build; values come from FFXIVOpcodes PR #300 (a0ffb40),
-        // plus FateInfo/WorldVisitQueue from Matcha upstream fb92f67 (absent from FFXIVOpcodes).
-        var expectedPatch758Opcodes = new Dictionary<ushort, string>
+        // CN (7.59) and Global (7.58 hotfix) share the 2026.11.25 build. Values are the 7.58
+        // table followed through the CN client dumps (Yarukon/FFXIVNetworkOpcodes 4a63f09).
+        // FishCaught, InventoryTransaction, ItemInfo and ResumeEventScene32 have no verified
+        // 2026.11.25 number and must be absent rather than keep their 7.58 values.
+        var expectedPatch758HotfixOpcodes = new Dictionary<ushort, string>
         {
-            [0x02DF] = "ActorControl",
-            [0x00A9] = "ActorControlSelf",
-            [0x026E] = "CEDirector",
-            [0x014F] = "CompanyAirshipStatus",
-            [0x0260] = "CompanySubmersibleStatus",
-            [0x03BF] = "ContentFinderNotifyPop",
-            [0x03B1] = "ResumeEventScene32",
-            [0x020B] = "EventPlay",
-            [0x039F] = "EventStart",
-            [0x0289] = "Examine",
-            [0x0374] = "FateInfo",
-            [0x00AB] = "InitZone",
-            [0x033D] = "InventoryTransaction",
-            [0x03DA] = "ItemInfo",
-            [0x00B5] = "MarketBoardItemListing",
-            [0x0265] = "MarketBoardItemListingCount",
-            [0x01EB] = "MarketBoardItemListingHistory",
-            [0x83C7] = "MarketBoardRequestItemListingInfo",
-            [0x0176] = "NpcSpawn",
-            [0x01AE] = "PlayerSetup",
-            [0x02FC] = "PlayerSpawn",
-            [0x00F2] = "SubmarineStatusList",
-            [0x0356] = "WorldVisitQueue",
-            [0x0108] = "EventPlay4",
-            [0x01DE] = "SystemLogMessage",
-            [0x0127] = "FishCaught",
-            [0x015D] = "StatusEffectList",
-            [0x8235] = "ClientTrigger",
+            [0x0175] = "ActorControl",
+            [0x034E] = "ActorControlSelf",
+            [0x0304] = "CEDirector",
+            [0x0285] = "CompanyAirshipStatus",
+            [0x0267] = "CompanySubmersibleStatus",
+            [0x008B] = "ContentFinderNotifyPop",
+            [0x015C] = "EventPlay",
+            [0x0152] = "EventStart",
+            [0x008A] = "Examine",
+            [0x031D] = "FateInfo",
+            [0x00CA] = "InitZone",
+            [0x0163] = "MarketBoardItemListing",
+            [0x02A8] = "MarketBoardItemListingCount",
+            [0x03DA] = "MarketBoardItemListingHistory",
+            [0x80ED] = "MarketBoardRequestItemListingInfo",
+            [0x012C] = "NpcSpawn",
+            [0x015F] = "PlayerSetup",
+            [0x00D1] = "PlayerSpawn",
+            [0x0150] = "SubmarineStatusList",
+            [0x00CD] = "WorldVisitQueue",
+            [0x03B4] = "EventPlay4",
+            [0x02E2] = "SystemLogMessage",
+            [0x0393] = "StatusEffectList",
+            [0x8125] = "ClientTrigger",
         };
-        foreach (var (region, expected) in new[] { ("Global", expectedPatch758Opcodes), ("China", expectedPatch758Opcodes) })
+        foreach (var (region, expected) in new[] { ("Global", expectedPatch758HotfixOpcodes), ("China", expectedPatch758HotfixOpcodes) })
         {
             var actual = (IDictionary)opcodeStorage.GetField(region, BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
             Assert(actual.Count == expected.Count && expected.All(pair =>
@@ -4663,7 +4661,7 @@ static void ValidateMatchaEventPackets(Assembly assembly)
         foreach (var region in new[] { "China", "Global" })
         {
             regionProperty.SetValue(config, Enum.Parse(regionType, region));
-            MatchaFishingSmokeTests.Run(assembly, region, MatchaFishingOpcodes.Patch758);
+            MatchaFishingSmokeTests.Run(assembly, region, MatchaFishingOpcodes.Patch758Hotfix);
             object Packet(ushort opcode, uint first, uint second, uint third, bool client = false)
             {
                 var bytes = new byte[56];
@@ -4680,17 +4678,17 @@ static void ValidateMatchaEventPackets(Assembly assembly)
             bool Known(ushort opcode, bool client = false) =>
                 packetType.GetField("Known")!.GetValue(Packet(opcode, 0, 0, 0, client)) is true;
 
-            // FateInfo/WorldVisitQueue use their 7.58 values in both regions (Matcha upstream
-            // fb92f67 changed only the opcodes and kept its parsers). This checks DACT's routing
-            // into those parsers; the real 7.58 payload layout still needs an in-game check.
+            // FateInfo/WorldVisitQueue use their 2026.11.25 values in both regions; Matcha's
+            // parsers are unchanged. This checks DACT's routing into those parsers; the real
+            // payload layout on the new build still needs an in-game check.
             fates.GetType().GetMethod("Clear")!.Invoke(fates, null);
-            var fate = Packet(0x0374, 1234, 1700000000, 900);
+            var fate = Packet(0x031D, 1234, 1700000000, 900);
             Assert(handle.Invoke(monitor, [fate]) is true, $"Matcha {region} did not route FateInfo.");
             var parsed = fates.GetType().GetProperty("Item")!.GetValue(fates, [1234u])!;
             Assert((uint)parsed.GetType().GetField("StartTime")!.GetValue(parsed)! == 1700000000 &&
                 (uint)parsed.GetType().GetField("Duration")!.GetValue(parsed)! == 900,
                 $"Matcha {region} lost FATE time/duration.");
-            var visit = Packet(0x0356, 1, 45, 0);
+            var visit = Packet(0x00CD, 1, 45, 0);
             var visitBytes = (byte[])packetType.GetField("Bytes")!.GetValue(visit)!;
             BitConverter.GetBytes(7u).CopyTo(visitBytes, 36);
             events.Clear();
@@ -4702,11 +4700,17 @@ static void ValidateMatchaEventPackets(Assembly assembly)
                 (uint)payload.GetType().GetField("Time")!.GetValue(payload)! == 45,
                 $"Matcha {region} lost queue position/wait time.");
 
-            // The 7.57 values (CN 0x0259/0x007C) now belong to unrelated packets, and the
-            // SilverDasher placeholder and wrong directions must stay unknown.
+            // The 7.57 (0x0259/0x007C) and 7.58 (0x0374/0x0356) values now belong to unrelated
+            // packets, and the SilverDasher placeholder and wrong directions must stay unknown.
             Assert(!Known(0x0259) && !Known(0x007C) && !Known(0xF009) && !Known(0x00E9) &&
-                   !Known(0x0374, client: true) && !Known(0x0356, client: true),
+                   !Known(0x0374) && !Known(0x0356) &&
+                   !Known(0x031D, client: true) && !Known(0x00CD, client: true),
                 $"Matcha {region} accepted a stale or wrong-direction event opcode.");
+            // The four packets without a verified 2026.11.25 number must not keep their 7.58
+            // values (FishCaught, InventoryTransaction, ResumeEventScene32). ItemInfo's old
+            // 0x03DA is MarketBoardItemListingHistory on this build, so it is known again.
+            Assert(!Known(0x0127) && !Known(0x033D) && !Known(0x03B1),
+                $"Matcha {region} kept a 7.58 opcode that has no verified 2026.11.25 value.");
         }
     }
     finally
@@ -5136,16 +5140,16 @@ void ValidateSilverDasherAssemblyRewrite(string sourceRoot)
     var normalizedOpcodes = normalizedOpcodePayload["data"]!
         .Children<JObject>()
         .ToDictionary(item => item.Value<string>("name")!, StringComparer.Ordinal);
-    // SilverDasher's FateInfo is the same packet as Matcha's 7.58 FateInfo in both regions.
+    // SilverDasher's FateInfo is the same packet as Matcha's FateInfo in both regions.
     Assert(
-        normalizedOpcodePayload.Value<string>("version") == "20261103" &&
-        normalizedOpcodes["InitZone"].Value<string>("cn") == "0x00AB" &&
-        normalizedOpcodes["InitZone"].Value<string>("global") == "0x00AB" &&
-        normalizedOpcodes["FateInfo"].Value<string>("cn") == "0x0374" &&
-        normalizedOpcodes["FateInfo"].Value<string>("global") == "0x0374" &&
-        normalizedOpcodes["ActorControlSelf"].Value<string>("cn") == "0x00A9" &&
-        normalizedOpcodes["ActorControlSelf"].Value<string>("global") == "0x00A9",
-        "SilverDasher opcode data was not normalized to 7.58.");
+        normalizedOpcodePayload.Value<string>("version") == "20261125" &&
+        normalizedOpcodes["InitZone"].Value<string>("cn") == "0x00CA" &&
+        normalizedOpcodes["InitZone"].Value<string>("global") == "0x00CA" &&
+        normalizedOpcodes["FateInfo"].Value<string>("cn") == "0x031D" &&
+        normalizedOpcodes["FateInfo"].Value<string>("global") == "0x031D" &&
+        normalizedOpcodes["ActorControlSelf"].Value<string>("cn") == "0x034E" &&
+        normalizedOpcodes["ActorControlSelf"].Value<string>("global") == "0x034E",
+        "SilverDasher opcode data was not normalized to 2026.11.25.");
     var judge = rewrittenCore
                        .GetType("SilverDasher.ACT.Doppelgangers.Tailor", throwOnError: true)!
                        .GetMethod(
