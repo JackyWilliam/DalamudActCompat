@@ -28,6 +28,7 @@ internal static class HostLifecycleSmokeTests
         await Check("stop during recovery start", () => StopDuringRecoveryAsync(root, PackagedHostDirectory()));
         await Check("stop during failing recovery", () => StopDuringRecoveryAsync(root, FailingHostPackage(root)));
         await Check("blocked Host reader", BlockedHostReaderAsync);
+        await Check("game process pause is not a lost Host", ProcessPauseIsNotHostLossAsync);
         await Check("circuit with failing cleanup", () => CircuitOpensWhenCleanupFailsAsync(root));
         await Check("sign-out during permission refresh", () => SignOutDuringPermissionRefreshAsync(root));
         await Check("factory reset lock ownership", () => FactoryResetLockOwnershipAsync(root));
@@ -272,6 +273,100 @@ internal static class HostLifecycleSmokeTests
             if (!host.HasExited) host.Kill(entireProcessTree: true);
             await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
             await client.DisposeAsync();
+        }
+    }
+
+    // Two players' crash logs ended with "ACT Host heartbeat missing for 20 seconds" and a Host
+    // restart: the game process had stopped running while the runtime handled another plugin's
+    // fatal exception, so the watchdog woke up late and blamed the Host for its own pause.
+    private static async Task ProcessPauseIsNotHostLossAsync()
+    {
+        Assert(HostIpcClient.MeasureWatchdogPause(TimeSpan.FromSeconds(1)) == TimeSpan.Zero &&
+               HostIpcClient.MeasureWatchdogPause(TimeSpan.FromSeconds(2.9)) == TimeSpan.Zero &&
+               HostIpcClient.MeasureWatchdogPause(TimeSpan.FromSeconds(3)) == TimeSpan.FromSeconds(2) &&
+               HostIpcClient.MeasureWatchdogPause(TimeSpan.FromSeconds(21.5)) == TimeSpan.FromSeconds(20.5),
+            "A punctual watchdog tick was treated as a pause, or a long gap was not.");
+        var now = DateTimeOffset.UtcNow.UtcTicks;
+        // The two reported cases: last heartbeat 20.5 s and 16.9 s before the late tick.
+        foreach (var stale in new[] { 20.5, 16.9 })
+        {
+            var pause = HostIpcClient.MeasureWatchdogPause(TimeSpan.FromSeconds(stale + 0.5));
+            var forgiven = HostIpcClient.ForgivePause(now - TimeSpan.FromSeconds(stale).Ticks, pause, now);
+            Assert(TimeSpan.FromTicks(now - forgiven) < HostProtocol.SuspectAfter,
+                $"A {stale} s process pause still counts against the Host.");
+        }
+        Assert(HostIpcClient.ForgivePause(now - TimeSpan.TicksPerSecond, TimeSpan.FromSeconds(20), now) == now,
+            "Forgiving a pause moved a timestamp into the future.");
+
+        // 0 = run normally, 1 = hold the next watchdog tick, 2 = holding.
+        var hold = 0;
+        using var holding = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        await using var peer = await Peer.CreateAsync(() =>
+        {
+            // This callback runs inside the watchdog tick; holding it stands in for the
+            // whole game process not running.
+            if (Interlocked.CompareExchange(ref hold, 2, 1) == 1)
+            {
+                holding.Set();
+                release.Wait(TimeSpan.FromSeconds(20));
+            }
+            return null;
+        });
+        await using var client = peer.Client;
+        var fault = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Faulted += (_, error) => fault.TrySetResult(error);
+
+        // A live Host: one heartbeat every 300 ms that acknowledges everything written so far.
+        var beating = 1;
+        using var stopHost = new CancellationTokenSource();
+        var hostLoop = Task.Run(async () =>
+        {
+            long sequence = 0;
+            while (!stopHost.IsCancellationRequested)
+            {
+                if (Volatile.Read(ref beating) == 1)
+                    await peer.SendHeartbeatAsync(++sequence);
+                await Task.Delay(300);
+            }
+        });
+        try
+        {
+            await Task.Delay(1500);
+            Assert(client.Status == HostConnectionStatus.Connected, "The fixture Host did not keep the session connected.");
+
+            // The process stops for 7 s (longer than DeadAfter). No heartbeat is processed
+            // during that time, exactly as when the reader loop is suspended with the watchdog.
+            Volatile.Write(ref beating, 0);
+            Volatile.Write(ref hold, 1);
+            Assert(holding.Wait(TimeSpan.FromSeconds(3)), "The watchdog tick was not reached.");
+            await Task.Delay(7000);
+            release.Set();
+            // The late tick now runs with a 7 s old heartbeat. It must not fault: the pause
+            // was the watchdog's own.
+            await Task.Delay(1200);
+            Assert(!fault.Task.IsCompleted && client.Status != HostConnectionStatus.Faulted,
+                "A pause of the game process was reported as a lost Host: " +
+                (fault.Task.IsCompleted ? fault.Task.Result.Message : "status Faulted"));
+            // The Host was alive all along, and its heartbeats are heard again.
+            Volatile.Write(ref beating, 1);
+            await Task.Delay(1500);
+            Assert(client.Status == HostConnectionStatus.Connected, "The session did not return to Connected after the pause.");
+
+            // A Host that really goes silent while the watchdog keeps its rhythm still faults.
+            Volatile.Write(ref beating, 0);
+            Exception error;
+            try { error = await fault.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (TimeoutException) { throw new InvalidOperationException("A silent Host was no longer detected after a forgiven pause."); }
+            Assert(error is TimeoutException && error.Message.Contains("heartbeat missing", StringComparison.Ordinal) &&
+                   client.Status == HostConnectionStatus.Faulted,
+                "A silent Host was not reported as a missing heartbeat: " + error.Message);
+        }
+        finally
+        {
+            release.Set();
+            stopHost.Cancel();
+            await hostLoop.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
@@ -737,6 +832,15 @@ internal static class HostLifecycleSmokeTests
             while (await HostFrameCodec.ReadAsync(input, timeout.Token) is { } message)
                 if (message.Type == type) return;
             throw new EndOfStreamException(type);
+        }
+        // A heartbeat from a healthy Host: it has received every frame the client wrote so far.
+        public async Task SendHeartbeatAsync(long sequence)
+        {
+            var written = (long)typeof(HostIpcClient).GetField("lastWrittenSequence", Hidden)!.GetValue(Client)!;
+            var heartbeat = new HostHeartbeat(written, 0, 0, 0, 64L << 20, 64L << 20, 8L << 30, 8, [], []);
+            await HostFrameCodec.WriteAsync(output,
+                HostEnvelope.Create("fixture", sequence, HostMessageTypes.Heartbeat, HostMessagePriority.Control, heartbeat),
+                CancellationToken.None);
         }
         public ValueTask DisposeAsync()
         {
