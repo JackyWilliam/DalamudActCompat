@@ -172,12 +172,13 @@ public static partial class LegacyAssemblyRewriter
         // SystemLogMessage, StatusEffectList), OverlayPlugin 0.19.114 (CEDirector 772),
         // Unscrambler 7.58.1 (InitZone, Examine) and FFXIVOpcodes' client list
         // (MarketBoardRequestItemListingInfo, ClientTrigger).
-        // FFXIVOpcodes' 7.58h server list (PR #302) is not usable: only 6 of 112 packets that
-        // can be checked against the CN dump carry the right number. FishCaught,
-        // InventoryTransaction, ItemInfo and ResumeEventScene32 (MiniCactpotInit) exist only
-        // there, so they have no trustworthy 2026.11.25 value yet. A stale 7.58 number would
-        // feed an unrelated packet into those parsers, so they stay out until a verified
-        // source publishes them (Matcha loses fish-caught, item and Mini Cactpot events).
+        // FishCaught, InventoryTransaction, ItemInfo and ResumeEventScene32 are not in the CN
+        // dump; they come from FFXIVOpcodes' corrected 7.58h list (PR #303, ae2d245, identical
+        // for CN and Global). Its first 7.58h list (PR #302) had names shifted against values
+        // and was left out of 1.0.1.4 for that reason; the corrected one agrees with the CN
+        // dump on 78 of the 79 server packets both name (the one difference is the dump's
+        // CFPreferredRole carrying InitZone's number), against 2 of 79 before. These four have
+        // no second source and none of their numbers belongs to another packet in the dump.
         var patch758Hotfix = new Dictionary<ushort, string>
         {
             [0x0175] = "ActorControl",
@@ -186,11 +187,15 @@ public static partial class LegacyAssemblyRewriter
             [0x0285] = "CompanyAirshipStatus",
             [0x0267] = "CompanySubmersibleStatus",
             [0x008B] = "ContentFinderNotifyPop",
+            // Matcha uses this legacy name for MiniCactpotInit, not EventPlay32.
+            [0x0220] = "ResumeEventScene32",
             [0x015C] = "EventPlay",
             [0x0152] = "EventStart",
             [0x008A] = "Examine",
             [0x031D] = "FateInfo",
             [0x00CA] = "InitZone",
+            [0x023D] = "InventoryTransaction",
+            [0x02F0] = "ItemInfo",
             [0x0163] = "MarketBoardItemListing",
             [0x02A8] = "MarketBoardItemListingCount",
             [0x03DA] = "MarketBoardItemListingHistory",
@@ -202,6 +207,9 @@ public static partial class LegacyAssemblyRewriter
             [0x00CD] = "WorldVisitQueue",
             [0x03B4] = "EventPlay4",
             [0x02E2] = "SystemLogMessage",
+            // 0x0235 was the client-direction ClientTrigger on 7.58; the direction bit keeps
+            // the two apart.
+            [0x0235] = "FishCaught",
             [0x0393] = "StatusEffectList",
             [0x8125] = "ClientTrigger",
         };

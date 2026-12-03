@@ -4507,8 +4507,8 @@ void ValidateMatchaAssemblyContract(string packagePath)
                                 "Cafe.Matcha.Constant.OpcodeStorage");
         // CN (7.59) and Global (7.58 hotfix) share the 2026.11.25 build. Values are the 7.58
         // table followed through the CN client dumps (Yarukon/FFXIVNetworkOpcodes 4a63f09).
-        // FishCaught, InventoryTransaction, ItemInfo and ResumeEventScene32 have no verified
-        // 2026.11.25 number and must be absent rather than keep their 7.58 values.
+        // FishCaught, InventoryTransaction, ItemInfo and ResumeEventScene32 are not in that dump
+        // and follow FFXIVOpcodes' corrected 7.58h list (PR #303, ae2d245).
         var expectedPatch758HotfixOpcodes = new Dictionary<ushort, string>
         {
             [0x0175] = "ActorControl",
@@ -4517,11 +4517,14 @@ void ValidateMatchaAssemblyContract(string packagePath)
             [0x0285] = "CompanyAirshipStatus",
             [0x0267] = "CompanySubmersibleStatus",
             [0x008B] = "ContentFinderNotifyPop",
+            [0x0220] = "ResumeEventScene32",
             [0x015C] = "EventPlay",
             [0x0152] = "EventStart",
             [0x008A] = "Examine",
             [0x031D] = "FateInfo",
             [0x00CA] = "InitZone",
+            [0x023D] = "InventoryTransaction",
+            [0x02F0] = "ItemInfo",
             [0x0163] = "MarketBoardItemListing",
             [0x02A8] = "MarketBoardItemListingCount",
             [0x03DA] = "MarketBoardItemListingHistory",
@@ -4533,6 +4536,7 @@ void ValidateMatchaAssemblyContract(string packagePath)
             [0x00CD] = "WorldVisitQueue",
             [0x03B4] = "EventPlay4",
             [0x02E2] = "SystemLogMessage",
+            [0x0235] = "FishCaught",
             [0x0393] = "StatusEffectList",
             [0x8125] = "ClientTrigger",
         };
@@ -4706,11 +4710,17 @@ static void ValidateMatchaEventPackets(Assembly assembly)
                    !Known(0x0374) && !Known(0x0356) &&
                    !Known(0x031D, client: true) && !Known(0x00CD, client: true),
                 $"Matcha {region} accepted a stale or wrong-direction event opcode.");
-            // The four packets without a verified 2026.11.25 number must not keep their 7.58
-            // values (FishCaught, InventoryTransaction, ResumeEventScene32). ItemInfo's old
-            // 0x03DA is MarketBoardItemListingHistory on this build, so it is known again.
+            // FishCaught, InventoryTransaction, ItemInfo and ResumeEventScene32 are routed by
+            // their 2026.11.25 numbers. Their 7.58 numbers (0x0127, 0x033D, 0x03B1) are other
+            // packets now and stay unknown; ItemInfo's old 0x03DA is
+            // MarketBoardItemListingHistory on this build, so it cannot be checked that way.
+            Assert(Known(0x0235) && Known(0x023D) && Known(0x02F0) && Known(0x0220),
+                $"Matcha {region} does not route the fishing, item or Mini Cactpot packets.");
             Assert(!Known(0x0127) && !Known(0x033D) && !Known(0x03B1),
-                $"Matcha {region} kept a 7.58 opcode that has no verified 2026.11.25 value.");
+                $"Matcha {region} kept a 7.58 fishing, item or Mini Cactpot opcode.");
+            // 0x0235 was ClientTrigger on 7.58 and is FishCaught only in the server direction.
+            Assert(!Known(0x0235, client: true),
+                $"Matcha {region} accepted FishCaught's number in the client direction.");
         }
     }
     finally
