@@ -129,7 +129,8 @@ internal sealed record MatchaFishingOpcodes(
     public const ushort StaleFishCaught758 = 0x0127;
 
     // CN (7.59) and Global (7.58 hotfix) share the 2026.11.25 build; values follow the Host's
-    // Matcha table (CN client dump, Yarukon/FFXIVNetworkOpcodes 4a63f09).
+    // Matcha table (CN client dump, Yarukon/FFXIVNetworkOpcodes 4a63f09). FishCaught is not in
+    // that dump and comes from FFXIVOpcodes' corrected 7.58h list (ae2d245).
     public static MatchaFishingOpcodes Patch758Hotfix { get; } =
-        new(0x015C, 0x03B4, 0x034E, 0x0393, 0x0125, 0x02E2, null, 0x00CA);
+        new(0x015C, 0x03B4, 0x034E, 0x0393, 0x0125, 0x02E2, 0x0235, 0x00CA);
 }
