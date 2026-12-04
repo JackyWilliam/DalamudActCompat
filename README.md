@@ -53,7 +53,7 @@ Dalamud 先安装约 31 MiB 的核心包，插件再按缺失项获取 Host、Ca
 
 ### 3. 获取一次性激活码
 
-注册 DACT 账号需要一次性激活码，可以自助领取：加入 [Discord 服务器](https://discord.gg/mZHFwXe7Gk)，在右侧成员列表的 Bot 分组找到 DACT 并私聊，输入 `/dact` 后点「获取激活码」。领码要求 Discord 账号注册满 30 天，每个 Discord 只能用领来的码注册一个账号，而且这个账号之后只能绑定领码的那个 Discord，所以领来的码转给别人也用不了。
+注册 DACT 账号需要一次性激活码，可以自助领取：加入 [Discord 服务器](https://discord.gg/mZHFwXe7Gk)，在右侧成员列表的 Bot 分组找到 DACT 并私聊，输入 `/dact-code` 领取（也可以输入 `/dact` 后点「获取激活码」）。领码要求 Discord 账号注册满 30 天，每个 Discord 只能用领来的码注册一个账号，而且这个账号之后只能绑定领码的那个 Discord，所以领来的码转给别人也用不了。
 
 达不到条件的，可以加入 QQ 群 **1098561701** 找群主领取，或向已有账号的朋友要邀请码。
 

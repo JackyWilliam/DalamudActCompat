@@ -569,7 +569,7 @@
   "Job: VPR": "VPR",
   "Job: WAR": "WAR",
   "Job: WHM": "WHM",
-  "Message the DACT bot on our Discord server, run /dact and press the first button (Get activation key); your Discord account must be at least 30 days old. You can also join QQ group {0} and ask the owner.": "Écrivez au bot DACT sur notre serveur Discord, lancez /dact et cliquez sur le premier bouton (obtenir une clé d'activation) ; votre compte Discord doit avoir au moins 30 jours. Vous pouvez aussi rejoindre le groupe QQ {0} et demander au propriétaire.",
+  "Message the DACT bot on our Discord server and run /dact-code to get an activation key; your Discord account must be at least 30 days old. You can also join QQ group {0} and ask the owner.": "Écrivez au bot DACT sur notre serveur Discord et lancez /dact-code pour obtenir une clé d'activation ; votre compte Discord doit avoir au moins 30 jours. Vous pouvez aussi rejoindre le groupe QQ {0} et demander au propriétaire.",
   "KO": "KO",
   "KO {0}": "KO {0}",
   "Keep current": "Conserver",
