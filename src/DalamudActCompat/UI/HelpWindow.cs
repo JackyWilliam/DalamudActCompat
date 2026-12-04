@@ -472,8 +472,8 @@ public sealed class HelpWindow : Window
             Steps(
                 text.Get("点「复制绑定码并前往 Discord」，加入 DACT 的 Discord 服务器。", "Click Copy code and open Discord, then join the DACT Discord server."),
                 text.Get("在成员列表的「Bot」分组找到 DACT，右键选择「发消息」。", "Find DACT under Bot in the member list, right-click it and choose Message."),
-                text.Get("私聊输入 /dact，选择绑定账号并粘贴绑定码。回到游戏后会自动进入。",
-                    "In the direct message, type /dact, choose to link your account and paste the code. DACT continues on its own once you return to the game."));
+                text.Get("私聊输入 /dact，选择绑定账号，粘贴绑定码并照抄口令。回到游戏后会自动进入。",
+                    "In the direct message, type /dact, choose to link your account, paste the code and type the passphrase shown. DACT continues on its own once you return to the game."));
             Image("account-discord", text.Get("绑定 Discord", "Linking Discord"));
             Callout(CalloutKind.Tip, text.Get(
                 "绑定后忘记密码或换电脑，都能通过 Discord 找回账号和云备份。一个 Discord 最多绑定 3 个 DACT 账号。",
