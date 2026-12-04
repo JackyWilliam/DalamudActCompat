@@ -261,8 +261,8 @@ public sealed partial class ControlCenterWindow
         using (DactUi.Gap(6))
         {
             DactUi.Wrapped(text.Get("DACT 和激活码均免费，请勿购买或转售。", "DACT and activation keys are free. Do not buy or resell them."), palette.Gold, DactFonts.Small, width - 24 * s);
-            DactUi.Wrapped(text.Format($"在 Discord 服务器私聊 DACT 机器人，输入 /dact 后点「获取激活码」（Discord 账号需注册满 30 天）；也可以加入 QQ 群 {ActivationQqGroup} 找群主领取。",
-                $"Message the DACT bot on our Discord server, run /dact and press the first button (Get activation key); your Discord account must be at least 30 days old. You can also join QQ group {ActivationQqGroup} and ask the owner."), DactUi.HintColor, DactFonts.Small, width - 24 * s);
+            DactUi.Wrapped(text.Format($"在 Discord 服务器私聊 DACT 机器人，输入 /dact-code 领取激活码（Discord 账号需注册满 30 天）；也可以加入 QQ 群 {ActivationQqGroup} 找群主领取。",
+                $"Message the DACT bot on our Discord server and run /dact-code to get an activation key; your Discord account must be at least 30 days old. You can also join QQ group {ActivationQqGroup} and ask the owner."), DactUi.HintColor, DactFonts.Small, width - 24 * s);
             if (DactUi.Button(text.Get("复制 QQ 群号", "Copy QQ group") + "##auth-qq")) ImGui.SetClipboardText(ActivationQqGroup);
             var discord = text.Get("打开 Discord", "Open Discord");
             DactUi.SameLineIfFits(DactUi.ButtonWidth(discord, icon: "external"));

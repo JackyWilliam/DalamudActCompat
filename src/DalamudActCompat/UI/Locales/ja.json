@@ -569,7 +569,7 @@
   "Job: VPR": "ヴァイパー",
   "Job: WAR": "戦士",
   "Job: WHM": "白魔道士",
-  "Message the DACT bot on our Discord server, run /dact and press the first button (Get activation key); your Discord account must be at least 30 days old. You can also join QQ group {0} and ask the owner.": "Discord サーバーで DACT ボットに DM を送り、/dact を実行して最初のボタン（アクティベーションキーを取得）を押してください。Discord アカウントは作成から 30 日以上必要です。QQ グループ {0} に参加してオーナーに頼むこともできます。",
+  "Message the DACT bot on our Discord server and run /dact-code to get an activation key; your Discord account must be at least 30 days old. You can also join QQ group {0} and ask the owner.": "Discord サーバーで DACT ボットに DM を送り、/dact-code を実行するとアクティベーションキーを取得できます。Discord アカウントは作成から 30 日以上必要です。QQ グループ {0} に参加してオーナーに頼むこともできます。",
   "KO": "KO",
   "KO {0}": "戦闘不能 {0}",
   "Keep current": "最新の状態を維持する",

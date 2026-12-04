@@ -569,7 +569,7 @@
   "Job: VPR": "蝰蛇劍士",
   "Job: WAR": "戰士",
   "Job: WHM": "白魔法師",
-  "Message the DACT bot on our Discord server, run /dact and press the first button (Get activation key); your Discord account must be at least 30 days old. You can also join QQ group {0} and ask the owner.": "在 Discord 伺服器私訊 DACT 機器人，輸入 /dact 後點第一個按鈕「获取激活码」（Discord 帳號需註冊滿 30 天）；也可以加入 QQ 群 {0} 找群主領取。",
+  "Message the DACT bot on our Discord server and run /dact-code to get an activation key; your Discord account must be at least 30 days old. You can also join QQ group {0} and ask the owner.": "在 Discord 伺服器私訊 DACT 機器人，輸入 /dact-code 領取啟用碼（Discord 帳號需註冊滿 30 天）；也可以加入 QQ 群 {0} 找群主領取。",
   "KO": "死亡",
   "KO {0}": "死亡 {0}",
   "Keep current": "本次不更改",

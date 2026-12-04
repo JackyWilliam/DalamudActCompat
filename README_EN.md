@@ -51,7 +51,11 @@ Dalamud installs an approximately 31 MiB core package, then the plugin fetches o
 
 ### 3. Obtain a one-time activation key
 
-Registering a DACT account requires a one-time activation key. Join QQ group **1098561701** or the [Discord server](https://discord.gg/mZHFwXe7Gk), then contact the group or server owner to request one.
+Registering a DACT account requires a one-time activation key, which you can claim yourself: join the [Discord server](https://discord.gg/mZHFwXe7Gk), message the DACT bot (listed under Bot on the right) and run `/dact-code` (or run `/dact` and press 获取激活码, Get activation key). Your Discord account must be at least 30 days old. Each Discord can register one account with a claimed key, and that account can only be linked to the Discord that claimed it, so a claimed key is useless to anyone else.
+
+If you do not meet that, join QQ group **1098561701** and ask the owner, or ask a friend who already has an account for an invitation.
+
+When you link Discord for the first time, the linking window asks you to type the passphrase `DACT is free, resellers go to hell` (the Chinese 「本插件完全免费，小店死个妈」 works too); punctuation and spacing do not matter.
 
 > An activation key expires after use. Do not post a received key in an Issue or any other public location.
 
