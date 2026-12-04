@@ -52,8 +52,8 @@ public sealed partial class ControlCenterWindow
                 () => DrawCloudDiscordBindingAction(snapshot));
             BindStep("2", text.Get("在右侧成员列表的「Bot」分组找到 DACT，右键选择「发消息」。",
                 "Find DACT under Bot in the member list on the right. Right-click it and choose Message."), inner, null);
-            BindStep("3", text.Get("在私聊输入 /dact 并选择 DACT 命令，点「绑定账号」，粘贴后提交。",
-                "In the private chat, use /dact and select DACT's command. Choose Link account, paste and submit."), inner,
+            BindStep("3", text.Get("在私聊输入 /dact 并选择 DACT 命令，点「绑定账号」，粘贴绑定码、照抄口令后提交。",
+                "In the private chat, use /dact and select DACT's command. Choose Link account, paste the code, type the passphrase shown, and submit."), inner,
                 () => DactUi.Hint(text.Get("机器人确认后回到游戏即可，无需再点确认。", "Once the bot confirms, return to the game. No extra confirmation is needed.")));
         }
         ImGui.EndGroup();

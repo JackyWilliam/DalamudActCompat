@@ -98,7 +98,7 @@ public sealed partial class ControlCenterWindow
             : text.Get("云备份恢复保护尚未就绪；登录后会自动检查，请暂时保留原恢复密钥。", "Cloud recovery protection is pending; it is checked automatically after login. Keep your original recovery key for now.");
         var how = bound
             ? text.Get("忘记密码时，在 /dact 菜单点「找回密码」，再选择账号。", "To recover a password, choose Recover password in /dact, then select your account.")
-            : text.Get("在 /dact 菜单点「绑定账号」，粘贴后提交。", "Choose Link account in /dact, paste your code, and submit.");
+            : text.Get("在 /dact 菜单点「绑定账号」，粘贴绑定码、照抄口令后提交。", "Choose Link account in /dact, paste your code, type the passphrase shown, and submit.");
         DactUi.Hint(text.IsChinese ? protection + how : protection + " " + how);
         if (!bound && recovery?.DiscordAvailable != true)
             DactUi.Wrapped(text.Get("Discord 机器人尚未就绪。", "The Discord bot is not ready yet."), DactTheme.Palette.Gold, DactFonts.Small);
