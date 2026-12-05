@@ -31,10 +31,65 @@ public sealed record ActEncounterSnapshot(
     public IReadOnlyList<ActCombatantSnapshot>? ParsedPlayers { get; init; }
 
     public ParserScopeContext? ParserContext { get; init; }
+
+    public IReadOnlyList<ActActionSummarySnapshot> ActionSummaries { get; init; } = [];
+
+    public IReadOnlyList<ActDeathEventSnapshot> DeathEvents { get; init; } = [];
 }
 
 public sealed record ParserScopeContext(ParserScope AutoScope, int LocalPartyGroup,
     IReadOnlyList<string> PartyMemberIds);
+
+public enum ActActionSummaryKind
+{
+    OutgoingDamage = 0,
+    OutgoingHealing = 1,
+    IncomingDamage = 2,
+    IncomingHealing = 3,
+}
+
+public sealed record ActActionSummarySnapshot(
+    string CombatantId,
+    string ActionName,
+    long TotalDamage,
+    long TotalHealing,
+    int Uses,
+    int Crits,
+    int DirectHits,
+    int CriticalDirectHits = 0,
+    long MinAmount = 0,
+    long MaxAmount = 0,
+    long TotalOverheal = 0,
+    ActActionSummaryKind Kind = ActActionSummaryKind.OutgoingDamage,
+    string CounterpartyName = "");
+
+public enum ActDeathRecapEventKind
+{
+    Damage = 0,
+    Healing = 1,
+}
+
+public sealed record ActDeathRecapEventSnapshot(
+    DateTimeOffset Timestamp,
+    ActDeathRecapEventKind Kind,
+    string SourceName,
+    string ActionName,
+    long Amount,
+    long Overheal = 0,
+    bool IsCritical = false,
+    bool IsDirect = false,
+    long? TargetHpAfter = null,
+    long? TargetMaxHp = null,
+    string? SourceId = null);
+
+public sealed record ActDeathEventSnapshot(
+    DateTimeOffset Timestamp,
+    string CombatantId,
+    string CombatantName,
+    string? LastDamageSource,
+    string? LastDamageAction = null,
+    long LastDamageAmount = 0,
+    IReadOnlyList<ActDeathRecapEventSnapshot>? RecapEvents = null);
 
 public sealed record ActCombatantSnapshot(
     string Id,
@@ -54,4 +109,9 @@ public sealed record ActCombatantSnapshot(
     int DirectHits = 0,
     string HighestDamageAction = "",
     long HighestDamage = 0,
-    int PartyGroup = 0);
+    int PartyGroup = 0,
+    long TotalDamageTaken = 0,
+    long TotalHealingTaken = 0,
+    long TotalOverheal = 0,
+    int HealHits = 0,
+    int CriticalHeals = 0);

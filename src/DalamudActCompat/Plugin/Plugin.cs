@@ -78,6 +78,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly RoleSplitMeterWindow roleSplitDamageWindow;
     private readonly RoleSplitMeterWindow roleSplitHealerWindow;
     private readonly MeterStyleEditorWindow meterStyleEditorWindow;
+    private readonly CombatDetailWindow combatDetailWindow;
     private readonly SimplifiedHomeWindow simplifiedHomeWindow;
     private readonly FflogsEstimateService fflogsEstimateService;
     private readonly FflogsUploadService fflogsUploadService;
@@ -584,6 +585,12 @@ public sealed class Plugin : IDalamudPlugin
             new GameIconLookup(MatchaWorldChangedIconId));
         matchaDutyEnteredIcon = textureProvider.GetFromGameIcon(
             new GameIconLookup(MatchaDutyEnteredIconId));
+        combatDetailWindow = new CombatDetailWindow(
+            meterService,
+            configuration,
+            text,
+            logoTexture,
+            zoneNameLocalizer.Localize);
         meterWindow = new MeterWindow(
             meterService,
             fflogsEstimateService,
@@ -594,14 +601,16 @@ public sealed class Plugin : IDalamudPlugin
             transitionStatusIcon,
             endedStatusIcon,
             zoneNameLocalizer.Localize,
-            SaveConfiguration);
+            SaveConfiguration,
+            (combatantId, tab) => combatDetailWindow.OpenForCombatant(combatantId, tab));
         meterWindow.IsOpen = configuration.Meter.IsVisible;
         horizontalMeterWindow = new HorizontalMeterWindow(
             meterService,
             configuration,
             text,
             jobIcons,
-            SaveConfiguration)
+            SaveConfiguration,
+            (combatantId, tab) => combatDetailWindow.OpenForCombatant(combatantId, tab))
         {
             IsOpen = configuration.Meter.IsVisible,
         };
@@ -889,6 +898,7 @@ public sealed class Plugin : IDalamudPlugin
         meterWindowSystem.AddWindow(roleSplitDamageWindow);
         meterWindowSystem.AddWindow(roleSplitHealerWindow);
         windowSystem.AddWindow(meterStyleEditorWindow);
+        windowSystem.AddWindow(combatDetailWindow);
         windowSystem.AddWindow(simplifiedHomeWindow);
         settingsWindow.HotkeyEditor = overlayHotkeyEditor;
         windowSystem.AddWindow(settingsWindow);
@@ -914,7 +924,7 @@ public sealed class Plugin : IDalamudPlugin
         pluginInterface.UiBuilder.OpenMainUi += OpenMainUi;
         commandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Control Center. Args: on, off, meter, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
+            HelpMessage = "Open Control Center. Args: on, off, meter, detail, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
         });
 
         lifecycle = new PluginLifecycle(
@@ -1318,6 +1328,7 @@ public sealed class Plugin : IDalamudPlugin
         launcherWindow.IsOpen = false;
         thirdPartyPluginNoticeWindow.IsOpen = false;
         meterStyleEditorWindow.IsOpen = false;
+        combatDetailWindow.IsOpen = false;
         simplifiedHomeWindow.IsOpen = false;
         searchWindow.IsOpen = false;
         feedbackWindow.IsOpen = false;
@@ -1835,6 +1846,9 @@ public sealed class Plugin : IDalamudPlugin
             // 1.0: the history window became the 战斗记录 page of the control centre.
             case "history":
                 settingsWindow.OpenHistory(0);
+                break;
+            case "detail":
+                combatDetailWindow.OpenForCombatant(null);
                 break;
             case "logs":
                 settingsWindow.OpenHistory(2);
