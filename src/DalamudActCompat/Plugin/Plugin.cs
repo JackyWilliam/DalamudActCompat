@@ -73,11 +73,15 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ScenePresetController scenePresets;
     private bool scenePresetFailureLogged;
     private readonly PluginLifecycle lifecycle;
+    private readonly MeterService meterService;
+    private readonly GameChatExportSender chatExportSender;
+    private readonly LogReplayController logReplayController;
     private readonly MeterWindow meterWindow;
     private readonly HorizontalMeterWindow horizontalMeterWindow;
     private readonly RoleSplitMeterWindow roleSplitDamageWindow;
     private readonly RoleSplitMeterWindow roleSplitHealerWindow;
     private readonly MeterStyleEditorWindow meterStyleEditorWindow;
+    private readonly CombatDetailWindow combatDetailWindow;
     private readonly SimplifiedHomeWindow simplifiedHomeWindow;
     private readonly FflogsEstimateService fflogsEstimateService;
     private readonly FflogsUploadService fflogsUploadService;
@@ -530,6 +534,7 @@ public sealed class Plugin : IDalamudPlugin
                     ["payload"] = payload,
                 }));
         actRuntime.RawLogLineReceived += OnRawLogLineForHost;
+        actRuntime.ReplayLogLineForHost += OnReplayLogLineForHost;
         actRuntime.ZoneChanged += OnZoneChangedForHost;
         actRuntime.NetworkReceived += OnNetworkReceivedForHost;
         actRuntime.NetworkSent += OnNetworkSentForMatchaHost;
@@ -548,7 +553,13 @@ public sealed class Plugin : IDalamudPlugin
             fflogsEstimateService.CaptureAvailableEstimates,
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds));
         parserEngine = new ParserEngine(parserAdapter);
-        var meterService = new MeterService(stateStore, () => configuration.Meter, () => configuration.ParserScope);
+        meterService = new MeterService(stateStore, () => configuration.Meter, () => configuration.ParserScope);
+        chatExportSender = new GameChatExportSender(framework, logger);
+        logReplayController = new LogReplayController(
+            actRuntime.DispatchReplayLogLine,
+            snapshot => meterService.PinExternalEncounter(ActEncounterMapper.Map(snapshot), isReplay: true),
+            meterService.ClearReplayEncounter,
+            id => dataManager.GetExcelSheet<Lumina.Excel.Sheets.Status>().GetRowOrDefault(id)?.Name.ToString());
 
         text = new UiText(configuration);
         DactTheme.GameAssets = new GameSkinAssets(textureProvider, dataManager);
@@ -584,6 +595,14 @@ public sealed class Plugin : IDalamudPlugin
             new GameIconLookup(MatchaWorldChangedIconId));
         matchaDutyEnteredIcon = textureProvider.GetFromGameIcon(
             new GameIconLookup(MatchaDutyEnteredIconId));
+        combatDetailWindow = new CombatDetailWindow(
+            meterService,
+            configuration,
+            text,
+            logoTexture,
+            zoneNameLocalizer.Localize,
+            SaveConfiguration,
+            SendEncounterSummaryToChat);
         meterWindow = new MeterWindow(
             meterService,
             fflogsEstimateService,
@@ -594,14 +613,21 @@ public sealed class Plugin : IDalamudPlugin
             transitionStatusIcon,
             endedStatusIcon,
             zoneNameLocalizer.Localize,
-            SaveConfiguration);
+            SaveConfiguration,
+            (combatantId, tab) => combatDetailWindow.OpenForCombatant(combatantId, tab),
+            SendEncounterSummaryToChat,
+            () => settingsWindow?.OpenHistory(0));
         meterWindow.IsOpen = configuration.Meter.IsVisible;
         horizontalMeterWindow = new HorizontalMeterWindow(
             meterService,
             configuration,
             text,
             jobIcons,
-            SaveConfiguration)
+            SaveConfiguration,
+            (combatantId, tab) => combatDetailWindow.OpenForCombatant(combatantId, tab),
+            zoneNameLocalizer.Localize,
+            SendEncounterSummaryToChat,
+            () => settingsWindow?.OpenHistory(0))
         {
             IsOpen = configuration.Meter.IsVisible,
         };
@@ -611,7 +637,10 @@ public sealed class Plugin : IDalamudPlugin
             text,
             meterWindow,
             SaveConfiguration,
-            RoleSplitGroup.DamageTank)
+            RoleSplitGroup.DamageTank,
+            zoneNameLocalizer.Localize,
+            SendEncounterSummaryToChat,
+            () => settingsWindow?.OpenHistory(0))
         {
             IsOpen = configuration.Meter.IsVisible,
         };
@@ -621,7 +650,10 @@ public sealed class Plugin : IDalamudPlugin
             text,
             meterWindow,
             SaveConfiguration,
-            RoleSplitGroup.Healer)
+            RoleSplitGroup.Healer,
+            zoneNameLocalizer.Localize,
+            SendEncounterSummaryToChat,
+            () => settingsWindow?.OpenHistory(0))
         {
             IsOpen = configuration.Meter.IsVisible,
         };
@@ -840,6 +872,25 @@ public sealed class Plugin : IDalamudPlugin
             : null;
         settingsWindow.StatusName = id => dataManager.GetExcelSheet<Lumina.Excel.Sheets.Status>().GetRowOrDefault(id)?.Name.ToString();
         settingsWindow.ActiveCombatLogDirectory = ResolveActiveCombatLogDirectory;
+        settingsWindow.LogReplay = logReplayController;
+        settingsWindow.PickActLogFile = done => filePicker.OpenFile(
+            "import-act-log",
+            text.Get("选择 ACT 日志文件 (.log)", "Select ACT log file (.log)"),
+            [".log"],
+            (success, selectedPaths) => done(success ? selectedPaths.FirstOrDefault() : null),
+            1,
+            ResolveActiveCombatLogDirectory());
+        settingsWindow.ImportEncounterToHistory = encounter => encounterService.QueueFinishedEncounter(encounter);
+        settingsWindow.ShowEncounterInMeter = encounter =>
+        {
+            meterService.PinExternalEncounter(encounter, isReplay: false);
+            // Preserve the user's saved meter position; OpenMeter() recenters for explicit window recovery.
+            if (!configuration.Meter.IsVisible)
+            {
+                SetMeterVisible(true);
+            }
+        };
+        settingsWindow.SendEncounterToChat = SendEncounterSummaryToChat;
         settingsWindow.BuildDiagnosticReport = BuildDiagnosticReport;
         // Read on the draw thread when a request is prepared; null before a character is loaded.
         settingsWindow.LocalIdentity = () => playerState.IsLoaded && !string.IsNullOrWhiteSpace(playerState.CharacterName)
@@ -889,6 +940,7 @@ public sealed class Plugin : IDalamudPlugin
         meterWindowSystem.AddWindow(roleSplitDamageWindow);
         meterWindowSystem.AddWindow(roleSplitHealerWindow);
         windowSystem.AddWindow(meterStyleEditorWindow);
+        windowSystem.AddWindow(combatDetailWindow);
         windowSystem.AddWindow(simplifiedHomeWindow);
         settingsWindow.HotkeyEditor = overlayHotkeyEditor;
         windowSystem.AddWindow(settingsWindow);
@@ -914,7 +966,7 @@ public sealed class Plugin : IDalamudPlugin
         pluginInterface.UiBuilder.OpenMainUi += OpenMainUi;
         commandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Control Center. Args: on, off, meter, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
+            HelpMessage = "Open Control Center. Args: on, off, meter, detail, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
         });
 
         lifecycle = new PluginLifecycle(
@@ -962,6 +1014,8 @@ public sealed class Plugin : IDalamudPlugin
         CancelCloudRuntimeSession();
         independentHostStartupCancellation.Cancel();
         bundledPluginUpdateChecker.Dispose();
+        logReplayController.Dispose();
+        chatExportSender.Dispose();
         // An in-flight AI request then fails as cancelled instead of outliving this load context.
         var aiRelay = AiClient.Relay;
         AiClient.Relay = null;
@@ -1011,6 +1065,7 @@ public sealed class Plugin : IDalamudPlugin
         windowSystem.RemoveAllWindows();
         meterWindowSystem.RemoveAllWindows();
         actRuntime.RawLogLineReceived -= OnRawLogLineForHost;
+        actRuntime.ReplayLogLineForHost -= OnReplayLogLineForHost;
         actRuntime.ZoneChanged -= OnZoneChangedForHost;
         actRuntime.NetworkReceived -= OnNetworkReceivedForHost;
         actRuntime.NetworkSent -= OnNetworkSentForMatchaHost;
@@ -1318,6 +1373,7 @@ public sealed class Plugin : IDalamudPlugin
         launcherWindow.IsOpen = false;
         thirdPartyPluginNoticeWindow.IsOpen = false;
         meterStyleEditorWindow.IsOpen = false;
+        combatDetailWindow.IsOpen = false;
         simplifiedHomeWindow.IsOpen = false;
         searchWindow.IsOpen = false;
         feedbackWindow.IsOpen = false;
@@ -1836,8 +1892,18 @@ public sealed class Plugin : IDalamudPlugin
             case "history":
                 settingsWindow.OpenHistory(0);
                 break;
+            case "detail":
+                combatDetailWindow.OpenForCombatant(null);
+                break;
             case "logs":
                 settingsWindow.OpenHistory(2);
+                break;
+            case "replay":
+            case "import":
+                settingsWindow.OpenHistory(3);
+                break;
+            case "export":
+                HandleExportCommand(remainder);
                 break;
             case "status":
                 statusWindow.IsOpen = true;
@@ -1852,7 +1918,10 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "sample":
                 LoadSampleEncounter();
-                OpenMeter();
+                if (!configuration.Meter.IsVisible)
+                {
+                    SetMeterVisible(true);
+                }
                 break;
             case "host":
                 if (configuration.SimplifiedModeEnabled)
@@ -1928,6 +1997,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void LoadSampleEncounter()
     {
+        meterService.SelectLiveEncounter();
         stateStore.UpdateCurrent(SampleEncounterFactory.Create(DateTimeOffset.UtcNow));
         logger.Information("Loaded sample encounter snapshot.");
     }
@@ -5207,6 +5277,97 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
+    private void OnReplayLogLineForHost(
+        DateTimeOffset timestamp,
+        string rawLine,
+        string actLine)
+    {
+        if (!IsDactAccessAllowed())
+        {
+            return;
+        }
+
+        hostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport: false);
+        genericHostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport: false);
+    }
+
+    private void SendEncounterSummaryToChat(
+        Encounter encounter,
+        GameChatChannel channel,
+        EncounterExportPreset preset)
+    {
+        var commands = EncounterTextExporter.BuildChatCommands(
+            encounter,
+            configuration.Meter,
+            text,
+            channel,
+            zoneNameLocalizer.Localize,
+            preset,
+            configuration.Meter.ExportCustomTemplate,
+            configuration.Meter.ExportCustomRowTemplate);
+        if (commands.Count > 0)
+        {
+            _ = chatExportSender.SendCommandsAsync(commands);
+        }
+    }
+
+    private void HandleExportCommand(string target)
+    {
+        var encounter = meterService.DisplayEncounter;
+        if (encounter is null)
+        {
+            logger.Warning("No encounter data available to export.");
+            return;
+        }
+
+        var arg = target.Trim().ToLowerInvariant();
+        switch (arg)
+        {
+            case "e":
+            case "echo":
+                SendEncounterSummaryToChat(encounter, GameChatChannel.Echo, EncounterExportPreset.PartySummary);
+                break;
+            case "p":
+            case "party":
+                SendEncounterSummaryToChat(encounter, GameChatChannel.Party, EncounterExportPreset.PartySummary);
+                break;
+            case "a":
+            case "alliance":
+                SendEncounterSummaryToChat(encounter, GameChatChannel.Alliance, EncounterExportPreset.PartySummary);
+                break;
+            case "fc":
+                SendEncounterSummaryToChat(encounter, GameChatChannel.FreeCompany, EncounterExportPreset.PartySummary);
+                break;
+            case "self":
+                ImGui.SetClipboardText(EncounterTextExporter.Format(
+                    encounter,
+                    configuration.Meter,
+                    text,
+                    zoneNameLocalizer.Localize,
+                    EncounterExportPreset.SelfOnly));
+                break;
+            case "full":
+            case "multiline":
+                ImGui.SetClipboardText(EncounterTextExporter.Format(
+                    encounter,
+                    configuration.Meter,
+                    text,
+                    zoneNameLocalizer.Localize,
+                    EncounterExportPreset.PartyMultiline));
+                break;
+            default:
+                ImGui.SetClipboardText(EncounterTextExporter.Format(
+                    encounter,
+                    configuration.Meter,
+                    text,
+                    zoneNameLocalizer.Localize,
+                    EncounterExportPreset.PartySummary,
+                    configuration.Meter.ExportCustomTemplate,
+                    configuration.Meter.ExportCustomRowTemplate));
+                break;
+        }
+    }
+
     private void OnRawLogLineForHost(
         DateTimeOffset timestamp,
         string rawLine,
@@ -5377,6 +5538,10 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnEncounterChangedForHost(bool finished)
     {
+        if (!finished)
+        {
+            logReplayController.NotifyLiveCombatStarted();
+        }
         if (!IsDactAccessAllowed())
         {
             return;

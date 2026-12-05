@@ -23,4 +23,20 @@ public sealed record Combatant(
     int DirectHits = 0,
     string HighestDamageAction = "",
     long HighestDamage = 0,
-    int PartyGroup = 0);
+    int PartyGroup = 0,
+    long TotalDamageTaken = 0,
+    long TotalHealingTaken = 0,
+    long TotalOverheal = 0,
+    int HealHits = 0,
+    int CriticalHeals = 0)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    [Newtonsoft.Json.JsonIgnore]
+    public long EffectiveHealing => Math.Max(0, TotalHealing - Math.Clamp(TotalOverheal, 0, TotalHealing));
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    [Newtonsoft.Json.JsonIgnore]
+    public double OverhealPercent => TotalHealing > 0
+        ? Math.Clamp(TotalOverheal, 0, TotalHealing) * 100.0 / TotalHealing
+        : 0;
+}

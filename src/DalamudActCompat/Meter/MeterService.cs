@@ -20,6 +20,10 @@ public sealed class MeterService
     private IReadOnlyList<CombatantRow> cachedRows = Array.Empty<CombatantRow>();
     private Guid cachedEncounterId;
     private DateTimeOffset nextRefresh;
+    private Guid? selectedHistoryEncounterId;
+    private Encounter? pinnedExternalEncounter;
+    private bool pinnedExternalIsReplay;
+    private Guid? lastSeenLiveActiveEncounterId;
 
     public MeterService(EncounterStateStore stateStore, MeterSettings settings, Func<ParserScope>? parserScope = null)
         : this(stateStore, () => settings, parserScope)
@@ -35,7 +39,236 @@ public sealed class MeterService
         this.parserScope = parserScope ?? (() => ParserScope.All);
     }
 
-    public Encounter? DisplayEncounter => Project(stateStore.GetDisplayEncounter(Settings.DisplayScope == MeterDisplayScope.ParserScope));
+    public bool IsViewingHistory
+    {
+        get
+        {
+            lock (cacheLock)
+            {
+                return selectedHistoryEncounterId is not null ||
+                       (pinnedExternalEncounter is not null && !pinnedExternalIsReplay);
+            }
+        }
+    }
+
+    public bool IsViewingReplay
+    {
+        get
+        {
+            lock (cacheLock)
+            {
+                return pinnedExternalEncounter is not null && pinnedExternalIsReplay;
+            }
+        }
+    }
+
+    public Guid? SelectedHistoryEncounterId
+    {
+        get
+        {
+            lock (cacheLock)
+            {
+                return selectedHistoryEncounterId ?? pinnedExternalEncounter?.Id;
+            }
+        }
+    }
+
+    public void SelectLiveEncounter()
+    {
+        lock (cacheLock)
+        {
+            selectedHistoryEncounterId = null;
+            pinnedExternalEncounter = null;
+            pinnedExternalIsReplay = false;
+            nextRefresh = DateTimeOffset.MinValue;
+            projectedSource = null;
+            projectedEncounter = null;
+        }
+    }
+
+    public bool SelectHistoryEncounter(Guid encounterId)
+    {
+        var snapshot = stateStore.GetSnapshot();
+        var found = FindEncounterById(snapshot.Recent, encounterId);
+        if (found is null)
+        {
+            return false;
+        }
+
+        lock (cacheLock)
+        {
+            selectedHistoryEncounterId = found.Id;
+            pinnedExternalEncounter = null;
+            pinnedExternalIsReplay = false;
+            nextRefresh = DateTimeOffset.MinValue;
+            projectedSource = null;
+            projectedEncounter = null;
+        }
+        return true;
+    }
+
+    public void PinExternalEncounter(Encounter encounter, bool isReplay = false)
+    {
+        ArgumentNullException.ThrowIfNull(encounter);
+        lock (cacheLock)
+        {
+            selectedHistoryEncounterId = null;
+            pinnedExternalEncounter = encounter;
+            pinnedExternalIsReplay = isReplay;
+            nextRefresh = DateTimeOffset.MinValue;
+            projectedSource = null;
+            projectedEncounter = null;
+        }
+    }
+
+    public void ClearReplayEncounter()
+    {
+        lock (cacheLock)
+        {
+            if (!pinnedExternalIsReplay)
+            {
+                return;
+            }
+
+            pinnedExternalEncounter = null;
+            pinnedExternalIsReplay = false;
+            nextRefresh = DateTimeOffset.MinValue;
+            projectedSource = null;
+            projectedEncounter = null;
+        }
+    }
+
+    public IReadOnlyList<MeterHistoryOption> GetQuickHistoryOptions(
+        Func<uint?, string, string>? localizeZoneName = null,
+        int maxEntries = 24)
+    {
+        var recent = stateStore.GetSnapshot().Recent;
+        if (recent.Count == 0 || maxEntries <= 0)
+        {
+            return [];
+        }
+
+        var options = new List<MeterHistoryOption>(Math.Min(maxEntries, recent.Count * 2));
+        foreach (var entry in recent)
+        {
+            if (options.Count >= maxEntries)
+            {
+                break;
+            }
+
+            if (entry.SegmentRecords.Count > 0)
+            {
+                var folderTitle = ResolveOptionTitle(entry, localizeZoneName);
+                for (var index = entry.SegmentRecords.Count - 1; index >= 0 && options.Count < maxEntries; index--)
+                {
+                    var pull = entry.SegmentRecords[index];
+                    var pullTitle = ResolveOptionTitle(pull, localizeZoneName);
+                    var displayTitle = string.Equals(pullTitle, folderTitle, StringComparison.OrdinalIgnoreCase)
+                        ? $"{folderTitle} #{index + 1}"
+                        : $"{pullTitle} (#{index + 1})";
+                    options.Add(new MeterHistoryOption(
+                        pull.Id,
+                        displayTitle,
+                        localizeZoneName?.Invoke(pull.TerritoryId, pull.ZoneName) ?? pull.ZoneName,
+                        pull.StartTime,
+                        pull.EffectiveDuration,
+                        pull.TotalDamage,
+                        pull.TotalDeaths));
+                }
+            }
+            else
+            {
+                options.Add(new MeterHistoryOption(
+                    entry.Id,
+                    ResolveOptionTitle(entry, localizeZoneName),
+                    localizeZoneName?.Invoke(entry.TerritoryId, entry.ZoneName) ?? entry.ZoneName,
+                    entry.StartTime,
+                    entry.EffectiveDuration,
+                    entry.TotalDamage,
+                    entry.TotalDeaths));
+            }
+        }
+
+        return options;
+    }
+
+    public Encounter? DisplayEncounter
+    {
+        get
+        {
+            var snapshot = stateStore.GetSnapshot();
+            var liveCurrent = snapshot.Current;
+            Encounter? selected = null;
+            lock (cacheLock)
+            {
+                if (liveCurrent is { IsActive: true } && liveCurrent.Id != lastSeenLiveActiveEncounterId)
+                {
+                    lastSeenLiveActiveEncounterId = liveCurrent.Id;
+                    if (Settings.AutoReturnToLiveOnCombat &&
+                        (selectedHistoryEncounterId is not null || pinnedExternalEncounter is not null))
+                    {
+                        selectedHistoryEncounterId = null;
+                        pinnedExternalEncounter = null;
+                        pinnedExternalIsReplay = false;
+                        nextRefresh = DateTimeOffset.MinValue;
+                    }
+                }
+
+                if (pinnedExternalEncounter is not null)
+                {
+                    selected = pinnedExternalEncounter;
+                }
+                else if (selectedHistoryEncounterId is { } historyId)
+                {
+                    var found = FindEncounterById(snapshot.Recent, historyId);
+                    if (found is not null)
+                    {
+                        selected = found;
+                    }
+                    else
+                    {
+                        selectedHistoryEncounterId = null;
+                    }
+                }
+            }
+
+            return Project(selected ?? stateStore.GetDisplayEncounter(Settings.DisplayScope == MeterDisplayScope.ParserScope));
+        }
+    }
+
+    private static Encounter? FindEncounterById(IReadOnlyList<Encounter> recent, Guid encounterId)
+    {
+        foreach (var entry in recent)
+        {
+            if (entry.Id == encounterId)
+            {
+                return entry.SegmentRecords.Count > 0 ? entry.SegmentRecords[^1] : entry;
+            }
+
+            foreach (var pull in entry.SegmentRecords)
+            {
+                if (pull.Id == encounterId)
+                {
+                    return pull;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string ResolveOptionTitle(Encounter encounter, Func<uint?, string, string>? localizeZoneName)
+    {
+        if (string.IsNullOrWhiteSpace(encounter.EnemyName) ||
+            string.Equals(encounter.EnemyName, "Encounter", StringComparison.OrdinalIgnoreCase))
+        {
+            return localizeZoneName?.Invoke(encounter.TerritoryId, encounter.ZoneName) ?? encounter.ZoneName;
+        }
+
+        return string.Equals(encounter.EnemyName, encounter.ZoneName, StringComparison.OrdinalIgnoreCase)
+            ? localizeZoneName?.Invoke(encounter.TerritoryId, encounter.EnemyName) ?? encounter.EnemyName
+            : encounter.EnemyName;
+    }
 
     private Encounter? Project(Encounter? encounter)
     {
@@ -263,3 +496,12 @@ public sealed record CombatantRow(
     double Rdps = 0,
     double EncDps = 0,
     double ExtDps = 0);
+
+public sealed record MeterHistoryOption(
+    Guid EncounterId,
+    string Title,
+    string ZoneName,
+    DateTimeOffset StartTime,
+    TimeSpan Duration,
+    long TotalDamage,
+    int TotalDeaths);
