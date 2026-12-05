@@ -737,6 +737,56 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     public event Action<DateTimeOffset, string, string, bool>? RawLogLineReceived;
 
+    /// <summary>
+    /// Fires for replayed historical log lines when the user explicitly opts in to
+    /// forwarding replay traffic to external ACT Hosts (for example, testing triggers).
+    /// Deliberately separate from <see cref="RawLogLineReceived"/> so replay never feeds
+    /// live FFLogs estimation or live parser state.
+    /// </summary>
+    public event Action<DateTimeOffset, string, string>? ReplayLogLineForHost;
+
+    private static readonly AsyncLocal<ReplayDispatchScope?> ActiveReplayScope = new();
+
+    private sealed record ReplayDispatchScope(bool DispatchToExternalHosts);
+
+    public void DispatchReplayLogLine(
+        DateTimeOffset detectedTime,
+        string rawLine,
+        bool dispatchToOverlays,
+        bool dispatchToExternalHosts)
+    {
+        if (string.IsNullOrWhiteSpace(rawLine) || (!dispatchToOverlays && !dispatchToExternalHosts))
+        {
+            return;
+        }
+
+        if (dispatchToOverlays && IsOverlayRunning)
+        {
+            var previous = ActiveReplayScope.Value;
+            ActiveReplayScope.Value = new ReplayDispatchScope(dispatchToExternalHosts);
+            try
+            {
+                // Dispatch through NotACT's ParseRawLogLine without writing to the live
+                // Network_*.log writer so OverlayPlugin / Cactbot receive live events cleanly.
+                ActGlobals.oFormActMain.ParseRawLogLine(false, detectedTime.LocalDateTime, rawLine);
+            }
+            catch (Exception ex)
+            {
+                log.Warning(ex, "Offline log replay failed to dispatch a line to OverlayPlugin.");
+            }
+            finally
+            {
+                ActiveReplayScope.Value = previous;
+            }
+            return;
+        }
+
+        if (dispatchToExternalHosts)
+        {
+            ReplayLogLineForHost?.Invoke(detectedTime, rawLine, rawLine);
+        }
+    }
+
     public event Action<uint, string>? ZoneChanged;
 
     public event Action<string, long, byte[]>? NetworkReceived;
@@ -1991,6 +2041,18 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     private void OnBeforeLogLineReadSerialized(bool isImport, LogLineEventArgs logInfo)
     {
+        if (ActiveReplayScope.Value is { } replay)
+        {
+            if (replay.DispatchToExternalHosts)
+            {
+                ReplayLogLineForHost?.Invoke(
+                    new DateTimeOffset(logInfo.detectedTime),
+                    logInfo.originalLogLine,
+                    logInfo.logLine);
+            }
+            return;
+        }
+
         RawLogLineReceived?.Invoke(
             new DateTimeOffset(logInfo.detectedTime),
             logInfo.originalLogLine,

@@ -20,16 +20,22 @@ public sealed class CombatDetailWindow : Window
     private readonly UiText text;
     private readonly ISharedImmediateTexture logoTexture;
     private readonly Func<uint?, string, string> localizeZoneName;
+    private readonly Action saveConfiguration;
+    private readonly Action<Encounter, GameChatChannel, EncounterExportPreset>? onSendToChat;
     private readonly WindowDragController headerDrag = new();
     private readonly CombatDrilldownView drilldown = new();
     private bool frameStylePushed;
+    private string? exportFeedbackText;
+    private long exportFeedbackUntil;
 
     public CombatDetailWindow(
         MeterService meterService,
         PluginConfiguration configuration,
         UiText text,
         ISharedImmediateTexture logoTexture,
-        Func<uint?, string, string> localizeZoneName)
+        Func<uint?, string, string> localizeZoneName,
+        Action? saveConfiguration = null,
+        Action<Encounter, GameChatChannel, EncounterExportPreset>? onSendToChat = null)
         : base("战斗明细###DalamudActCompatCombatDetail")
     {
         this.meterService = meterService;
@@ -37,6 +43,8 @@ public sealed class CombatDetailWindow : Window
         this.text = text;
         this.logoTexture = logoTexture;
         this.localizeZoneName = localizeZoneName;
+        this.saveConfiguration = saveConfiguration ?? (() => { });
+        this.onSendToChat = onSendToChat;
         Size = new Vector2(760, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
@@ -110,7 +118,53 @@ public sealed class CombatDetailWindow : Window
         var s = DactUi.S;
         var zone = localizeZoneName(encounter.TerritoryId, encounter.ZoneName);
         var duration = $"{(int)encounter.EffectiveDuration.TotalMinutes:00}:{encounter.EffectiveDuration.Seconds:00}";
-        DactUi.Wrapped($"{zone} · {duration}", DactUi.HintColor, DactFonts.Small);
+        var sourceTag = meterService.IsViewingReplay
+            ? text.Get(" [回放]", " [Replay]")
+            : meterService.IsViewingHistory
+                ? text.Get(" [历史]", " [History]")
+                : string.Empty;
+        var summaryLine = !string.IsNullOrEmpty(exportFeedbackText) && Environment.TickCount64 < exportFeedbackUntil
+            ? $"{zone} · {duration}{sourceTag} · {exportFeedbackText}"
+            : $"{zone} · {duration}{sourceTag}";
+        var switchLabel = text.Get("切换场次", "Switch fight");
+        var exportLabel = text.Get("导出战绩", "Export");
+        DactUi.Wrapped(summaryLine, DactUi.HintColor, DactFonts.Small);
+        if (DactUi.Button(switchLabel + "##detail-history", ButtonKind.Secondary, "history"))
+        {
+            ImGui.OpenPopup("detail-history-popup");
+        }
+        ImGui.SameLine(0, 6 * s);
+        if (DactUi.Button(exportLabel + "##detail-export", ButtonKind.Secondary, "copy"))
+        {
+            ImGui.OpenPopup("detail-export-popup");
+        }
+        if (meterService.IsViewingHistory || meterService.IsViewingReplay)
+        {
+            ImGui.SameLine(0, 6 * s);
+            if (DactUi.Button(text.Get("返回实时", "Back to live") + "##detail-live", ButtonKind.Ghost))
+            {
+                meterService.SelectLiveEncounter();
+            }
+        }
+        MeterQuickActions.DrawHistoryPopup(
+            "detail-history-popup",
+            meterService,
+            configuration.Meter,
+            text,
+            localizeZoneName,
+            saveConfiguration);
+        MeterQuickActions.DrawExportPopup(
+            "detail-export-popup",
+            encounter,
+            configuration.Meter,
+            text,
+            localizeZoneName,
+            onSendToChat,
+            message =>
+            {
+                exportFeedbackText = message;
+                exportFeedbackUntil = Environment.TickCount64 + 2_400;
+            });
         DactUi.Space(4);
 
         // Quick party member filter pills at the top for fast switching during a pull or right after a wipe.

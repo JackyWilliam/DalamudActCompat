@@ -70,6 +70,7 @@ public sealed partial class ControlCenterWindow
             text.Get("近期战斗", "Recent encounters"),
             text.Get("开荒进度", "Progression"),
             text.Get("日志文件", "Log files"),
+            text.Get("日志导入与回放", "Import & Replay"),
         ], ref historyTab);
 
         RefreshProgression();
@@ -80,6 +81,7 @@ public sealed partial class ControlCenterWindow
         {
             case 1: DrawProgressionTab(wide, height); break;
             case 2: DrawLogFilesTab(wide, height); break;
+            case 3: DrawImportReplayTab(wide, height); break;
             default: DrawRecentTab(wide, height); break;
         }
         return false;
@@ -404,6 +406,34 @@ public sealed partial class ControlCenterWindow
             StartHistoryUpload(encounter);
         ImGui.SetCursorPos(after);
         DrawHistoryUploadStatus(encounter);
+
+        // Quick actions row: export to clipboard/chat or display this historical fight in the Combat Meter.
+        var exportBtnLabel = text.Get("导出战绩", "Export summary");
+        if (DactUi.Button(exportBtnLabel + $"##history-export-{id}", ButtonKind.Secondary, "copy"))
+        {
+            ImGui.OpenPopup($"history-export-popup-{id}");
+        }
+        if (ShowEncounterInMeter is not null)
+        {
+            ImGui.SameLine(0, 8 * s);
+            if (DactUi.Button(text.Get("在统计窗显示", "Show in Meter") + $"##history-show-meter-{id}", ButtonKind.Secondary, "meter"))
+            {
+                ShowEncounterInMeter(encounter);
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(logImportNotice) && ImGui.GetTime() < logImportNoticeUntil)
+        {
+            ImGui.SameLine(0, 10 * s);
+            DactUi.Text(logImportNotice, DactTheme.Palette.Accent, DactFonts.Small);
+        }
+        MeterQuickActions.DrawExportPopup(
+            $"history-export-popup-{id}",
+            encounter,
+            configuration.Meter,
+            text,
+            LocalizeZone,
+            SendEncounterToChat,
+            ShowImportNotice);
 
         var players = encounter.Combatants.Count(static combatant => !MeterService.IsLimitBreak(combatant));
         var damageSeconds = Math.Max(1, encounter.EffectiveDuration.TotalSeconds);

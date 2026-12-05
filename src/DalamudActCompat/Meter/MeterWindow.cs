@@ -58,6 +58,10 @@ public sealed class MeterWindow : Window
     private readonly Func<uint?, string, string> localizeZoneName;
     private readonly Action saveConfiguration;
     private readonly Action<string?, CombatDrilldownTab>? onInspectCombatant;
+    private readonly Action<Encounter, GameChatChannel, EncounterExportPreset>? onSendToChat;
+    private readonly Action? onOpenHistoryPage;
+    private string? quickFeedbackText;
+    private long quickFeedbackExpiresAt;
     private bool isHeightAnimationActive;
     private readonly WindowDragController headerDrag = new();
     private readonly MeterHeightAnchor heightAnchor = new();
@@ -142,7 +146,9 @@ public sealed class MeterWindow : Window
         ISharedImmediateTexture endedStatusIcon,
         Func<uint?, string, string> localizeZoneName,
         Action saveConfiguration,
-        Action<string?, CombatDrilldownTab>? onInspectCombatant = null)
+        Action<string?, CombatDrilldownTab>? onInspectCombatant = null,
+        Action<Encounter, GameChatChannel, EncounterExportPreset>? onSendToChat = null,
+        Action? onOpenHistoryPage = null)
         : base("战斗统计###DalamudActCompatMeter")
     {
         this.meterService = meterService;
@@ -156,6 +162,8 @@ public sealed class MeterWindow : Window
         this.localizeZoneName = localizeZoneName;
         this.saveConfiguration = saveConfiguration;
         this.onInspectCombatant = onInspectCombatant;
+        this.onSendToChat = onSendToChat;
+        this.onOpenHistoryPage = onOpenHistoryPage;
         observedCompactMode = configuration.Meter.EffectiveClassicCompact;
         ShowCloseButton = false;
         RespectCloseHotkey = false;
@@ -187,6 +195,8 @@ public sealed class MeterWindow : Window
         var active = meterService.DisplayEncounter?.IsActive == true;
         if (active) lastActiveTicks = now;
         return now < locatePreviewExpiresAt ||
+               meterService.IsViewingHistory ||
+               meterService.IsViewingReplay ||
                !CombatAutoHidePolicy.IsHidden(settings.AutoHideOutOfCombat, settings.AutoHideDelaySeconds, active, lastActiveTicks, now);
     }
 
@@ -336,11 +346,21 @@ public sealed class MeterWindow : Window
             start.X + width - CompactToggleSize - 6,
             start.Y + ((EmptyStateHeight - CompactToggleSize) * 0.5f));
         var toggleEnd = toggleStart + new Vector2(CompactToggleSize, CompactToggleSize);
+        var historyLabel = text.Get("历史", "History");
+        var historyWidth = Math.Max(42, ImGui.CalcTextSize(historyLabel).X + 12);
+        var historyEnd = new Vector2(toggleStart.X - 5, toggleEnd.Y);
+        var historyStart = new Vector2(historyEnd.X - historyWidth, toggleStart.Y);
         var toggleHovered = CanInteractWithCompactToggle(settings) &&
                             ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
+        var historyHovered = CanInteractWithCompactToggle(settings) &&
+                             ImGui.IsMouseHoveringRect(historyStart, historyEnd);
         ImGui.InvisibleButton("empty-meter-drag", new Vector2(width, EmptyStateHeight));
-        HandleHeaderDrag(settings, allowStart: !toggleHovered);
+        HandleHeaderDrag(settings, allowStart: !toggleHovered && !historyHovered);
         HandleCompactModeToggle(settings, toggleHovered);
+        if (historyHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+        {
+            ImGui.OpenPopup("classic-history-popup");
+        }
         ApplyEmptyStateCompactWindowHeight(settings);
 
         var drawList = ImGui.GetWindowDrawList();
@@ -349,7 +369,7 @@ public sealed class MeterWindow : Window
             start + new Vector2(width, EmptyStateHeight),
             ImGui.GetColorU32(MeterBackground.Fill(settings.ClassicWindow, NavyRaised)),
             6);
-        var textWidth = Math.Max(20, toggleStart.X - start.X - 16);
+        var textWidth = Math.Max(20, historyStart.X - start.X - 16);
         MeterBackground.AddText(drawList,
             start + new Vector2(10, 6),
             ImGui.GetColorU32(MeterBackground.Foreground(IceBlue)),
@@ -362,6 +382,19 @@ public sealed class MeterWindow : Window
             TrimToWidth(
                 text.Get("解析开始后会自动显示排行", "Rankings appear automatically when parsing begins"),
                 textWidth));
+        DrawHeaderActionButton(drawList, settings, historyStart, historyEnd, historyHovered, IceBlue, historyLabel);
+        if (historyHovered)
+        {
+            DactUi.Tooltip(text.Get("切换到近期历史战斗", "Switch to a recent historical encounter"));
+        }
+        MeterQuickActions.DrawHistoryPopup(
+            "classic-history-popup",
+            meterService,
+            settings,
+            text,
+            localizeZoneName,
+            saveConfiguration,
+            onOpenHistoryPage);
         DrawCompactModeToggle(drawList, settings, toggleStart, toggleEnd, toggleHovered);
     }
 
@@ -380,19 +413,80 @@ public sealed class MeterWindow : Window
         var audienceStart = new Vector2(audienceEnd.X - audienceButtonWidth, toggleStart.Y);
         var rankingEnd = new Vector2(audienceStart.X - 5, toggleEnd.Y);
         var rankingStart = new Vector2(rankingEnd.X - rankingButtonWidth, toggleStart.Y);
+
+        var showQuickButtons = !embeddedPreview && width >= 330;
+        var exportLabel = text.Get("导出", "Export");
+        var historyLabel = meterService.IsViewingReplay
+            ? text.Get("回放", "Replay")
+            : meterService.IsViewingHistory
+                ? text.Get("历史", "Hist")
+                : text.Get("场次", "Log");
+        var exportWidth = showQuickButtons ? Math.Max(40, ImGui.CalcTextSize(exportLabel).X + 12) : 0;
+        var historyWidth = showQuickButtons ? Math.Max(40, ImGui.CalcTextSize(historyLabel).X + 12) : 0;
+        var exportEnd = new Vector2(rankingStart.X - 5, toggleEnd.Y);
+        var exportStart = new Vector2(exportEnd.X - exportWidth, toggleStart.Y);
+        var historyEnd = new Vector2(exportStart.X - 5, toggleEnd.Y);
+        var historyStart = new Vector2(historyEnd.X - historyWidth, toggleStart.Y);
+
         var toggleHovered = !embeddedPreview && CanInteractWithCompactToggle(settings) &&
                             ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
         var rankingHovered = CanInteractWithCompactToggle(settings) &&
                              ImGui.IsMouseHoveringRect(rankingStart, rankingEnd);
         var audienceHovered = CanInteractWithCompactToggle(settings) &&
                               ImGui.IsMouseHoveringRect(audienceStart, audienceEnd);
+        var exportHovered = showQuickButtons && CanInteractWithCompactToggle(settings) &&
+                            ImGui.IsMouseHoveringRect(exportStart, exportEnd);
+        var historyHovered = showQuickButtons && CanInteractWithCompactToggle(settings) &&
+                             ImGui.IsMouseHoveringRect(historyStart, historyEnd);
         ImGui.InvisibleButton("meter-header-drag", new Vector2(width, EncounterHeaderHeight));
         if (!embeddedPreview)
         {
             HandleHeaderDrag(
                 settings,
-                allowStart: !toggleHovered && !rankingHovered && !audienceHovered);
+                allowStart: !toggleHovered && !rankingHovered && !audienceHovered && !exportHovered && !historyHovered);
             HandleCompactModeToggle(settings, toggleHovered);
+            if (exportHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            {
+                if (ImGui.GetIO().KeyShift)
+                {
+                    ImGui.SetClipboardText(EncounterTextExporter.Format(
+                        encounter,
+                        settings,
+                        text,
+                        localizeZoneName,
+                        EncounterExportPreset.PartySummary,
+                        settings.ExportCustomTemplate,
+                        settings.ExportCustomRowTemplate));
+                    ShowQuickFeedback(text.Get("已复制到剪贴板", "Copied to clipboard"));
+                }
+                else
+                {
+                    ImGui.OpenPopup("classic-export-popup");
+                }
+            }
+            if (historyHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            {
+                ImGui.OpenPopup("classic-history-popup");
+            }
+            if (!ShouldPassMouseInputThrough(settings) && ImGui.BeginPopupContextItem("classic-header-ctx"))
+            {
+                if (meterService.IsViewingHistory || meterService.IsViewingReplay)
+                {
+                    if (ImGui.MenuItem(text.Get("返回实时战斗", "Return to live combat")))
+                    {
+                        meterService.SelectLiveEncounter();
+                    }
+                    ImGui.Separator();
+                }
+                MeterQuickActions.DrawExportMenuItems(
+                    encounter,
+                    settings,
+                    text,
+                    localizeZoneName,
+                    onSendToChat,
+                    ShowQuickFeedback);
+                ImGui.EndPopup();
+            }
         }
         HandleRankingModeToggle(settings, rankingHovered, persistChanges: !embeddedPreview);
 
@@ -403,25 +497,76 @@ public sealed class MeterWindow : Window
             ImGui.GetColorU32(MeterBackground.Fill(settings.ClassicWindow, NavyRaised)),
             6);
         DrawEncounterStateIcon(drawList, encounter, start + new Vector2(9, 5));
+        var buttonsLeftEdge = showQuickButtons ? historyStart.X : rankingStart.X;
         var titleRight = Math.Max(
             start.X + 36,
-            audienceStart.X - 6);
+            buttonsLeftEdge - 6);
         MeterBackground.AddText(drawList,
             start + new Vector2(36, 6),
             ImGui.GetColorU32(MeterBackground.Foreground(Gold)),
             TrimToWidth(LocalizeEncounterTitle(encounter), titleRight - start.X - 36));
-        var subtitle =
-            $"{localizeZoneName(encounter.TerritoryId, encounter.ZoneName)}  ·  " +
-            FormatDuration(ResolveHeaderDuration(encounter));
-        if (!UsesStatusAsEncounterTitle(encounter))
+        string subtitle;
+        if (!string.IsNullOrEmpty(quickFeedbackText) && Environment.TickCount64 < quickFeedbackExpiresAt)
         {
-            subtitle += "  ·  " +
-                        ResolveEncounterStateText(encounter);
+            subtitle = quickFeedbackText;
+        }
+        else
+        {
+            var modePrefix = meterService.IsViewingReplay
+                ? text.Get("[回放] ", "[Replay] ")
+                : meterService.IsViewingHistory
+                    ? text.Get("[历史] ", "[History] ")
+                    : string.Empty;
+            subtitle =
+                $"{modePrefix}{localizeZoneName(encounter.TerritoryId, encounter.ZoneName)}  ·  " +
+                FormatDuration(ResolveHeaderDuration(encounter));
+            if (!UsesStatusAsEncounterTitle(encounter))
+            {
+                subtitle += "  ·  " +
+                            ResolveEncounterStateText(encounter);
+            }
         }
         MeterBackground.AddText(drawList,
             start + new Vector2(36, 24),
             ImGui.GetColorU32(MeterBackground.Muted(new Vector4(0.66f, 0.69f, 0.74f, 1))),
             TrimToWidth(subtitle, titleRight - start.X - 36));
+        if (showQuickButtons)
+        {
+            var historyAccent = meterService.IsViewingHistory || meterService.IsViewingReplay ? Gold : IceBlue;
+            DrawHeaderActionButton(drawList, settings, historyStart, historyEnd, historyHovered, historyAccent, historyLabel);
+            if (historyHovered)
+            {
+                DactUi.Tooltip(text.Get(
+                    "快捷切换实时战斗或历史场次",
+                    "Quickly switch between live combat and historical fights"));
+            }
+            DrawHeaderActionButton(drawList, settings, exportStart, exportEnd, exportHovered, Gold, exportLabel);
+            if (exportHovered)
+            {
+                DactUi.Tooltip(text.Get(
+                    "导出战绩到剪贴板或游戏聊天（Shift+左键快速复制）",
+                    "Export summary to clipboard or game chat (Shift+Click to quick copy)"));
+            }
+        }
+        if (!embeddedPreview)
+        {
+            MeterQuickActions.DrawHistoryPopup(
+                "classic-history-popup",
+                meterService,
+                settings,
+                text,
+                localizeZoneName,
+                saveConfiguration,
+                onOpenHistoryPage);
+            MeterQuickActions.DrawExportPopup(
+                "classic-export-popup",
+                encounter,
+                settings,
+                text,
+                localizeZoneName,
+                onSendToChat,
+                ShowQuickFeedback);
+        }
         DrawCompactModeToggle(drawList, settings, toggleStart, toggleEnd, toggleHovered, editorPreview: embeddedPreview);
         DrawRankingModeIcon(drawList, settings, rankingStart, rankingEnd, rankingHovered);
         DrawAudienceModeDropdown(
@@ -431,6 +576,30 @@ public sealed class MeterWindow : Window
             audienceEnd,
             audienceHovered,
             persistChanges: !embeddedPreview);
+    }
+
+    private void ShowQuickFeedback(string message)
+    {
+        quickFeedbackText = message;
+        quickFeedbackExpiresAt = Environment.TickCount64 + 2_400;
+    }
+
+    private static void DrawHeaderActionButton(
+        ImDrawListPtr drawList,
+        MeterSettings settings,
+        Vector2 start,
+        Vector2 end,
+        bool hovered,
+        Vector4 accent,
+        string label)
+    {
+        DrawHeaderIconFrame(drawList, settings, start, end, hovered, accent);
+        var labelSize = ImGui.CalcTextSize(label);
+        MeterBackground.AddText(
+            drawList,
+            start + ((end - start - labelSize) * 0.5f),
+            ImGui.GetColorU32(hovered ? MeterBackground.CurrentText : accent),
+            label);
     }
 
     internal void DrawEditorPreview(
@@ -1694,6 +1863,14 @@ public sealed class MeterWindow : Window
             {
                 onInspectCombatant(row.Id, CombatDrilldownTab.DeathRecap);
             }
+            ImGui.Separator();
+            MeterQuickActions.DrawExportMenuItems(
+                encounter,
+                settings,
+                text,
+                localizeZoneName,
+                onSendToChat,
+                ShowQuickFeedback);
             ImGui.EndPopup();
         }
 

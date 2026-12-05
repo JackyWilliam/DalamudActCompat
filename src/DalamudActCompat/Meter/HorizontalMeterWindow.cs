@@ -22,7 +22,12 @@ public sealed class HorizontalMeterWindow : Window
     private readonly JobIconTextureSet jobIcons;
     private readonly Action saveConfiguration;
     private readonly Action<string?, CombatDrilldownTab>? onInspectCombatant;
+    private readonly Func<uint?, string, string>? localizeZoneName;
+    private readonly Action<Encounter, GameChatChannel, EncounterExportPreset>? onSendToChat;
+    private readonly Action? onOpenHistoryPage;
     private string? contextMenuCombatantId;
+    private string? quickFeedbackText;
+    private long quickFeedbackExpiresAt;
     private float scrollOffset;
     private bool locateOnNextDraw;
     private long locatePreviewExpiresAt;
@@ -33,7 +38,10 @@ public sealed class HorizontalMeterWindow : Window
         UiText text,
         JobIconTextureSet jobIcons,
         Action saveConfiguration,
-        Action<string?, CombatDrilldownTab>? onInspectCombatant = null)
+        Action<string?, CombatDrilldownTab>? onInspectCombatant = null,
+        Func<uint?, string, string>? localizeZoneName = null,
+        Action<Encounter, GameChatChannel, EncounterExportPreset>? onSendToChat = null,
+        Action? onOpenHistoryPage = null)
         : base("横版战斗统计###DalamudActCompatHorizontalMeter")
     {
         this.meterService = meterService;
@@ -42,6 +50,9 @@ public sealed class HorizontalMeterWindow : Window
         this.jobIcons = jobIcons;
         this.saveConfiguration = saveConfiguration;
         this.onInspectCombatant = onInspectCombatant;
+        this.localizeZoneName = localizeZoneName;
+        this.onSendToChat = onSendToChat;
+        this.onOpenHistoryPage = onOpenHistoryPage;
         ShowCloseButton = false;
         RespectCloseHotkey = false;
         Size = new Vector2(1280, 360);
@@ -77,6 +88,8 @@ public sealed class HorizontalMeterWindow : Window
         var active = meterService.DisplayEncounter?.IsActive == true;
         if (active) lastActiveTicks = now;
         return now < locatePreviewExpiresAt ||
+               meterService.IsViewingHistory ||
+               meterService.IsViewingReplay ||
                !CombatAutoHidePolicy.IsHidden(Profile.AutoHideOutOfCombat, Profile.AutoHideDelaySeconds, active, lastActiveTicks, now);
     }
 
@@ -241,6 +254,37 @@ public sealed class HorizontalMeterWindow : Window
             lineHeight,
             persistChanges: !embeddedPreview);
         var controlsEnd = hpsStart.X + hpsWidth + 14;
+        if (!embeddedPreview)
+        {
+            var historyLabel = meterService.IsViewingReplay
+                ? text.Get("回放", "Replay")
+                : meterService.IsViewingHistory
+                    ? text.Get("历史", "Hist")
+                    : text.Get("场次", "History");
+            var historyAccent = meterService.IsViewingHistory || meterService.IsViewingReplay ? Gold : IceBlue;
+            controlsEnd = DrawQuickHeaderLink(
+                historyLabel,
+                "horizontal-history-btn",
+                controlsEnd,
+                start.Y,
+                lineHeight,
+                historyAccent,
+                text.Get("快捷切换实时战斗或历史场次", "Quickly switch between live combat and historical fights"),
+                () => ImGui.OpenPopup("horizontal-history-popup")) + 10;
+
+            if (encounter is not null)
+            {
+                controlsEnd = DrawQuickHeaderLink(
+                    text.Get("导出", "Export"),
+                    "horizontal-export-btn",
+                    controlsEnd,
+                    start.Y,
+                    lineHeight,
+                    Gold,
+                    text.Get("导出战绩到剪贴板或游戏聊天", "Export summary to clipboard or game chat"),
+                    () => ImGui.OpenPopup("horizontal-export-popup")) + 12;
+            }
+        }
         if (!configuration.Meter.FollowsParserScope && encounter is not null && MeterSlotPresentation.IsAlliance(encounter, rows))
         {
             controlsEnd = DrawPartyButtons(
@@ -259,11 +303,68 @@ public sealed class HorizontalMeterWindow : Window
             headerDrag.HandleItem(enabled: !Profile.IsLocked);
         }
 
+        var dragCaption = !string.IsNullOrEmpty(quickFeedbackText) && Environment.TickCount64 < quickFeedbackExpiresAt
+            ? quickFeedbackText
+            : Profile.IsLocked
+                ? text.Get("已锁定", "Locked")
+                : text.Get("拖动窗口", "Drag window");
         MeterBackground.AddText(ImGui.GetWindowDrawList(),
             dragStart,
             ImGui.GetColorU32(new Vector4(Muted.X, Muted.Y, Muted.Z, 0.62f)),
-            Profile.IsLocked ? text.Get("已锁定", "Locked") : text.Get("拖动窗口", "Drag window"));
+            dragCaption);
+        if (!embeddedPreview)
+        {
+            MeterQuickActions.DrawHistoryPopup(
+                "horizontal-history-popup",
+                meterService,
+                configuration.Meter,
+                text,
+                localizeZoneName,
+                saveConfiguration,
+                onOpenHistoryPage);
+            MeterQuickActions.DrawExportPopup(
+                "horizontal-export-popup",
+                encounter,
+                configuration.Meter,
+                text,
+                localizeZoneName,
+                onSendToChat,
+                message =>
+                {
+                    quickFeedbackText = message;
+                    quickFeedbackExpiresAt = Environment.TickCount64 + 2_400;
+                });
+        }
         ImGui.SetCursorScreenPos(start + new Vector2(0, lineHeight + 3));
+    }
+
+    private static float DrawQuickHeaderLink(
+        string label,
+        string id,
+        float startX,
+        float startY,
+        float height,
+        Vector4 accent,
+        string tooltip,
+        Action onClick)
+    {
+        var width = ImGui.CalcTextSize(label).X + 4;
+        ImGui.SetCursorScreenPos(new Vector2(startX, startY));
+        ImGui.InvisibleButton(id, new Vector2(width, height));
+        var hovered = ImGui.IsItemHovered();
+        MeterBackground.AddText(ImGui.GetWindowDrawList(),
+            new Vector2(startX + 2, startY + 1),
+            ImGui.GetColorU32(hovered ? MeterBackground.CurrentText : accent),
+            label);
+        if (hovered)
+        {
+            DactUi.Tooltip(tooltip);
+        }
+        if (ImGui.IsItemClicked())
+        {
+            onClick();
+        }
+        return startX + width;
     }
 
     internal void DrawEditorPreview(

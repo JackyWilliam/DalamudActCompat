@@ -33,6 +33,11 @@ public sealed class RoleSplitMeterWindow : Window
     private readonly MeterWindow classicRenderer;
     private readonly Action saveConfiguration;
     private readonly RoleSplitGroup group;
+    private readonly Func<uint?, string, string>? localizeZoneName;
+    private readonly Action<Encounter, GameChatChannel, EncounterExportPreset>? onSendToChat;
+    private readonly Action? onOpenHistoryPage;
+    private string? quickFeedbackText;
+    private long quickFeedbackExpiresAt;
     private bool locateOnNextDraw;
     private long locatePreviewExpiresAt;
     private float expandedHeight = 360;
@@ -50,7 +55,10 @@ public sealed class RoleSplitMeterWindow : Window
         UiText text,
         MeterWindow classicRenderer,
         Action saveConfiguration,
-        RoleSplitGroup group)
+        RoleSplitGroup group,
+        Func<uint?, string, string>? localizeZoneName = null,
+        Action<Encounter, GameChatChannel, EncounterExportPreset>? onSendToChat = null,
+        Action? onOpenHistoryPage = null)
         : base(group == RoleSplitGroup.Healer
             ? "治疗 HPS 榜###DalamudActCompatRoleSplitHealerMeter"
             : "D / T 伤害榜###DalamudActCompatRoleSplitDamageMeter")
@@ -61,6 +69,9 @@ public sealed class RoleSplitMeterWindow : Window
         this.classicRenderer = classicRenderer;
         this.saveConfiguration = saveConfiguration;
         this.group = group;
+        this.localizeZoneName = localizeZoneName;
+        this.onSendToChat = onSendToChat;
+        this.onOpenHistoryPage = onOpenHistoryPage;
         ShowCloseButton = false;
         RespectCloseHotkey = false;
         Size = new Vector2(500, 360);
@@ -122,6 +133,8 @@ public sealed class RoleSplitMeterWindow : Window
         var active = meterService.DisplayEncounter?.IsActive == true;
         if (active) lastActiveTicks = now;
         return now < locatePreviewExpiresAt ||
+               meterService.IsViewingHistory ||
+               meterService.IsViewingReplay ||
                !CombatAutoHidePolicy.IsHidden(Profile.AutoHideOutOfCombat, Profile.AutoHideDelaySeconds, active, lastActiveTicks, now);
     }
 
@@ -279,14 +292,38 @@ public sealed class RoleSplitMeterWindow : Window
         const float toggleSize = 24;
         var toggleStart = start + new Vector2(size.X - toggleSize - 5, 5);
         var toggleEnd = toggleStart + new Vector2(toggleSize);
+        var showQuickButtons = !embeddedPreview && size.X >= 320;
+        var exportLabel = text.Get("导出", "Export");
+        var historyLabel = meterService.IsViewingReplay
+            ? text.Get("回放", "Replay")
+            : meterService.IsViewingHistory
+                ? text.Get("历史", "Hist")
+                : text.Get("场次", "Log");
+        var exportWidth = showQuickButtons && encounter is not null ? Math.Max(36, ImGui.CalcTextSize(exportLabel).X + 10) : 0;
+        var historyWidth = showQuickButtons ? Math.Max(36, ImGui.CalcTextSize(historyLabel).X + 10) : 0;
+        var exportEnd = new Vector2(toggleStart.X - 5, toggleEnd.Y);
+        var exportStart = new Vector2(exportEnd.X - exportWidth, toggleStart.Y);
+        var historyEnd = new Vector2((exportWidth > 0 ? exportStart.X : toggleStart.X) - 5, toggleEnd.Y);
+        var historyStart = new Vector2(historyEnd.X - historyWidth, toggleStart.Y);
+
         var toggleHovered = ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
+        var exportHovered = exportWidth > 0 && ImGui.IsMouseHoveringRect(exportStart, exportEnd);
+        var historyHovered = historyWidth > 0 && ImGui.IsMouseHoveringRect(historyStart, historyEnd);
         var title = group == RoleSplitGroup.Healer
             ? text.Get("治疗", "Healer")
             : text.Get("D / T", "D / T");
         ImGui.InvisibleButton("role-split-drag", size);
         if (!embeddedPreview)
         {
-            headerDrag.HandleItem(enabled: !Profile.IsLocked, allowStart: !toggleHovered);
+            headerDrag.HandleItem(enabled: !Profile.IsLocked, allowStart: !toggleHovered && !exportHovered && !historyHovered);
+            if (exportHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            {
+                ImGui.OpenPopup($"role-split-export-{group}");
+            }
+            if (historyHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            {
+                ImGui.OpenPopup($"role-split-history-{group}");
+            }
         }
         if (!embeddedPreview && !configuration.Meter.FollowsParserScope && toggleHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
         {
@@ -303,11 +340,17 @@ public sealed class RoleSplitMeterWindow : Window
             saveConfiguration();
         }
 
-        var state = encounter is null
-            ? text.Get("等待数据", "Waiting")
-            : encounter.IsActive
-                ? text.Get("战斗中", "Running")
-                : text.Get("已结束 · 保留上一场", "Ended · retained");
+        var state = !string.IsNullOrEmpty(quickFeedbackText) && Environment.TickCount64 < quickFeedbackExpiresAt
+            ? quickFeedbackText
+            : encounter is null
+                ? text.Get("等待数据", "Waiting")
+                : meterService.IsViewingReplay
+                    ? text.Get("日志回放", "Log replay")
+                    : meterService.IsViewingHistory
+                        ? text.Get("历史场次", "History")
+                        : encounter.IsActive
+                            ? text.Get("战斗中", "Running")
+                            : text.Get("已结束 · 保留上一场", "Ended · retained");
         var drawList = ImGui.GetWindowDrawList();
         drawList.AddRectFilled(
             start,
@@ -318,13 +361,52 @@ public sealed class RoleSplitMeterWindow : Window
             start + new Vector2(12, 7),
             ImGui.GetColorU32(group == RoleSplitGroup.Healer ? HealingGreen : Gold),
             title);
+        var stateRightEdge = showQuickButtons ? historyStart.X - 8 : toggleStart.X - 8;
         var stateSize = ImGui.CalcTextSize(state);
-        MeterBackground.AddText(drawList,
-            new Vector2(
-                Math.Max(start.X + 80, toggleStart.X - stateSize.X - 8),
-                start.Y + 7),
-            ImGui.GetColorU32(MeterBackground.Foreground(IceBlue)),
-            state);
+        if (stateRightEdge - (start.X + 76) >= stateSize.X)
+        {
+            MeterBackground.AddText(drawList,
+                new Vector2(stateRightEdge - stateSize.X, start.Y + 7),
+                ImGui.GetColorU32(MeterBackground.Foreground(IceBlue)),
+                state);
+        }
+        if (showQuickButtons)
+        {
+            var historyAccent = meterService.IsViewingHistory || meterService.IsViewingReplay ? Gold : IceBlue;
+            DrawRoleHeaderButton(drawList, Profile, historyStart, historyEnd, historyHovered, historyAccent, historyLabel);
+            if (historyHovered)
+            {
+                DactUi.Tooltip(text.Get("快捷切换实时战斗或历史场次", "Quickly switch between live combat and historical fights"));
+            }
+            if (exportWidth > 0)
+            {
+                DrawRoleHeaderButton(drawList, Profile, exportStart, exportEnd, exportHovered, Gold, exportLabel);
+                if (exportHovered)
+                {
+                    DactUi.Tooltip(text.Get("导出战绩到剪贴板或游戏聊天", "Export summary to clipboard or game chat"));
+                }
+            }
+            MeterQuickActions.DrawHistoryPopup(
+                $"role-split-history-{group}",
+                meterService,
+                configuration.Meter,
+                text,
+                localizeZoneName,
+                saveConfiguration,
+                onOpenHistoryPage);
+            MeterQuickActions.DrawExportPopup(
+                $"role-split-export-{group}",
+                encounter,
+                configuration.Meter,
+                text,
+                localizeZoneName,
+                onSendToChat,
+                message =>
+                {
+                    quickFeedbackText = message;
+                    quickFeedbackExpiresAt = Environment.TickCount64 + 2_400;
+                });
+        }
         drawList.AddRectFilled(
             toggleStart,
             toggleEnd,
@@ -343,6 +425,29 @@ public sealed class RoleSplitMeterWindow : Window
                 configuration.Meter.FollowsParserScope ? "Following parse scope; switch back in the Combat Meter settings page." : Compact ? "Expand ranking" : "Collapse ranking"));
         }
         ImGui.Dummy(new Vector2(1, 3));
+    }
+
+    private static void DrawRoleHeaderButton(
+        ImDrawListPtr drawList,
+        MeterWindowProfile profile,
+        Vector2 start,
+        Vector2 end,
+        bool hovered,
+        Vector4 accent,
+        string label)
+    {
+        drawList.AddRectFilled(
+            start,
+            end,
+            ImGui.GetColorU32(MeterBackground.Fill(profile, hovered ? NavyHover : Navy)),
+            4);
+        drawList.AddRect(start, end, ImGui.GetColorU32(accent), 4);
+        var labelSize = ImGui.CalcTextSize(label);
+        MeterBackground.AddText(
+            drawList,
+            start + ((end - start - labelSize) * 0.5f),
+            ImGui.GetColorU32(hovered ? MeterBackground.CurrentText : accent),
+            label);
     }
 
     private void ApplyCompactWindowHeight(bool hasEncounter, bool useHealing)
