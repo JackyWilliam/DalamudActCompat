@@ -46,6 +46,7 @@ public sealed class EncounterWindow : Window
     private string loadError = string.Empty;
     private bool showRawJson;
     private bool outerFrameStylePushed;
+    private readonly CombatDrilldownView drilldown = new();
 
     public EncounterWindow(
         EncounterStateStore stateStore,
@@ -459,41 +460,8 @@ public sealed class EncounterWindow : Window
             ImGui.Spacing();
         }
 
-        if (encounter.ActionSummaries.Count > 0 && ImGui.CollapsingHeader(text.Get("技能统计", "Action summaries")))
-        {
-            if (ImGui.BeginTable("actions", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH))
-            {
-                ImGui.TableSetupColumn(text.Get("来源", "Source"));
-                ImGui.TableSetupColumn(text.Get("技能", "Action"));
-                ImGui.TableSetupColumn(text.Get("次数", "Uses"));
-                ImGui.TableSetupColumn(text.Get("伤害", "Damage"));
-                ImGui.TableSetupColumn(text.Get("治疗", "Healing"));
-                ImGui.TableHeadersRow();
-                foreach (var action in encounter.ActionSummaries.OrderByDescending(item => item.TotalDamage))
-                {
-                    ImGui.TableNextRow();
-                    Cell(PlayerIdentityFormatter.FormatActionOwner(
-                        action.CombatantId,
-                        encounter.Combatants,
-                        configuration.Meter,
-                        text));
-                    Cell(action.ActionName);
-                    Cell(action.Uses.ToString());
-                    Cell(action.TotalDamage.ToString("N0"));
-                    Cell(action.TotalHealing.ToString("N0"));
-                }
-                ImGui.EndTable();
-            }
-        }
-
-        // Live ACT encounters keep totals, not per-event detail; "0 damage" beside a
-        // non-zero total read as an error, so the counts appear only when retained.
-        if (encounter.DamageEvents.Count + encounter.HealEvents.Count + encounter.DeathEvents.Count > 0)
-        {
-            ImGui.TextDisabled(text.Format(
-                $"事件：{encounter.DamageEvents.Count} 伤害，{encounter.HealEvents.Count} 治疗，{encounter.DeathEvents.Count} 死亡",
-                $"Events: {encounter.DamageEvents.Count} damage, {encounter.HealEvents.Count} healing, {encounter.DeathEvents.Count} deaths"));
-        }
+        DactUi.BeginFrame();
+        drilldown.Draw(encounter, configuration.Meter, text, "encounter-window");
     }
 
     // Keep a hint beside its heading when it fits; longer translations start on the
@@ -720,9 +688,13 @@ public sealed class EncounterWindow : Window
         var rowHeight = twoLines ? bandHeight + lineHeight + 8 : bandHeight;
         var start = ImGui.GetCursorScreenPos();
         var end = start + new Vector2(width, rowHeight);
-        ImGui.InvisibleButton($"history-row-{combatant.Id}", new Vector2(width, rowHeight));
+        if (ImGui.InvisibleButton($"history-row-{combatant.Id}", new Vector2(width, rowHeight)))
+        {
+            drilldown.ToggleCombatant(combatant.Id);
+        }
         var drawList = ImGui.GetWindowDrawList();
         var hovered = ImGui.IsItemHovered();
+        var selected = string.Equals(drilldown.SelectedCombatantId, combatant.Id, StringComparison.OrdinalIgnoreCase);
         drawList.AddRectFilled(start, end, ImGui.GetColorU32(hovered ? NavyHover : NavyRaised), 6);
         var ratio = (float)Math.Clamp(performance.Rate / maximumRate, 0, 1);
         var localColor = configuration.Meter.LocalPlayerColor;
@@ -730,7 +702,11 @@ public sealed class EncounterWindow : Window
             ? new Vector4(localColor.X, localColor.Y, localColor.Z, Math.Clamp(localColor.W, 0.18f, 0.58f))
             : new Vector4(IceBlue.X, IceBlue.Y, IceBlue.Z, 0.13f);
         drawList.AddRectFilled(start, new Vector2(start.X + width * ratio, end.Y), ImGui.GetColorU32(fill), 6);
-        if (combatant.IsLocalPlayer)
+        if (selected)
+        {
+            drawList.AddRect(start, end, ImGui.GetColorU32(IceBlue), 6, ImDrawFlags.None, 1.8f);
+        }
+        else if (combatant.IsLocalPlayer)
         {
             drawList.AddRect(start, end, ImGui.GetColorU32(new Vector4(localColor.X, localColor.Y, localColor.Z, 0.95f)), 6, ImDrawFlags.None, 1.5f);
         }
@@ -916,12 +892,6 @@ public sealed class EncounterWindow : Window
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
-    }
-
-    private static void Cell(string value)
-    {
-        ImGui.TableNextColumn();
-        ImGui.TextUnformatted(value);
     }
 
     private static string FormatDuration(TimeSpan duration)

@@ -57,6 +57,7 @@ public sealed class MeterWindow : Window
     private readonly ISharedImmediateTexture endedStatusIcon;
     private readonly Func<uint?, string, string> localizeZoneName;
     private readonly Action saveConfiguration;
+    private readonly Action<string?, CombatDrilldownTab>? onInspectCombatant;
     private bool isHeightAnimationActive;
     private readonly WindowDragController headerDrag = new();
     private readonly MeterHeightAnchor heightAnchor = new();
@@ -140,7 +141,8 @@ public sealed class MeterWindow : Window
         ISharedImmediateTexture transitionStatusIcon,
         ISharedImmediateTexture endedStatusIcon,
         Func<uint?, string, string> localizeZoneName,
-        Action saveConfiguration)
+        Action saveConfiguration,
+        Action<string?, CombatDrilldownTab>? onInspectCombatant = null)
         : base("战斗统计###DalamudActCompatMeter")
     {
         this.meterService = meterService;
@@ -153,6 +155,7 @@ public sealed class MeterWindow : Window
         this.endedStatusIcon = endedStatusIcon;
         this.localizeZoneName = localizeZoneName;
         this.saveConfiguration = saveConfiguration;
+        this.onInspectCombatant = onInspectCombatant;
         observedCompactMode = configuration.Meter.EffectiveClassicCompact;
         ShowCloseButton = false;
         RespectCloseHotkey = false;
@@ -1674,6 +1677,25 @@ public sealed class MeterWindow : Window
         var start = ImGui.GetCursorScreenPos();
         var end = start + new Vector2(width, rowHeight);
         ImGui.InvisibleButton(formatted.ButtonId, new Vector2(width, rowHeight));
+        if (onInspectCombatant is not null &&
+            previewInteraction is null &&
+            !ShouldPassMouseInputThrough(settings) &&
+            ImGui.BeginPopupContextItem($"meter-row-ctx-{row.Id}"))
+        {
+            if (ImGui.MenuItem(text.Get("查看技能与承伤明细", "Inspect skills & damage taken")))
+            {
+                onInspectCombatant(row.Id, CombatDrilldownTab.OutgoingDamage);
+            }
+            if (ImGui.MenuItem(text.Get("查看治疗与过量明细", "Inspect healing & overheal")))
+            {
+                onInspectCombatant(row.Id, CombatDrilldownTab.OutgoingHealing);
+            }
+            if (ImGui.MenuItem(text.Get("查看死亡回放", "Inspect death recap")))
+            {
+                onInspectCombatant(row.Id, CombatDrilldownTab.DeathRecap);
+            }
+            ImGui.EndPopup();
+        }
 
         var drawList = ImGui.GetWindowDrawList();
         var hovered = ImGui.IsItemHovered();

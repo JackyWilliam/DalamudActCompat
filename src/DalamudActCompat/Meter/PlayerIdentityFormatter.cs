@@ -35,6 +35,68 @@ public static class PlayerIdentityFormatter
             : Format(combatant, party, settings, text);
     }
 
+    public static string FormatCombatantId(
+        string combatantId,
+        string fallbackName,
+        IReadOnlyList<Combatant> party,
+        MeterSettings settings,
+        UiText text)
+    {
+        var combatant = party.FirstOrDefault(member =>
+            string.Equals(member.Id, combatantId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(member.Name, combatantId, StringComparison.OrdinalIgnoreCase));
+        if (combatant is not null)
+        {
+            return Format(combatant, party, settings, text);
+        }
+
+        if (!string.IsNullOrWhiteSpace(fallbackName))
+        {
+            var byName = party.FirstOrDefault(member =>
+                string.Equals(member.Name, fallbackName, StringComparison.OrdinalIgnoreCase));
+            if (byName is not null)
+            {
+                return Format(byName, party, settings, text);
+            }
+            return fallbackName;
+        }
+
+        return text.Get("未知目标", "Unknown");
+    }
+
+    public static string FormatPartyOrRawName(
+        string? actorId,
+        string? rawName,
+        IReadOnlyList<Combatant> party,
+        MeterSettings settings,
+        UiText text)
+    {
+        if (!string.IsNullOrWhiteSpace(actorId))
+        {
+            var byId = party.FirstOrDefault(member =>
+                string.Equals(member.Id, actorId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(member.Name, actorId, StringComparison.OrdinalIgnoreCase));
+            if (byId is not null)
+            {
+                return Format(byId, party, settings, text);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawName))
+        {
+            var byName = party.FirstOrDefault(member =>
+                string.Equals(member.Id, rawName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(member.Name, rawName, StringComparison.OrdinalIgnoreCase));
+            if (byName is not null)
+            {
+                return Format(byName, party, settings, text);
+            }
+            return rawName;
+        }
+
+        return text.Get("未知来源", "Unknown source");
+    }
+
     public static string FormatJob(string job, UiText text)
     {
         var normalized = job.Trim().ToUpperInvariant();
