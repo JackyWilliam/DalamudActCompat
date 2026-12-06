@@ -76,6 +76,7 @@ public sealed class SelfHostedActRuntime : IDisposable
     private readonly Func<bool> parityDiagnosticsEnabled;
     private readonly Func<ParserScope> getParserScope;
     private readonly Func<EncounterResetOptions> getEncounterResetOptions;
+    private readonly Func<GameUiFusionSettings> getGameUiFusionSettings;
     private readonly EncounterResetTimer statisticsResetTimer = new();
     private readonly StatisticsEncounterSegments statisticsSegments = new();
     private readonly object statisticsLifecycleLock = new();
@@ -113,10 +114,10 @@ public sealed class SelfHostedActRuntime : IDisposable
     private ActPluginData? parserPluginData;
     private IINACT.Network.ZoneDownHookManager? zoneDownHookManager;
     private RainbowMage.OverlayPlugin.PluginMain? overlay;
-    private HtmlOverlayForm? cactbotOverlay;
+    private volatile IHtmlOverlayHost? cactbotOverlay;
     private volatile bool htmlOverlaysSuppressed;
-    private HtmlOverlayForm? cactbotSettings;
-    private readonly ConcurrentDictionary<string, HtmlOverlayForm> htmlOverlays =
+    private volatile IHtmlOverlayHost? cactbotSettings;
+    private readonly ConcurrentDictionary<string, IHtmlOverlayHost> htmlOverlays =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, OverlayConnectionAttempt>
         overlayConnectionAttempts = new(StringComparer.OrdinalIgnoreCase);
@@ -133,6 +134,7 @@ public sealed class SelfHostedActRuntime : IDisposable
     private PostNamazuEventSource? externalPostNamazuEventSource;
     private RainbowMage.OverlayPlugin.EventSources.CactbotEventSource? cactbotEventSource;
     private System.Threading.Timer? radarOptionsReloadTimer;
+    private string? lastRaidbossOptionsJson;
     private bool actGlobalsInitialized;
     private EncounterData? activeEncounter;
     private Guid activeEncounterId;
@@ -201,9 +203,11 @@ public sealed class SelfHostedActRuntime : IDisposable
         Func<ParserScope>? getParserScope = null,
         Func<IReadOnlyList<ActPlayerIdentity>>? observedPlayerIdentities = null,
         Func<EncounterResetOptions>? getEncounterResetOptions = null,
-        Func<uint?, string, string>? localizeZoneName = null)
+        Func<uint?, string, string>? localizeZoneName = null,
+        Func<GameUiFusionSettings>? getGameUiFusionSettings = null)
     {
         this.localizeZoneName = localizeZoneName;
+        this.getGameUiFusionSettings = getGameUiFusionSettings ?? (() => new GameUiFusionSettings());
         this.pluginInterface = pluginInterface;
         this.log = log;
         this.dataManager = dataManager;
@@ -308,6 +312,103 @@ public sealed class SelfHostedActRuntime : IDisposable
         => cactbotOverlay?.IsVisibleEditing == true ||
            htmlOverlays.Values.Any(static window => window.IsVisibleEditing);
 
+    public bool HasVisibleLegacyEditingOverlay
+        => (cactbotOverlay is { IsNativeInGame: false, IsVisibleEditing: true }) ||
+           htmlOverlays.Values.Any(static window => !window.IsNativeInGame && window.IsVisibleEditing);
+
+    public OverlayRenderMode ActiveOverlayRenderMode
+        => getGameUiFusionSettings().RenderMode;
+
+    public IReadOnlyList<IHtmlOverlayHost> GetActiveNativeOverlays()
+    {
+        var result = new List<IHtmlOverlayHost>();
+        var cactbot = cactbotOverlay;
+        if (cactbot is { IsNativeInGame: true, IsShown: true })
+        {
+            result.Add(cactbot);
+        }
+
+        foreach (var (_, window) in htmlOverlays)
+        {
+            if (window.IsNativeInGame && window.IsShown)
+            {
+                result.Add(window);
+            }
+        }
+
+        var settingsHost = cactbotSettings;
+        if (settingsHost is { IsNativeInGame: true, IsShown: true })
+        {
+            result.Add(settingsHost);
+        }
+
+        return result;
+    }
+
+    public void ApplyGameUiFusionSettings()
+    {
+        var fusion = getGameUiFusionSettings();
+        ApplyCapturePolicy(cactbotOverlay, fusion);
+        ApplyCapturePolicy(cactbotSettings, fusion);
+        foreach (var (_, window) in htmlOverlays)
+        {
+            ApplyCapturePolicy(window, fusion);
+        }
+    }
+
+    private static void ApplyCapturePolicy(IHtmlOverlayHost? host, GameUiFusionSettings fusion)
+    {
+        if (host is null || !host.IsNativeInGame)
+        {
+            return;
+        }
+
+        // When Native ImGui Cactbot Raidboss is enabled, the headless WebView2 runs JS logic only
+        // and skips visual screencast frames completely for zero capture overhead.
+        var captureVisuals = !(fusion.NativeCactbotRaidboss && host.IsCactbotRaidboss && host.IsOverlayMode);
+        host.SetCapturePolicy(captureVisuals, fusion.OffscreenOverlayTargetFps);
+    }
+
+    private IHtmlOverlayHost CreateOverlayHost(
+        Uri pageUri,
+        string userDataDirectory,
+        string loaderPath,
+        string title,
+        bool overlayMode,
+        HtmlOverlayWindowSettings? settings,
+        Size clientSize,
+        Action<Uri>? webSocketConnected = null)
+    {
+        var fusion = getGameUiFusionSettings();
+        IHtmlOverlayHost host = fusion.RenderMode == OverlayRenderMode.NativeInGame
+            ? new OffscreenHtmlOverlayHost(
+                pageUri,
+                userDataDirectory,
+                loaderPath,
+                title,
+                overlayMode,
+                settings,
+                clientSize,
+                debugMode(),
+                log,
+                NotifyOverlayBrowserFailure,
+                webSocketConnected)
+            : new HtmlOverlayForm(
+                pageUri,
+                userDataDirectory,
+                loaderPath,
+                title,
+                overlayMode,
+                settings,
+                clientSize,
+                debugMode(),
+                log,
+                NotifyOverlayBrowserFailure,
+                webSocketConnected);
+        ApplyCapturePolicy(host, fusion);
+        return host;
+    }
+
     public void SetHtmlOverlaysSuppressed(bool suppressed)
     {
         htmlOverlaysSuppressed = suppressed;
@@ -329,8 +430,61 @@ public sealed class SelfHostedActRuntime : IDisposable
             return false;
         }
 
+        lastRaidbossOptionsJson = CaptureRaidbossOptionsJson();
         cactbotSettings.Show();
         return true;
+    }
+
+    private string? CaptureRaidbossOptionsJson()
+    {
+        try
+        {
+            var data = cactbotEventSource?.Config?.OverlayData;
+            if (data is not null && data.TryGetValue("options", out var options))
+            {
+                return options?["raidboss"]?.ToString(Newtonsoft.Json.Formatting.None);
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    private void OnCactbotSettingsClosed()
+    {
+        var next = CaptureRaidbossOptionsJson();
+        if (string.Equals(lastRaidbossOptionsJson, next, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        lastRaidbossOptionsJson = next;
+        ReloadOpenCactbotRaidbossOverlays();
+    }
+
+    private void ReloadOpenCactbotRaidbossOverlays()
+    {
+        var reloaded = false;
+        var cactbot = cactbotOverlay;
+        if (cactbot is { IsShown: true } && cactbot.Reload())
+        {
+            reloaded = true;
+        }
+
+        foreach (var splitName in new[] { CactbotAlertsOverlayName, CactbotTimelineOverlayName })
+        {
+            if (htmlOverlays.TryGetValue(splitName, out var splitWindow) && splitWindow.IsShown && splitWindow.Reload())
+            {
+                reloaded = true;
+            }
+        }
+
+        if (reloaded)
+        {
+            log.Information("Reloaded active Cactbot Raidboss overlay(s) after Cactbot Settings changed.");
+        }
     }
 
     public bool DispatchTts(string text)
@@ -514,7 +668,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         if (!htmlOverlays.TryGetValue(windowName, out var window))
         {
             created = true;
-            window = new HtmlOverlayForm(
+            window = CreateOverlayHost(
                 pageUri,
                 userDataDirectory,
                 Path.Combine(
@@ -524,9 +678,6 @@ public sealed class SelfHostedActRuntime : IDisposable
                 true,
                 settings,
                 clientSize,
-                debugMode(),
-                log,
-                NotifyOverlayBrowserFailure,
                 customOverlay
                     ? uri => OnCustomOverlayWebSocketConnected(windowName, uri)
                     : null);
@@ -627,7 +778,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
 
         var settings = getOverlayWindowSettings(name);
-        HtmlOverlayForm? window;
+        IHtmlOverlayHost? window;
         if (string.Equals(name, CactbotOverlayName, StringComparison.OrdinalIgnoreCase))
         {
             window = cactbotOverlay;
@@ -971,7 +1122,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         900,
                         320,
                         true));
-                cactbotOverlay = new HtmlOverlayForm(
+                cactbotOverlay = CreateOverlayHost(
                     BuildOverlayUri(new Uri(raidbossHtml), "OVERLAY_WS", webSocketUri),
                     Path.Combine(pluginInterface.ConfigDirectory.FullName, "webview2"),
                     Path.Combine(
@@ -980,10 +1131,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                     "Cactbot Raidboss",
                     true,
                     getOverlayWindowSettings(CactbotOverlayName),
-                    new Size(900, 320),
-                    debugMode(),
-                    log,
-                    NotifyOverlayBrowserFailure);
+                    new Size(900, 320));
 
                 var configHtml = Path.Combine(
                     pluginInterface.ConfigDirectory.FullName,
@@ -993,7 +1141,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                     "config.html");
                 if (File.Exists(configHtml))
                 {
-                    cactbotSettings = new HtmlOverlayForm(
+                    cactbotSettings = CreateOverlayHost(
                         BuildOverlayUri(new Uri(configHtml), "OVERLAY_WS", webSocketUri),
                         Path.Combine(pluginInterface.ConfigDirectory.FullName, "webview2"),
                         Path.Combine(
@@ -1002,10 +1150,11 @@ public sealed class SelfHostedActRuntime : IDisposable
                         "Cactbot Settings",
                         false,
                         null,
-                        new Size(1100, 760),
-                        debugMode(),
-                        log,
-                        NotifyOverlayBrowserFailure);
+                        new Size(1100, 760));
+                    if (cactbotSettings is OffscreenHtmlOverlayHost offscreenSettings)
+                    {
+                        offscreenSettings.Hidden += OnCactbotSettingsClosed;
+                    }
                 }
             }
 
@@ -1325,7 +1474,7 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     private void StartCustomOverlayConnectionDetection(
         string name,
-        HtmlOverlayForm window,
+        IHtmlOverlayHost window,
         Uri webSocketUri,
         OverlayConnectionMode initialMode)
     {
@@ -1357,7 +1506,7 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     private async Task DetectCustomOverlayConnectionAsync(
         string name,
-        HtmlOverlayForm window,
+        IHtmlOverlayHost window,
         Uri webSocketUri,
         HtmlOverlayWindowSettings settings,
         OverlayConnectionAttempt attempt)
@@ -1534,7 +1683,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
         overlayConnectionAttempts.Clear();
 
-        var windows = new List<HtmlOverlayForm>();
+        var windows = new List<IHtmlOverlayHost>();
         if (cactbotOverlay is not null)
         {
             windows.Add(cactbotOverlay);
@@ -1571,7 +1720,7 @@ public sealed class SelfHostedActRuntime : IDisposable
     }
 
     private async Task CompleteOverlayWindowShutdownAsync(
-        IReadOnlyList<HtmlOverlayForm> windows,
+        IReadOnlyList<IHtmlOverlayHost> windows,
         HashSet<int> browserProcessIds)
     {
         await Task.WhenAll(windows.Select(static window => window.ShutdownCompletion))

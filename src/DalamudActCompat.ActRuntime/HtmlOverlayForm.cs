@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 namespace DalamudActCompat.ActRuntime;
 
-internal sealed class HtmlOverlayForm : IDisposable
+internal sealed class HtmlOverlayForm : IHtmlOverlayHost
 {
     private const int GwlExStyle = -20;
     private const nint WsExTransparent = 0x00000020;
@@ -622,12 +622,60 @@ internal sealed class HtmlOverlayForm : IDisposable
 
     private Size ClientSize { get; }
 
+    public string OverlayTitle => title;
+
+    public bool IsOverlayMode => overlayMode;
+
+    public bool IsNativeInGame => false;
+
+    public bool IsShown => visible;
+
     public bool IsVisibleEditing
         => visible && settings?.IsEditing == true;
+
+    public bool IsSuppressedOrHidden => !visible || temporarilyHidden || (overlayMode && settings?.IsUserHidden == true);
+
+    public bool IsCactbotRaidboss => IsCactbotRaidbossPage(pageUri);
+
+    public OffscreenOverlayStatus Status => OffscreenOverlayStatus.Ready;
+
+    public string StatusDetail => browserStateDetail;
+
+    public HtmlOverlayWindowSettings? Settings => settings;
+
+    public Size DefaultSize => ClientSize;
+
+    public int ViewportWidth => form?.ClientSize.Width is > 0 ? form.ClientSize.Width : ClientSize.Width;
+
+    public int ViewportHeight => form?.ClientSize.Height is > 0 ? form.ClientSize.Height : ClientSize.Height;
+
+    public NativeCactbotSnapshot LatestCactbotSnapshot => NativeCactbotSnapshot.Empty;
 
     public IReadOnlyCollection<int> BrowserProcessIds => browserProcessIds.Keys.ToArray();
 
     public Task ShutdownCompletion => shutdownCompletion.Task;
+
+    string IHtmlOverlayHost.ChooseCactbotDirectory(string currentDirectory) => ChooseCactbotDirectory(currentDirectory);
+
+    bool IHtmlOverlayHost.TryGetLatestFrame(out OffscreenFrameSnapshot frame)
+    {
+        frame = default;
+        return false;
+    }
+
+    void IHtmlOverlayHost.ResizeViewport(int width, int height) { }
+
+    void IHtmlOverlayHost.SetCapturePolicy(bool captureVisuals, int targetFps) { }
+
+    void IHtmlOverlayHost.ForwardMouseMove(float x, float y, int buttons) { }
+
+    void IHtmlOverlayHost.ForwardMouseButton(bool down, int button, float x, float y, int clickCount, int buttons) { }
+
+    void IHtmlOverlayHost.ForwardMouseWheel(float x, float y, float deltaX, float deltaY) { }
+
+    void IHtmlOverlayHost.ForwardKeyEvent(bool down, int virtualKey, string key, string code, int modifiers) { }
+
+    void IHtmlOverlayHost.ForwardTextInput(string text) { }
 
     public bool Navigate(Uri uri)
     {
@@ -2755,9 +2803,17 @@ internal sealed class HtmlOverlayForm : IDisposable
     }
 
     internal static bool IsCactbotRaidbossPage(Uri uri)
-        => uri.IsFile &&
-           uri.LocalPath.Replace('\\', '/')
-               .EndsWith("/ui/raidboss/raidboss.html", StringComparison.OrdinalIgnoreCase);
+    {
+        if (!uri.IsFile)
+        {
+            return false;
+        }
+
+        var path = uri.LocalPath.Replace('\\', '/');
+        return path.EndsWith("/ui/raidboss/raidboss.html", StringComparison.OrdinalIgnoreCase) ||
+               path.EndsWith("/ui/raidboss/raidboss_alerts_only.html", StringComparison.OrdinalIgnoreCase) ||
+               path.EndsWith("/ui/raidboss/raidboss_timeline_only.html", StringComparison.OrdinalIgnoreCase);
+    }
 
     private void OnOverlayBoundsChanged(object? sender, EventArgs args)
     {
