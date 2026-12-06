@@ -129,6 +129,7 @@ public sealed class SelfHostedActRuntime : IDisposable
     private FileStream? webViewSessionLock;
     private HttpClient? httpClient;
     private Func<string, bool>? externalTtsDispatcher;
+    private Func<string, int, bool>? externalSoundDispatcher;
     private Func<string, string, bool>? externalPostNamazuDispatcher;
     private PostNamazuEventSource? externalPostNamazuEventSource;
     private RainbowMage.OverlayPlugin.EventSources.CactbotEventSource? cactbotEventSource;
@@ -296,12 +297,14 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     public void ConfigureExternalPluginBridges(
         Func<string, bool> ttsDispatcher,
-        Func<string, string, bool> postNamazuDispatcher)
+        Func<string, string, bool> postNamazuDispatcher,
+        Func<string, int, bool>? soundDispatcher = null)
     {
         ArgumentNullException.ThrowIfNull(ttsDispatcher);
         ArgumentNullException.ThrowIfNull(postNamazuDispatcher);
         Volatile.Write(ref externalTtsDispatcher, ttsDispatcher);
         Volatile.Write(ref externalPostNamazuDispatcher, postNamazuDispatcher);
+        Volatile.Write(ref externalSoundDispatcher, soundDispatcher);
     }
 
     public bool HasVisibleEditingOverlay
@@ -786,8 +789,22 @@ public sealed class SelfHostedActRuntime : IDisposable
             var dispatcher = Volatile.Read(ref externalTtsDispatcher);
             if (dispatcher?.Invoke(text) != true)
             {
-                log.Warning("External ACT Host rejected a game-side TTS request.");
+                log.Warning("Audio/TTS dispatcher rejected a game-side TTS request.");
             }
+        };
+        ActGlobals.oFormActMain.PlaySoundMethod = (fileName, volume) =>
+        {
+            var dispatcher = Volatile.Read(ref externalSoundDispatcher);
+            if (dispatcher is not null)
+            {
+                if (!dispatcher(fileName, volume))
+                {
+                    log.Warning($"Native audio router could not play sound '{fileName}'.");
+                }
+                return;
+            }
+
+            ActGlobals.oFormActMain.PlaySound(fileName);
         };
         ActGlobals.oFormActMain.AfterCombatAction += OnAfterCombatAction;
         ActGlobals.oFormActMain.AfterCombatEnd += OnAfterCombatEnd;
@@ -914,6 +931,7 @@ public sealed class SelfHostedActRuntime : IDisposable
             overlay.InitPlugin(pluginInterface.ConfigDirectory.FullName);
             RegisterCactbotRadarReload(container);
             RegisterExternalPostNamazuAdapter(container);
+            RegisterNativeSoundAdapter(container);
             var server = container.Resolve<RainbowMage.OverlayPlugin.WebSocket.ServerController>();
             if (!server.Running)
             {
@@ -1720,6 +1738,81 @@ public sealed class SelfHostedActRuntime : IDisposable
             })
             .WaitAsync(cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private void RegisterNativeSoundAdapter(
+        RainbowMage.OverlayPlugin.TinyIoCContainer container)
+    {
+        try
+        {
+            var dispatcherType = typeof(RainbowMage.OverlayPlugin.PluginMain).Assembly.GetType(
+                "RainbowMage.OverlayPlugin.EventDispatcher");
+            if (dispatcherType is null)
+            {
+                return;
+            }
+
+            var dispatcher = container.Resolve(dispatcherType);
+            var handlersField = dispatcherType.GetField(
+                "handlers",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (handlersField?.GetValue(dispatcher) is not Dictionary<string, Func<Newtonsoft.Json.Linq.JObject, Newtonsoft.Json.Linq.JToken>> handlers)
+            {
+                return;
+            }
+
+            handlers["playSound"] = msg =>
+            {
+                var file = msg["file"]?.ToString();
+                if (string.IsNullOrWhiteSpace(file))
+                {
+                    return null!;
+                }
+
+                var volume = ParseOverlaySoundVolumePercent(msg["volume"]);
+                var soundDispatcher = Volatile.Read(ref externalSoundDispatcher);
+                if (soundDispatcher is not null)
+                {
+                    soundDispatcher(file, volume);
+                }
+                else
+                {
+                    ActGlobals.oFormActMain.PlaySound(file);
+                }
+
+                return null!;
+            };
+        }
+        catch (Exception ex)
+        {
+            log.Warning($"Could not attach native sound router to OverlayPlugin playSound handler: {ex.Message}");
+        }
+    }
+
+    internal static int ParseOverlaySoundVolumePercent(Newtonsoft.Json.Linq.JToken? volumeToken)
+    {
+        if (volumeToken is null || volumeToken.Type == Newtonsoft.Json.Linq.JTokenType.Null)
+        {
+            return 100;
+        }
+
+        if (!double.TryParse(
+                volumeToken.ToString(),
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out var raw) ||
+            !double.IsFinite(raw))
+        {
+            return 100;
+        }
+
+        // OverlayPlugin / Cactbot callers pass either normalized 0.0..1.0 floats or 0..100 percentages.
+        if (raw is > 0.0 and <= 1.0)
+        {
+            return Math.Clamp((int)Math.Round(raw * 100.0), 0, 100);
+        }
+
+        return Math.Clamp((int)Math.Round(raw), 0, 100);
     }
 
     private void RegisterExternalPostNamazuAdapter(

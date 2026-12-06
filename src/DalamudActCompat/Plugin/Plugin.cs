@@ -1,5 +1,6 @@
 using Dalamud.Game.Command;
 using DalamudActCompat.Ai;
+using DalamudActCompat.Audio;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
 using Dalamud.Interface.ImGuiFileDialog;
@@ -101,6 +102,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly FriendsChatController friendsController;
     private readonly FriendsUiManager friendsUi;
     private readonly FriendsNotificationSound friendsNotificationSound;
+    private readonly NativeAudioManager nativeAudioManager;
     private readonly FriendDutySnapshotProvider friendDutyProvider;
     private long nextFriendDutyCheck;
     private readonly CloudOperationGuard cloudOperationGuard = new();
@@ -519,8 +521,16 @@ public sealed class Plugin : IDalamudPlugin
             () => Volatile.Read(ref observedPlayerIdentitySnapshot),
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds),
             zoneNameLocalizer.LocalizeAsAct);
+        nativeAudioManager = new NativeAudioManager(
+            () => configuration.Audio,
+            new EdgeTtsDalamudClient(pluginInterface, commandManager),
+            (speechText, source) => hostSupervisor.RequestTts(speechText, source),
+            IsFoxTtsAvailableInSharedHost,
+            Path.Combine(paths.ConfigDirectory, "AudioCache", "EdgeTTS"),
+            logger,
+            () => configuration.UiLanguage);
         actRuntime.ConfigureExternalPluginBridges(
-            text => hostSupervisor.RequestTts(text, "game-side-act"),
+            text => nativeAudioManager.Speak(text, "game-side-act"),
             (action, payload) => hostSupervisor.InvokePluginAction(
                 "postnamazu",
                 "overlay",
@@ -528,7 +538,8 @@ public sealed class Plugin : IDalamudPlugin
                 {
                     ["command"] = action,
                     ["payload"] = payload,
-                }));
+                }),
+            (file, volume) => nativeAudioManager.PlaySoundFile(file, volume, "game-side-act"));
         actRuntime.RawLogLineReceived += OnRawLogLineForHost;
         actRuntime.ZoneChanged += OnZoneChangedForHost;
         actRuntime.NetworkReceived += OnNetworkReceivedForHost;
@@ -777,7 +788,21 @@ public sealed class Plugin : IDalamudPlugin
                 () => StartCloudOperation(cloudClient.RefreshRecoveryStatusAsync),
                 (deviceIds, all) => StartCloudOperation(token => cloudClient.ResolveDeviceLimitAsync(deviceIds, all, token)),
                 cloudClient.CancelDeviceLimit));
-        friendsNotificationSound = new FriendsNotificationSound(pluginAssemblyDirectory, message => logger.Warning(message));
+        friendsNotificationSound = new FriendsNotificationSound(
+            pluginAssemblyDirectory,
+            message => logger.Warning(message),
+            nativeAudioManager.GetFriendNotificationDeviceId);
+        settingsWindow.AudioManager = nativeAudioManager;
+        settingsWindow.PlayAudioTestSound = () =>
+        {
+            var soundIndex = Math.Clamp(configuration.FriendNotificationSound, 0, 3);
+            var soundPath = Path.Combine(
+                pluginAssemblyDirectory,
+                "Assets",
+                "Sounds",
+                $"friend-message-{soundIndex + 1}.mp3");
+            nativeAudioManager.PlaySoundFile(soundPath, 100, "ui-test");
+        };
         friendsUi = new FriendsUiManager(friendsController, settingsWindow.OpenFriends, configuration,
             playNotificationSound: () => friendsNotificationSound.Play(configuration.FriendNotificationSound, configuration.FriendNotificationSoundVolume),
             stopNotificationSound: friendsNotificationSound.Stop,
@@ -962,6 +987,7 @@ public sealed class Plugin : IDalamudPlugin
         CancelCloudRuntimeSession();
         independentHostStartupCancellation.Cancel();
         bundledPluginUpdateChecker.Dispose();
+        nativeAudioManager.Dispose();
         // An in-flight AI request then fails as cancelled instead of outliving this load context.
         var aiRelay = AiClient.Relay;
         AiClient.Relay = null;
@@ -1841,6 +1867,23 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "status":
                 statusWindow.IsOpen = true;
+                break;
+            case "audio":
+                settingsWindow.OpenAudioSettings();
+                break;
+            case "tts":
+                if (string.IsNullOrWhiteSpace(remainder))
+                {
+                    settingsWindow.OpenAudioSettings();
+                }
+                else if (string.Equals(remainder, "stop", StringComparison.OrdinalIgnoreCase))
+                {
+                    nativeAudioManager.StopAll();
+                }
+                else
+                {
+                    nativeAudioManager.Speak(remainder, "command");
+                }
                 break;
             case "cactbot":
                 OpenCactbotOverlay();
@@ -4246,7 +4289,8 @@ public sealed class Plugin : IDalamudPlugin
                 configuration.Meter.SortMode,
                 configuration.Meter.CompactMode,
                 installedPlugins,
-                discoveryError));
+                discoveryError,
+                BuildAudioRoutingDiagnosticSummary()));
     }
 
     private void ConfigureBundledPluginPermissions(bool enableFullFunctionality)
@@ -5300,16 +5344,41 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
+    private bool IsFoxTtsAvailableInSharedHost()
+    {
+        if (!hostSupervisor.IsRunning ||
+            configuration.DisabledActPluginIds.Contains("act.foxtts"))
+        {
+            return false;
+        }
+
+        var stages = hostSupervisor.Snapshot.PluginStages;
+        var hasFoxFailure = stages.Any(static stage =>
+            string.Equals(stage.PluginId, "act.foxtts", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(stage.State, "Failed", StringComparison.OrdinalIgnoreCase));
+        return !hasFoxFailure;
+    }
+
+    private string BuildAudioRoutingDiagnosticSummary()
+    {
+        var telemetry = nativeAudioManager.GetTelemetry();
+        return $"configured={telemetry.ConfiguredBackend}; effective={telemetry.EffectiveBackendName}; " +
+               $"edgeTts=(installed={telemetry.EdgeTtsStatus.IsInstalled},loaded={telemetry.EdgeTtsStatus.IsLoaded},ipc={telemetry.EdgeTtsStatus.IsIpcReady}); " +
+               $"foxTtsAvailable={telemetry.FoxTtsAvailable}; device={telemetry.SelectedDeviceName}; " +
+               $"fallbackDevice={telemetry.UsingFallbackDevice}; queue={telemetry.PendingQueueCount}; " +
+               $"lastEngine={telemetry.LastEngineUsed ?? "none"}; lastError={telemetry.LastError ?? "none"}";
+    }
+
     private void OnMatchaTtsRequested(object? sender, HostTtsRequest request)
     {
         if (!IsDactAccessAllowed())
         {
             return;
         }
-        if (!hostSupervisor.RequestTts(request.Text, "matcha"))
+        if (!nativeAudioManager.Speak(request.Text, "matcha"))
         {
             logger.Warning(
-                "Matcha TTS request was not accepted by the shared ACT Host; other extensions remain unaffected.");
+                "Matcha TTS request could not be handled by any configured audio/TTS backend.");
         }
     }
 
@@ -5323,10 +5392,10 @@ public sealed class Plugin : IDalamudPlugin
         {
             return;
         }
-        if (!hostSupervisor.RequestTts(request.Text, request.Source))
+        if (!nativeAudioManager.Speak(request.Text, request.Source))
         {
             logger.Warning(
-                "A generic ACT plugin requested TTS, but the shared Host has no available TTS provider.");
+                "A generic ACT plugin requested TTS, but no configured audio/TTS backend handled it.");
         }
     }
 
@@ -5784,21 +5853,22 @@ public sealed class Plugin : IDalamudPlugin
             switch (invocation.Request.Command)
             {
                 case "tts":
-                    if (!string.Equals(
-                            invocation.Request.PluginId,
-                            "triggernometry",
-                            StringComparison.OrdinalIgnoreCase))
+                    var ttsPluginId = invocation.Request.PluginId;
+                    var isAllowedTtsPlugin =
+                        string.Equals(ttsPluginId, "triggernometry", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ttsPluginId, "silverdasher", StringComparison.OrdinalIgnoreCase);
+                    if (!isAllowedTtsPlugin)
                     {
                         throw new UnauthorizedAccessException(
-                            "Only Triggernometry may request the TTS broker capability.");
+                            "Only Triggernometry or SilverDasher may request the TTS broker capability.");
                     }
 
                     if (!configuration.IsActCapabilityAllowed(
-                            "triggernometry",
+                            ttsPluginId,
                             ActCapability.TextToSpeech))
                     {
                         throw new UnauthorizedAccessException(
-                            "Triggernometry TTS capability is denied.");
+                            $"{ttsPluginId} TTS capability is denied.");
                     }
 
                     if (!invocation.Request.Arguments.TryGetValue("text", out var speech) ||
@@ -5807,9 +5877,10 @@ public sealed class Plugin : IDalamudPlugin
                         throw new InvalidDataException("TTS payload is invalid.");
                     }
 
-                    // Authorization remains game-side, while the actual FoxTTS callback
-                    // stays in the disposable external Host. A blocked/native TTS provider
-                    // can therefore be recovered by killing the Host without freezing FFXIV.
+                    if (nativeAudioManager.TryHandleTriggernometryTts(speech, ttsPluginId.ToLowerInvariant()))
+                    {
+                        resultDetail = HostMessageTypes.TtsHandledByGameDetail;
+                    }
                     break;
                 case "triggernometry.overlay":
                     if (!string.Equals(
