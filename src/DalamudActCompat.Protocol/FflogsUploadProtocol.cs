@@ -47,6 +47,7 @@ public static class FflogsUploadProtocol
     public const string NoLog = "no-log";
     public const string NoFights = "no-fights";
     public const string NoMatch = "no-match";
+    public const string UnsupportedCapture = "unsupported-capture";
     public const string Failed = "failed";
 
     public static async Task WriteAsync<T>(Stream stream, T message, CancellationToken cancellationToken)

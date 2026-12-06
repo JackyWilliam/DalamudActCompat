@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Core.Models;
 using DalamudActCompat.Fflogs.Upload;
 using DalamudActCompat.Protocol;
@@ -170,7 +171,37 @@ public sealed partial class ControlCenterWindow
             return;
         }
 
-        var canUpload = !busy;
+        var captureStatus = GetParserCaptureStatus?.Invoke();
+        var liveCaptureBlocked = captureStatus is
+        {
+            ActiveBackend: not ParserCaptureBackend.Inactive,
+            IsRankingSafe: false,
+        };
+        var latestLog = fflogsUploadService.LatestLog(getCombatLogDirectory());
+        var latestLogBlocked = liveCaptureBlocked || latestLog?.HasNonOpcodeCapture == true;
+
+        if (liveCaptureBlocked)
+        {
+            DrawFflogsCaptureBlockedBanner(
+                text.Get(
+                    "当前解析未使用已验证的原版 Opcode，已封锁上传 FFLogs",
+                    "FFLogs upload is blocked for non-opcode capture"),
+                text.Get(
+                    "当前正在使用免 Opcode 客户端 Hook 或未验证 Opcode 解析，此类记录与原版抓包存在差异，无法上传到 FFLogs。待版本 Opcode 更新并切回原版 Opcode 后自动恢复上传。",
+                    "The active parser is using opcode-free client hooks or an unverified opcode profile. Uploads are blocked until opcodes are updated and the verified original opcode pipeline is active."));
+        }
+        else if (latestLog?.HasNonOpcodeCapture == true)
+        {
+            DrawFflogsCaptureBlockedBanner(
+                text.Get(
+                    "最新日志包含非原版 Opcode 记录，已封锁上传",
+                    "Latest log contains non-opcode capture records"),
+                text.Get(
+                    "最新的 Network 日志由非原版 Opcode 方式记录，无法上传到 FFLogs。仍可在战斗记录中上传此前使用原版 Opcode 记录的历史战斗。",
+                    "The latest Network log was recorded without the verified original opcode pipeline and cannot be uploaded. Earlier encounters recorded with verified opcodes can still be uploaded from Encounter history."));
+        }
+
+        var canUpload = !busy && !latestLogBlocked;
         var latestLabel = text.Get("上传最新日志", "Upload latest log");
         if (DactUi.Button(latestLabel + "##fflogs-upload-latest", ButtonKind.Primary, "upload", disabled: !canUpload) && canUpload)
         {
@@ -185,7 +216,7 @@ public sealed partial class ControlCenterWindow
         {
             ResetFflogsUploadCancellation();
             SetFflogsUploadMessage(string.Empty, false);
-            fflogsPreparedLogName = fflogsUploadService.LatestLog(getCombatLogDirectory())?.Name ?? string.Empty;
+            fflogsPreparedLogName = latestLog?.Name ?? string.Empty;
             fflogsPrepareTask = fflogsUploadService.PrepareAsync(getCombatLogDirectory(), fflogsUploadCancellation!.Token);
         }
 
@@ -193,7 +224,7 @@ public sealed partial class ControlCenterWindow
         {
             DrawFflogsProgress();
         }
-        else if (fflogsUploadService.LatestLog(getCombatLogDirectory()) is { } latest)
+        else if (latestLog is { } latest)
         {
             var written = FflogsWhen(latest.WrittenAt);
             DactUi.Hint(text.Format($"最新日志：{latest.Name} · {written}", $"Latest log: {latest.Name} · {written}"));
@@ -204,7 +235,7 @@ public sealed partial class ControlCenterWindow
         }
 
         DactUi.Divider();
-        DrawFflogsLiveRow(status, options);
+        DrawFflogsLiveRow(status, options, liveBlocked: latestLogBlocked);
         if (fflogsLastResult is { } result && !status.LiveActive)
         {
             DactUi.Divider();
@@ -365,7 +396,20 @@ public sealed partial class ControlCenterWindow
         DactUi.DrawText(draw, start + new Vector2(width - timeWidth - 8 * s, 0), 30 * s, time, palette.Muted, DactFonts.Small);
     }
 
-    private void DrawFflogsLiveRow(FflogsUploadStatus status, FflogsUploadOptions options)
+    private void DrawFflogsCaptureBlockedBanner(string title, string detail)
+    {
+        var palette = DactTheme.Palette;
+        FflogsInset(DactUi.Danger with { W = .55f }, inner =>
+        {
+            using (DactUi.Gap(3))
+            {
+                DactUi.Wrapped(title, DactUi.Danger, DactFonts.Body, inner);
+                DactUi.Wrapped(detail, palette.Muted, DactFonts.Small, inner);
+            }
+        });
+    }
+
+    private void DrawFflogsLiveRow(FflogsUploadStatus status, FflogsUploadOptions options, bool liveBlocked)
     {
         var s = DactUi.S;
         var start = ImGui.GetCursorScreenPos();
@@ -383,7 +427,8 @@ public sealed partial class ControlCenterWindow
         ImGui.SetCursorScreenPos(start + new Vector2(width - 34 * s, (height - 20 * s) * .5f));
         var on = status.LiveActive;
         var pending = fflogsLiveTask is { IsCompleted: false };
-        if (DactUi.Toggle("fflogs-live", ref on, disabled: pending) && !pending)
+        var toggleDisabled = pending || (!on && liveBlocked);
+        if (DactUi.Toggle("fflogs-live", ref on, disabled: toggleDisabled) && !toggleDisabled)
         {
             fflogsLiveTask = on
                 ? fflogsUploadService.StartLiveAsync(getCombatLogDirectory(), options)
@@ -406,7 +451,12 @@ public sealed partial class ControlCenterWindow
         }
         else if (status.LiveError is { Length: > 0 } liveError)
         {
-            DactUi.Wrapped(text.Format($"实时上传已停止：{liveError}", $"Live upload stopped: {liveError}"), DactUi.Danger, DactFonts.Small);
+            var displayError = string.Equals(liveError, FflogsCaptureGuard.UnsupportedCaptureReason, StringComparison.Ordinal)
+                ? text.Get(
+                    "检测到非原版 Opcode 捕获记录，已停止实时上传。",
+                    "Non-opcode capture detected; live upload was stopped.")
+                : liveError;
+            DactUi.Wrapped(text.Format($"实时上传已停止：{displayError}", $"Live upload stopped: {displayError}"), DactUi.Danger, DactFonts.Small);
         }
     }
 
@@ -767,6 +817,9 @@ public sealed partial class ControlCenterWindow
                 FflogsUploadProtocol.NoLog => text.Get("没有找到 Network 日志。", "No Network log was found."),
                 FflogsUploadProtocol.NoFights => text.Get("日志里没有可上传的战斗。", "The log contains no fight to upload."),
                 FflogsUploadProtocol.NoMatch => text.Get("在保存的 Network 日志里没有找到这场战斗。", "This fight was not found in the saved Network logs."),
+                FflogsUploadProtocol.UnsupportedCapture => text.Get(
+                    "该日志并非由已验证的原版 Opcode 方式记录，已封锁上传到 FFLogs。",
+                    "This log was not captured by the verified original opcode pipeline, so FFLogs upload is blocked."),
                 FflogsUploadProtocol.EngineUnavailable => text.Format($"解析引擎下载失败（{upload.Message}）", $"the parser engine could not be downloaded ({upload.Message})"),
                 FflogsUploadException.HostUnavailable => text.Get("DACT Host 还没有准备好，请稍后再试。", "The DACT Host is not ready yet; try again in a moment."),
                 _ => upload.Message,

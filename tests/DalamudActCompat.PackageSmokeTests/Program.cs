@@ -456,6 +456,7 @@ try
     Patch757HotfixSmokeTests.Run();
     Patch758SmokeTests.Run();
     Patch758HotfixSmokeTests.Run();
+    Day0ClientHookSmokeTests.Run();
     ValidatePluginRepositoryMetadata();
     Validate758Opcodes();
     ValidateMeterRows();

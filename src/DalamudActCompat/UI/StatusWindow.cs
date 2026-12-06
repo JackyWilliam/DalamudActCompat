@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Windowing;
+using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Core.Interfaces;
 using DalamudActCompat.Infrastructure.Processes;
 using DalamudActCompat.Parser;
@@ -29,6 +30,8 @@ public sealed class StatusWindow : Window
     private readonly Action stopGenericHost;
     private ParserStatus status;
     private bool outerFrameStylePushed;
+
+    internal Func<ParserCaptureStatus>? GetParserCaptureStatus { get; set; }
 
     public StatusWindow(
         IParserEngine parserEngine,
@@ -176,9 +179,43 @@ public sealed class StatusWindow : Window
     private void DrawStatusContent()
     {
         DactUi.BeginCard("runtime-parser-card", text.Get("解析器", "Parser"));
-        StatePills((LocalizeParserState(status.State), status.State == ParserState.Running ? PillTone.Ok : PillTone.Off));
+        var capture = GetParserCaptureStatus?.Invoke();
+        if (capture is not null && capture.ActiveBackend != ParserCaptureBackend.Inactive)
+        {
+            var backendTone = capture.IsClientHookActive ? PillTone.Warn : PillTone.Ok;
+            StatePills(
+                (LocalizeParserState(status.State), status.State == ParserState.Running ? PillTone.Ok : PillTone.Off),
+                (ParserCaptureModeSelector.FormatBackendLabel(text, capture.ActiveBackend), backendTone));
+        }
+        else
+        {
+            StatePills((LocalizeParserState(status.State), status.State == ParserState.Running ? PillTone.Ok : PillTone.Off));
+        }
         DactUi.Wrapped(status.Message);
         if (!string.IsNullOrWhiteSpace(status.Detail)) DactUi.Hint(status.Detail);
+        if (capture is not null && capture.ActiveBackend != ParserCaptureBackend.Inactive)
+        {
+            var hookSummary = capture.ActiveHooks.Count > 0 ? string.Join(", ", capture.ActiveHooks) : "-";
+            var rows = new List<(string, string)>
+            {
+                (text.Get("捕获后端", "Capture backend"), ParserCaptureModeSelector.FormatBackendLabel(text, capture.ActiveBackend)),
+                (text.Get("游戏版本", "Game version"), string.IsNullOrWhiteSpace(capture.GameVersion) ? "-" : capture.GameVersion),
+                (text.Get("已激活 Hook", "Active hooks"), hookSummary),
+            };
+            if (capture.UnavailableHooks.Count > 0)
+            {
+                rows.Add((text.Get("未激活 Hook", "Unavailable hooks"), string.Join(", ", capture.UnavailableHooks)));
+            }
+            if (capture.IsClientHookActive)
+            {
+                rows.Add((text.Get("Hook 合成日志", "Synthesized lines"), capture.SynthesizedLineCount.ToString()));
+            }
+            if (!capture.IsRankingSafe)
+            {
+                rows.Add((text.Get("FFLogs 上传", "FFLogs upload"), text.Get("已封锁（非原版 Opcode 记录）", "Blocked (non-opcode capture)")));
+            }
+            Rows([.. rows]);
+        }
         DactUi.Hint($"{text.Get("更新时间", "Updated")}: {status.UpdatedAt.LocalDateTime:yyyy-MM-dd HH:mm:ss}");
         DactUi.EndCard();
 

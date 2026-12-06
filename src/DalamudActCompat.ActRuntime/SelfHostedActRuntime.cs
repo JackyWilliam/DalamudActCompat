@@ -16,6 +16,7 @@ using System.Text.Json.Serialization;
 using System.Windows.Forms;
 using Newtonsoft.Json.Linq;
 using DalamudActCompat.ActRuntime.Parity;
+using DalamudActCompat.Protocol;
 
 namespace DalamudActCompat.ActRuntime;
 
@@ -76,6 +77,7 @@ public sealed class SelfHostedActRuntime : IDisposable
     private readonly Func<bool> parityDiagnosticsEnabled;
     private readonly Func<ParserScope> getParserScope;
     private readonly Func<EncounterResetOptions> getEncounterResetOptions;
+    private readonly Func<ParserCaptureMode> getParserCaptureMode;
     private readonly EncounterResetTimer statisticsResetTimer = new();
     private readonly StatisticsEncounterSegments statisticsSegments = new();
     private readonly object statisticsLifecycleLock = new();
@@ -112,6 +114,9 @@ public sealed class SelfHostedActRuntime : IDisposable
     private IINACT.FfxivActPluginWrapper? parser;
     private ActPluginData? parserPluginData;
     private IINACT.Network.ZoneDownHookManager? zoneDownHookManager;
+    private volatile ClientHookParserManager? clientHookParserManager;
+    private volatile ParserCaptureStatus captureStatus = ParserCaptureStatus.Inactive();
+    private long lastUnverifiedMarkerLocalDateTicks;
     private RainbowMage.OverlayPlugin.PluginMain? overlay;
     private HtmlOverlayForm? cactbotOverlay;
     private volatile bool htmlOverlaysSuppressed;
@@ -201,9 +206,11 @@ public sealed class SelfHostedActRuntime : IDisposable
         Func<ParserScope>? getParserScope = null,
         Func<IReadOnlyList<ActPlayerIdentity>>? observedPlayerIdentities = null,
         Func<EncounterResetOptions>? getEncounterResetOptions = null,
-        Func<uint?, string, string>? localizeZoneName = null)
+        Func<uint?, string, string>? localizeZoneName = null,
+        Func<ParserCaptureMode>? getParserCaptureMode = null)
     {
         this.localizeZoneName = localizeZoneName;
+        this.getParserCaptureMode = getParserCaptureMode ?? (() => ParserCaptureMode.Auto);
         this.pluginInterface = pluginInterface;
         this.log = log;
         this.dataManager = dataManager;
@@ -267,6 +274,18 @@ public sealed class SelfHostedActRuntime : IDisposable
     }
 
     public bool IsParserRunning => parser is not null;
+
+    public ParserCaptureStatus CaptureStatus
+    {
+        get
+        {
+            var current = captureStatus;
+            var lines = clientHookParserManager?.SynthesizedLineCount ?? 0;
+            return current.SynthesizedLineCount == lines
+                ? current
+                : current with { SynthesizedLineCount = lines };
+        }
+    }
 
     public bool IsOverlayRunning => overlay is not null;
 
@@ -728,6 +747,8 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     public event Action<string, long, byte[]>? NetworkSent;
 
+    public event Action<ParserCaptureStatus>? CaptureStatusChanged;
+
     public void SetNetworkSentCaptureEnabled(bool enabled)
     {
         lock (networkCaptureSync)
@@ -830,9 +851,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                 chineseRegion);
             // Keep the native hook disabled until every parser dependency has loaded.
             // A failed or stalled wrapper construction must not leave a half-started hook.
-            zoneDownHookManager = new IINACT.Network.ZoneDownHookManager(
-                notificationManager,
-                gameInteropProvider);
+            StartCaptureBackend(chineseRegion);
             // IINACT registers its formatter in the wrapper constructor. Subscribe after it
             // so the external ACT Host receives both the raw pipe line and ACT's legacy line.
             ActGlobals.oFormActMain.BeforeLogLineRead += OnBeforeLogLineRead;
@@ -859,10 +878,15 @@ public sealed class SelfHostedActRuntime : IDisposable
             }
             RemovePluginData(parserPluginData);
             parserPluginData = null;
-            parser?.Dispose();
-            parser = null;
+            // Dispose hooks before disposing FFXIV_ACT_Plugin so live game-thread detours
+            // never call into a disposed plugin instance.
+            clientHookParserManager?.Dispose();
+            clientHookParserManager = null;
             zoneDownHookManager?.Dispose();
             zoneDownHookManager = null;
+            parser?.Dispose();
+            parser = null;
+            UpdateCaptureStatus(ParserCaptureStatus.Inactive(Day0ParserPolicy.Normalize(getParserCaptureMode())));
             ActGlobals.Dispose();
             actGlobalsInitialized = false;
             throw;
@@ -1864,6 +1888,28 @@ public sealed class SelfHostedActRuntime : IDisposable
                     }
                 }
             }
+            // Disable client/network hooks before disposing FFXIV_ACT_Plugin so active game-thread
+            // detours cannot emit into a disposed log output.
+            try
+            {
+                clientHookParserManager?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex, "Failed to stop the Day-0 client hook parser layer.");
+            }
+
+            clientHookParserManager = null;
+            try
+            {
+                zoneDownHookManager?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex, "Failed to stop the Chinese-region packet unscrambler.");
+            }
+
+            zoneDownHookManager = null;
             parser?.Dispose();
         }
         catch (Exception ex)
@@ -1877,16 +1923,8 @@ public sealed class SelfHostedActRuntime : IDisposable
         RainbowMage.OverlayPlugin.OverlayZoneNames.Localizer = null;
         RainbowMage.OverlayPlugin.OverlayPrimaryPlayer.NameProvider = null;
         framework.Update -= OnFrameworkUpdate;
-        try
-        {
-            zoneDownHookManager?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            log.Error(ex, "Failed to stop the Chinese-region packet unscrambler.");
-        }
-
-        zoneDownHookManager = null;
+        Volatile.Write(ref lastUnverifiedMarkerLocalDateTicks, 0);
+        UpdateCaptureStatus(ParserCaptureStatus.Inactive(Day0ParserPolicy.Normalize(getParserCaptureMode())));
         if (actGlobalsInitialized)
         {
             try
@@ -1983,6 +2021,13 @@ public sealed class SelfHostedActRuntime : IDisposable
         if (isImport)
         {
             return;
+        }
+
+        if (clientHookParserManager is null &&
+            captureStatus is { ActiveBackend: not ParserCaptureBackend.Inactive, IsRankingSafe: false } unverifiedStatus &&
+            Volatile.Read(ref lastUnverifiedMarkerLocalDateTicks) != logInfo.detectedTime.Date.Ticks)
+        {
+            WriteUnverifiedOpcodeMarker(unverifiedStatus, logInfo.detectedTime);
         }
 
         if (EncounterEventClock.IsNetworkEvent(logInfo.originalLogLine))
@@ -2531,7 +2576,9 @@ public sealed class SelfHostedActRuntime : IDisposable
                 encounterDurationTracker.StartEncounter(
                     actionTime,
                     identities,
-                    confirmActionDamage: encounterModeSnapshot().Mode == EncounterMode.OpenWorld);
+                    confirmActionDamage: Day0ParserPolicy.ShouldConfirmActionDamageDirectly(
+                        encounterModeSnapshot().Mode,
+                        CaptureStatus.IsClientHookActive));
                 effectiveDamageEncounter = encounter;
             }
         }
@@ -2686,8 +2733,145 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     private void OnZoneChangedForHost(uint territoryId, string zoneName)
     {
+        clientHookParserManager?.ResetZoneState();
+        if (clientHookParserManager is null &&
+            captureStatus is { ActiveBackend: not ParserCaptureBackend.Inactive, IsRankingSafe: false })
+        {
+            WriteUnverifiedOpcodeMarker(captureStatus, DateTime.Now);
+        }
+
         RememberOverlayZoneName(territoryId, zoneName);
         ZoneChanged?.Invoke(territoryId, zoneName);
+    }
+
+    private void UpdateCaptureStatus(ParserCaptureStatus nextStatus)
+    {
+        captureStatus = nextStatus;
+        CaptureStatusChanged?.Invoke(nextStatus);
+    }
+
+    private void WriteUnverifiedOpcodeMarker(ParserCaptureStatus status, DateTime timestamp)
+    {
+        try
+        {
+            if (parser?.ActPluginInstance is FFXIV_ACT_Plugin.FFXIV_ACT_Plugin ffxivPlugin &&
+                ffxivPlugin._dataCollection?._logOutput is { } logOutput)
+            {
+                var truncated = new DateTime(timestamp.Ticks - (timestamp.Ticks % TimeSpan.TicksPerMillisecond), timestamp.Kind);
+                logOutput.WriteLine(
+                    FFXIV_ACT_Plugin.Logfile.LogMessageType.Debug,
+                    truncated,
+                    FflogsCaptureGuard.FormatLogMarkerMessage(
+                        "OpcodeUnverified",
+                        status.GameVersion,
+                        status.OpcodeProfileVerified));
+                Volatile.Write(ref lastUnverifiedMarkerLocalDateTicks, truncated.Date.Ticks);
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "Failed to write unverified opcode capture marker to log output.");
+        }
+    }
+
+    private void StartCaptureBackend(bool chineseRegion)
+    {
+        var configuredMode = Day0ParserPolicy.Normalize(getParserCaptureMode());
+        var gameVersion = Day0ParserPolicy.ReadRunningGameVersion();
+        var region = chineseRegion ? Machina.FFXIV.GameRegion.Chinese : Machina.FFXIV.GameRegion.Global;
+        var verified = Day0ParserPolicy.IsOpcodeProfileVerified(region, gameVersion);
+        var (useClientHooks, plannedBackend) = Day0ParserPolicy.ResolveBackend(configuredMode, verified);
+
+        if (!useClientHooks)
+        {
+            try
+            {
+                zoneDownHookManager = new IINACT.Network.ZoneDownHookManager(
+                    notificationManager,
+                    gameInteropProvider);
+                var status = new ParserCaptureStatus(
+                    configuredMode,
+                    ParserCaptureBackend.OpcodePacket,
+                    gameVersion,
+                    verified,
+                    ["ZoneDown"],
+                    [],
+                    verified
+                        ? $"Using verified opcode/unscrambler pipeline for {gameVersion} ({region})."
+                        : $"Using forced legacy ZoneDown opcode pipeline for {gameVersion} ({region}).");
+                if (!verified)
+                {
+                    WriteUnverifiedOpcodeMarker(status, DateTime.Now);
+                }
+
+                UpdateCaptureStatus(status);
+                return;
+            }
+            catch (Exception ex) when (configuredMode == ParserCaptureMode.Auto)
+            {
+                log.Warning(
+                    ex,
+                    $"ZoneDown opcode hook failed for {gameVersion} ({region}); automatically falling back to Day-0 client hook parser.");
+                zoneDownHookManager?.Dispose();
+                zoneDownHookManager = null;
+                StartClientHookBackend(
+                    configuredMode,
+                    ParserCaptureBackend.ClientHookAutoFallback,
+                    gameVersion,
+                    opcodeProfileVerified: false,
+                    fallbackReason: $"ZoneDown hook failed ({ex.Message})");
+                return;
+            }
+        }
+
+        StartClientHookBackend(
+            configuredMode,
+            plannedBackend,
+            gameVersion,
+            verified,
+            fallbackReason: plannedBackend == ParserCaptureBackend.ClientHookAutoFallback
+                ? $"No verified opcode/unscrambler profile for {gameVersion} ({region})"
+                : "ClientHook mode explicitly selected");
+    }
+
+    private void StartClientHookBackend(
+        ParserCaptureMode configuredMode,
+        ParserCaptureBackend backend,
+        string gameVersion,
+        bool opcodeProfileVerified,
+        string fallbackReason)
+    {
+        if (parser?.ActPluginInstance is not FFXIV_ACT_Plugin.FFXIV_ACT_Plugin ffxivPlugin)
+        {
+            throw new InvalidOperationException("FFXIV_ACT_Plugin instance is unavailable for Day-0 client hooks.");
+        }
+
+        clientHookParserManager = new ClientHookParserManager(
+            ffxivPlugin,
+            dataManager,
+            gameInteropProvider,
+            log,
+            backend.ToString(),
+            gameVersion,
+            opcodeProfileVerified);
+
+        var detail = $"{fallbackReason}; active hooks: {string.Join(", ", clientHookParserManager.ActiveHooks)}.";
+        var status = new ParserCaptureStatus(
+            configuredMode,
+            backend,
+            gameVersion,
+            opcodeProfileVerified,
+            clientHookParserManager.ActiveHooks.ToArray(),
+            clientHookParserManager.UnavailableHooks.ToArray(),
+            detail);
+        UpdateCaptureStatus(status);
+
+        if (backend == ParserCaptureBackend.ClientHookAutoFallback)
+        {
+            log.Warning(
+                $"[Day0ClientHook] Automatic fallback active for game version {gameVersion}: {fallbackReason}. " +
+                "FFLogs uploads are blocked for logs created under non-opcode capture.");
+        }
     }
 
     // Overlay data carries a zone by name only, and a name can only be translated through its
@@ -2859,9 +3043,12 @@ public sealed class SelfHostedActRuntime : IDisposable
                                                      out effectiveDamage);
                         // The ledger only counts hits the server confirms with an EffectResult,
                         // matching FFLogs in duties. Striking dummies keep their HP, so most
-                        // open-world hits never get one; FFLogs ranks none of that content and
-                        // ACT's own total is the number players compare there.
-                        var totalDamage = hasEffectiveDamage && activeEncounterMode != EncounterMode.OpenWorld
+                        // open-world hits never get one; Day-0 client hooks also do not synthesize
+                        // line 37, so both paths fall back to ACT's 21/22/24 totals.
+                        var useEffectResultDamage = Day0ParserPolicy.ShouldUseEffectResultConfirmedDamage(
+                            activeEncounterMode,
+                            CaptureStatus.IsClientHookActive);
+                        var totalDamage = hasEffectiveDamage && useEffectResultDamage
                             ? effectiveDamage
                             : item.Combatant.Damage;
                         var rawHealing = 0L;
