@@ -46,6 +46,14 @@ public sealed class PluginConfiguration : IPluginConfiguration
     // open and time the encounter, so it is an explicit choice rather than the default.
     public ParserScope ParserScope { get; set; } = ParserScope.Auto;
 
+    // Auto keeps the verified opcode/unscrambler pipeline on supported builds and falls back
+    // to opcode-free client hooks on Day-0 patches or hook initialization failures.
+    public ParserCaptureMode ParserCaptureMode { get; set; } = ParserCaptureMode.Auto;
+
+    // Tracks the game version for which the Day-0 automatic client-hook fallback notice popup
+    // has already been acknowledged, preventing repeated popups until a newer unverified patch.
+    public string LastDay0HookNoticeGameVersion { get; set; } = string.Empty;
+
     public EncounterResetMode EncounterResetMode { get; set; } = EncounterResetMode.DactDefault;
     public int EncounterResetSeconds { get; set; } = 5;
 
@@ -142,6 +150,16 @@ public sealed class PluginConfiguration : IPluginConfiguration
         if (!Enum.IsDefined(ParserScope))
         {
             ParserScope = ParserScope.Auto;
+            changed = true;
+        }
+        if (!Enum.IsDefined(ParserCaptureMode))
+        {
+            ParserCaptureMode = ParserCaptureMode.Auto;
+            changed = true;
+        }
+        if (LastDay0HookNoticeGameVersion is null)
+        {
+            LastDay0HookNoticeGameVersion = string.Empty;
             changed = true;
         }
         if (Appearance is null)
@@ -408,6 +426,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
         UiLanguage = "zh-CN";
         GameRegionMode = GameRegionMode.Auto;
         ParserScope = ParserScope.Auto;
+        ParserCaptureMode = ParserCaptureMode.Auto;
+        LastDay0HookNoticeGameVersion = string.Empty;
         EncounterResetMode = EncounterResetMode.DactDefault;
         EncounterResetSeconds = 5;
         ShowLauncherButton = true;
@@ -455,6 +475,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
         UiLanguage = snapshot.UiLanguage;
         GameRegionMode = snapshot.GameRegionMode;
         ParserScope = snapshot.ParserScope;
+        ParserCaptureMode = Day0ParserPolicy.Normalize(snapshot.ParserCaptureMode);
+        LastDay0HookNoticeGameVersion = snapshot.LastDay0HookNoticeGameVersion ?? string.Empty;
         EncounterResetMode = snapshot.EncounterResetMode;
         EncounterResetSeconds = snapshot.EncounterResetSeconds;
         ShowLauncherButton = snapshot.ShowLauncherButton;

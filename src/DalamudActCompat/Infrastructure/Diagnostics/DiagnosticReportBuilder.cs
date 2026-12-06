@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Compatibility.PluginHost;
 using DalamudActCompat.Infrastructure.Processes;
 using DalamudActCompat.Infrastructure.Storage;
@@ -19,7 +20,8 @@ internal sealed record DiagnosticReportSnapshot(
     MeterSortMode MeterSortMode,
     bool MeterCompactMode,
     IReadOnlyList<InstalledActPlugin> InstalledPlugins,
-    string? PluginDiscoveryError = null);
+    string? PluginDiscoveryError = null,
+    ParserCaptureStatus? CaptureStatus = null);
 
 internal static class DiagnosticReportBuilder
 {
@@ -75,6 +77,14 @@ internal static class DiagnosticReportBuilder
         if (!string.IsNullOrWhiteSpace(snapshot.ParserStatus.Detail))
         {
             report.AppendLine($"Parser detail: {snapshot.ParserStatus.Detail}");
+        }
+        if (snapshot.CaptureStatus is { } capture)
+        {
+            report.AppendLine(
+                $"Parser capture: mode={capture.ConfiguredMode}; backend={capture.ActiveBackend}; " +
+                $"gameVersion={capture.GameVersion}; opcodeVerified={capture.OpcodeProfileVerified}; " +
+                $"rankingSafe={capture.IsRankingSafe}; hooks=[{string.Join(",", capture.ActiveHooks)}]; " +
+                $"synthesizedLines={capture.SynthesizedLineCount}");
         }
 
         report.AppendLine(

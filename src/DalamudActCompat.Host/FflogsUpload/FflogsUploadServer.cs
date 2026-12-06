@@ -218,6 +218,7 @@ internal sealed class FflogsUploadSession : IDisposable
                 var current = RequireClient();
                 ConfigureEngine(request.Engine);
                 var path = LatestLog(request.LogDirectory);
+                EnsureUploadableLog(path);
                 var fights = await current.PrepareUploadsAsync(path, RegionCode, cancellationToken).ConfigureAwait(false);
                 lock (sync)
                 {
@@ -258,6 +259,7 @@ internal sealed class FflogsUploadSession : IDisposable
                 var options = RequireOptions(request);
                 ConfigureEngine(request.Engine);
                 var path = LatestLog(request.LogDirectory);
+                EnsureUploadableLog(path);
                 var code = await current.UploadLogAsync(
                     path, options.Region, RegionCode, options.Visibility, options.GuildId, options.Description,
                     cancellationToken).ConfigureAwait(false);
@@ -313,9 +315,15 @@ internal sealed class FflogsUploadSession : IDisposable
             .OrderBy(file => file.LastWriteTimeUtc)
             .Take(MaximumEncounterLogCandidates)
             .ToList();
+        var sawBlockedCandidate = false;
         foreach (var file in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (FflogsCaptureGuard.ContainsNonOpcodeCaptureMarker(file.FullName, failClosedOnError: true))
+            {
+                sawBlockedCandidate = true;
+                continue;
+            }
             var fights = await current.PrepareUploadsAsync(file.FullName, RegionCode, cancellationToken).ConfigureAwait(false);
             // FightStartTime is the time base shared by every fight of the log, not this pull's
             // own start; FightEndTime is the absolute time of the pull's last event and is what
@@ -330,6 +338,13 @@ internal sealed class FflogsUploadSession : IDisposable
                 cancellationToken).ConfigureAwait(false);
         }
 
+        if (sawBlockedCandidate)
+        {
+            throw new FflogsUploadFailure(
+                FflogsUploadProtocol.UnsupportedCapture,
+                FflogsCaptureGuard.UnsupportedCaptureReason);
+        }
+
         throw new FflogsUploadFailure(FflogsUploadProtocol.NoMatch, "No matching fight was found in the saved Network logs.");
     }
 
@@ -341,8 +356,19 @@ internal sealed class FflogsUploadSession : IDisposable
         var directory = RequireDirectory(request.LogDirectory);
         if (Directory.GetFiles(directory, "*.log").Length == 0)
             throw new FflogsUploadFailure(FflogsUploadProtocol.NoLog, "No Network log file was found.");
+        EnsureUploadableLog(LatestLog(directory));
         current.StartLiveLog(directory, options.Region, RegionCode, options.Visibility, options.GuildId,
             options.Description, options.IncludePreviousFights);
+    }
+
+    private static void EnsureUploadableLog(string path)
+    {
+        if (FflogsCaptureGuard.ContainsNonOpcodeCaptureMarker(path, failClosedOnError: true))
+        {
+            throw new FflogsUploadFailure(
+                FflogsUploadProtocol.UnsupportedCapture,
+                FflogsCaptureGuard.UnsupportedCaptureReason);
+        }
     }
 
     // The parser's own region switch; the report's server region comes from the options.

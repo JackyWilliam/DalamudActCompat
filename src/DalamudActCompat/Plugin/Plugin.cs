@@ -93,6 +93,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly CoreResourceDownloadWindow coreResourceDownloadWindow;
     private readonly ThirdPartyPluginNoticeWindow thirdPartyPluginNoticeWindow;
     private readonly CloudBanNoticeWindow cloudBanNoticeWindow;
+    private readonly Day0HookNoticeWindow day0HookNoticeWindow;
+    private volatile string? shownDay0NoticeGameVersion;
     private readonly CloudRoleNotice cloudAdministratorNotice;
     private readonly CloudRoleNotice cloudSponsorNotice;
     private readonly FactoryResetService factoryResetService;
@@ -481,7 +483,8 @@ public sealed class Plugin : IDalamudPlugin
             paths.FflogsUploadCredentialFile,
             paths.FflogsParserCacheDirectory,
             (cancellationToken, reportPercent) =>
-                FflogsUploadEngineFiles.ResolveAsync(resourcePackManager, cancellationToken, reportPercent));
+                FflogsUploadEngineFiles.ResolveAsync(resourcePackManager, cancellationToken, reportPercent),
+            getCaptureStatus: () => actRuntime?.CaptureStatus ?? ParserCaptureStatus.Inactive());
         actRuntime = new SelfHostedActRuntime(
             pluginInterface,
             log,
@@ -518,7 +521,8 @@ public sealed class Plugin : IDalamudPlugin
             () => configuration.ParserScope,
             () => Volatile.Read(ref observedPlayerIdentitySnapshot),
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds),
-            zoneNameLocalizer.LocalizeAsAct);
+            zoneNameLocalizer.LocalizeAsAct,
+            () => configuration.ParserCaptureMode);
         actRuntime.ConfigureExternalPluginBridges(
             text => hostSupervisor.RequestTts(text, "game-side-act"),
             (action, payload) => hostSupervisor.InvokePluginAction(
@@ -534,6 +538,7 @@ public sealed class Plugin : IDalamudPlugin
         actRuntime.NetworkReceived += OnNetworkReceivedForHost;
         actRuntime.NetworkSent += OnNetworkSentForMatchaHost;
         actRuntime.PluginCombatStateChanged += OnEncounterChangedForHost;
+        actRuntime.CaptureStatusChanged += OnParserCaptureStatusChanged;
         framework.Update += OnFrameworkUpdateForHost;
         parserAdapter = new IinactAdapter(
             actRuntime,
@@ -675,6 +680,7 @@ public sealed class Plugin : IDalamudPlugin
             StopMatchaHostFromUi,
             RestartGenericHostFromUi,
             StopGenericHostFromUi);
+        statusWindow.GetParserCaptureStatus = () => actRuntime.CaptureStatus;
         hostSupervisor.MemoryProtectionChanged += OnHostMemoryProtectionChanged;
         helpWindow = new HelpWindow(
             text,
@@ -793,6 +799,8 @@ public sealed class Plugin : IDalamudPlugin
             return await parserAdapter.SetOverlayWebSocketEndpointAsync(address, port, timeout.Token).ConfigureAwait(false);
         };
         settingsWindow.Paths = paths;
+        settingsWindow.GetParserCaptureStatus = () => actRuntime.CaptureStatus;
+        settingsWindow.SetParserCaptureMode = SetParserCaptureMode;
         settingsWindow.EncounterHistory = stateStore;
         settingsWindow.JobIcons = jobIcons;
         settingsWindow.LogoLayers = textureProvider.GetFromFile(Path.Combine(assetDirectory, "dact-logo-layers.png"));
@@ -864,6 +872,10 @@ public sealed class Plugin : IDalamudPlugin
             CancelHostResourceDownload);
         cloudBanNoticeWindow = new CloudBanNoticeWindow(text, logoTexture,
             () => cloudClient.Snapshot, cloudClient.BeginBanRecheck);
+        day0HookNoticeWindow = new Day0HookNoticeWindow(
+            text,
+            logoTexture,
+            AcknowledgeDay0FallbackNotice);
         cloudAdministratorNotice = new CloudRoleNotice(text, administratorIcon, (username, grantId) =>
             StartCloudOperation(token => cloudClient.AcknowledgeAdministratorAsync(username, grantId, token)));
         cloudSponsorNotice = new CloudRoleNotice(text, sponsorIcon, (username, grantId) =>
@@ -897,6 +909,7 @@ public sealed class Plugin : IDalamudPlugin
         windowSystem.AddWindow(thirdPartyPluginNoticeWindow);
         windowSystem.AddWindow(coreResourceDownloadWindow);
         windowSystem.AddWindow(cloudBanNoticeWindow);
+        windowSystem.AddWindow(day0HookNoticeWindow);
         windowSystem.AddWindow(launcherWindow);
         windowSystem.AddWindow(searchWindow);
         windowSystem.AddWindow(feedbackWindow);
@@ -1015,6 +1028,7 @@ public sealed class Plugin : IDalamudPlugin
         actRuntime.NetworkReceived -= OnNetworkReceivedForHost;
         actRuntime.NetworkSent -= OnNetworkSentForMatchaHost;
         actRuntime.PluginCombatStateChanged -= OnEncounterChangedForHost;
+        actRuntime.CaptureStatusChanged -= OnParserCaptureStatusChanged;
         services.Framework.Update -= OnFrameworkUpdateForHost;
         hostSupervisor.CommandRequested -= OnHostCommandRequested;
         hostSupervisor.PostNamazuHeadingRequested -= OnPostNamazuHeadingRequested;
@@ -1099,6 +1113,7 @@ public sealed class Plugin : IDalamudPlugin
                                          thirdPartyPluginNoticeWindow.IsOpen ||
                                          coreResourceDownloadWindow.IsOpen ||
                                          cloudBanNoticeWindow.IsOpen ||
+                                         day0HookNoticeWindow.IsOpen ||
                                          cloudAdministratorNotice.IsOpen ||
                                          cloudSponsorNotice.IsOpen ||
                                          simplifiedHomeWindow.IsOpen ||
@@ -1317,6 +1332,7 @@ public sealed class Plugin : IDalamudPlugin
         // before the account is ready.
         launcherWindow.IsOpen = false;
         thirdPartyPluginNoticeWindow.IsOpen = false;
+        day0HookNoticeWindow.CloseWithoutAcknowledging();
         meterStyleEditorWindow.IsOpen = false;
         simplifiedHomeWindow.IsOpen = false;
         searchWindow.IsOpen = false;
@@ -1738,6 +1754,7 @@ public sealed class Plugin : IDalamudPlugin
         helpWindow.IsOpen = false;
         launcherWindow.IsOpen = false;
         thirdPartyPluginNoticeWindow.IsOpen = false;
+        day0HookNoticeWindow.CloseWithoutAcknowledging();
         meterStyleEditorWindow.IsOpen = false;
         // Restoring account access should not open the simplified home either.
         // Explicitly entering simplified mode still opens it via the default above.
@@ -4246,7 +4263,8 @@ public sealed class Plugin : IDalamudPlugin
                 configuration.Meter.SortMode,
                 configuration.Meter.CompactMode,
                 installedPlugins,
-                discoveryError));
+                discoveryError,
+                actRuntime.CaptureStatus));
     }
 
     private void ConfigureBundledPluginPermissions(bool enableFullFunctionality)
@@ -5150,6 +5168,15 @@ public sealed class Plugin : IDalamudPlugin
                 .ConfigureAwait(false);
             if (settings.UploadAutoStartLive)
             {
+                var captureStatus = actRuntime.CaptureStatus;
+                if (captureStatus is { ActiveBackend: not ParserCaptureBackend.Inactive, IsRankingSafe: false })
+                {
+                    logger.Information(
+                        $"Skipping FFLogs automatic live upload because capture backend '{captureStatus.ActiveBackend}' " +
+                        $"for game version {captureStatus.GameVersion} is not using a verified opcode profile.");
+                    return;
+                }
+
                 await fflogsUploadService.StartLiveAsync(
                         ResolveActiveCombatLogDirectory(),
                         settings.CreateUploadOptions(chinese),
@@ -5164,6 +5191,76 @@ public sealed class Plugin : IDalamudPlugin
         {
             logger.Warning($"FFLogs upload auto-start failed: {ex.Message}");
         }
+    }
+
+    private void OnParserCaptureStatusChanged(ParserCaptureStatus status)
+    {
+        if (status is { ActiveBackend: not ParserCaptureBackend.Inactive, IsRankingSafe: false })
+        {
+            if (fflogsUploadService.IsLiveLogging)
+            {
+                logger.Warning(
+                    $"Stopping active FFLogs live upload because parser switched to non-opcode capture backend '{status.ActiveBackend}'.");
+                StartBackgroundOperation(StopLiveUploadForNonOpcodeCaptureAsync);
+            }
+
+            if (Day0ParserPolicy.ShouldShowDay0FallbackNotice(
+                    status,
+                    configuration.LastDay0HookNoticeGameVersion,
+                    shownDay0NoticeGameVersion))
+            {
+                _ = services.Framework.RunOnFrameworkThread(() => ShowDay0FallbackNoticeOnFrameworkThread(status));
+            }
+        }
+    }
+
+    private async Task StopLiveUploadForNonOpcodeCaptureAsync()
+    {
+        try
+        {
+            await fflogsUploadService.StopLiveAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"Failed to stop FFLogs live upload after switching to non-opcode capture: {ex.Message}");
+        }
+    }
+
+    private void ShowDay0FallbackNoticeOnFrameworkThread(ParserCaptureStatus status)
+    {
+        if (Volatile.Read(ref pluginDisposing) != 0 || !IsDactAccessAllowed())
+        {
+            return;
+        }
+
+        if (!Day0ParserPolicy.ShouldShowDay0FallbackNotice(
+                status,
+                configuration.LastDay0HookNoticeGameVersion,
+                shownDay0NoticeGameVersion))
+        {
+            return;
+        }
+
+        shownDay0NoticeGameVersion = status.GameVersion;
+        day0HookNoticeWindow.Show(status);
+    }
+
+    private void AcknowledgeDay0FallbackNotice(string gameVersion)
+    {
+        var normalized = gameVersion.Trim();
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return;
+        }
+
+        shownDay0NoticeGameVersion = normalized;
+        if (string.Equals(configuration.LastDay0HookNoticeGameVersion, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        configuration.LastDay0HookNoticeGameVersion = normalized;
+        SaveConfiguration();
     }
 
     private bool IsHostResourceReady()
@@ -6141,6 +6238,26 @@ public sealed class Plugin : IDalamudPlugin
             $"effective={selection.EffectiveRegion}, nativeLanguageCode={selection.NativeClientLanguageCode?.ToString() ?? "unknown"}, " +
             $"language={selection.ClientLanguage}.");
         StartBackgroundOperation(() => ApplyGameRegionChangeAsync(selection));
+    }
+
+    private void SetParserCaptureMode(ParserCaptureMode mode)
+    {
+        var normalized = Day0ParserPolicy.Normalize(mode);
+        if (configuration.ParserCaptureMode == normalized)
+        {
+            return;
+        }
+
+        configuration.ParserCaptureMode = normalized;
+        SaveConfiguration();
+        logger.Information($"Parser capture mode changed to {normalized}; restarting parser if running.");
+        StartBackgroundOperation(async () =>
+        {
+            if (parserEngine.Status.State == ParserState.Running)
+            {
+                await parserEngine.RestartAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        });
     }
 
     private async Task ApplyGameRegionChangeAsync(GameRegionSelection requestedSelection)
