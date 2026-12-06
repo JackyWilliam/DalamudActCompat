@@ -18,7 +18,12 @@ public sealed partial class ControlCenterWindow
     private string? editingOverlaySource;
     private string overlaySourceDraft = string.Empty;
     private string? overlaySourceFeedback;
+    private bool overlayFusionExpanded;
     private const string AddOverlayPopup = "###dact-add-overlay";
+
+    internal Action<bool>? ApplyOverlayFusion { get; set; }
+
+    internal Func<string>? GetOverlayFusionStatus { get; set; }
 
     private float OverlayScale => Math.Max(.75f, ImGui.GetFontSize() / 17f);
 
@@ -49,7 +54,9 @@ public sealed partial class ControlCenterWindow
                     DactUi.OpenDialog(AddOverlayPopup);
                 }
             });
+        var changed = false;
         DrawCactbotManagement();
+        changed |= DrawNativeFusionCard();
 
         var names = RegisteredOverlayNames();
         if (selectedCreatedOverlay is null || !names.Contains(selectedCreatedOverlay, StringComparer.OrdinalIgnoreCase))
@@ -58,7 +65,6 @@ public sealed partial class ControlCenterWindow
         // and keep scrolling rather than squeezing translated controls.
         var wide = ImGui.GetContentRegionAvail().X >= 560 * s;
         var height = Math.Max(330 * s, ImGui.GetContentRegionAvail().Y);
-        var changed = false;
         if (DactUi.BeginPanel("overlay-list", new Vector2(wide ? 210 * s : -1, wide ? height : 230 * s), 10, 4))
             DrawManagedOverlayList(names, templates, wide);
         DactUi.EndPanel();
@@ -126,6 +132,162 @@ public sealed partial class ControlCenterWindow
         // Beside a taller description the buttons end early; the card must still clear the text.
         if (inline) ImGui.SetCursorPosY(Math.Max(ImGui.GetCursorPosY(), top.Y + infoHeight + ImGui.GetStyle().ItemSpacing.Y));
         DactUi.EndCard();
+    }
+
+    private bool DrawNativeFusionCard()
+    {
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        var s = DactUi.S;
+        var isNative = fusion.RenderMode == OverlayRenderMode.NativeInGame;
+        var changed = false;
+        var restartNeeded = false;
+
+        DactUi.BeginCard("native-overlay-fusion", null, padding: 12, gap: 8);
+        var toggleLabel = overlayFusionExpanded
+            ? text.Get("收起融合设置", "Hide fusion options")
+            : text.Get("融合设置", "Fusion options");
+        var toggleWidth = DactUi.ButtonWidth(toggleLabel, ButtonKind.Ghost);
+        var rowStart = ImGui.GetCursorScreenPos();
+        var availWidth = ImGui.GetContentRegionAvail().X;
+        ImGui.Dummy(new Vector2(Math.Max(120, availWidth - toggleWidth - 8 * s), 22 * s));
+        var draw = ImGui.GetWindowDrawList();
+        var title = text.Get("游戏内原生渲染融合", "In-Game Native Overlay Fusion");
+        DactUi.DrawText(draw, rowStart, 22 * s, title, DactTheme.Palette.Gold);
+        var x = DactUi.TextWidth(title) + 8 * s;
+        ImGui.SetCursorScreenPos(rowStart + new Vector2(x, 0));
+        DactUi.Pill(
+            isNative
+                ? text.Get("原生 ImGui / 无独立窗口", "Native In-Game")
+                : text.Get("经典 WinForms 窗口", "Legacy WinForms"),
+            isNative ? PillTone.Ok : PillTone.Warn);
+        if (GetOverlayFusionStatus?.Invoke() is { Length: > 0 } statusNote)
+        {
+            x += ImGui.GetItemRectSize().X + 8 * s;
+            if (x + DactUi.TextWidth(statusNote, DactFonts.Small) <= availWidth - toggleWidth - 10 * s)
+            {
+                DactUi.DrawText(draw, rowStart + new Vector2(x, 0), 22 * s, statusNote, DactTheme.Palette.Muted, DactFonts.Small);
+            }
+        }
+
+        ImGui.SetCursorScreenPos(rowStart + new Vector2(Math.Max(0, availWidth - toggleWidth), -2 * s));
+        if (DactUi.Button(toggleLabel + "##toggle-fusion-panel", ButtonKind.Ghost))
+        {
+            overlayFusionExpanded = !overlayFusionExpanded;
+        }
+
+        ImGui.SetCursorScreenPos(rowStart + new Vector2(0, 26 * s));
+        DactUi.Wrapped(
+            isNative
+                ? text.Get(
+                    "所有 HTML 悬浮窗与 Cactbot 均直接绘制在游戏内 ImGui 图层，告别顶层 WinForms 窗口、全屏失效、抢焦点与光标冲突。",
+                    "All HTML overlays and Cactbot render directly inside the game's ImGui layer with no top-level WinForms windows, focus stealing, or fullscreen issues.")
+                : text.Get(
+                    "当前为兼容回退模式（传统顶层 WinForms 窗口）。切换为「游戏内原生融合」可彻底消除外部悬浮窗口。",
+                    "Using legacy top-level WinForms windows. Switch to Native In-Game to eliminate external overlay windows."),
+            DactUi.HintColor, DactFonts.Small, availWidth);
+
+        if (overlayFusionExpanded)
+        {
+            ImGui.Separator();
+            var modeIndex = isNative ? 0 : 1;
+            if (DactUi.Segmented(
+                    "overlay-render-mode",
+                    [text.Get("游戏内原生融合（推荐）", "Native In-Game (Recommended)"), text.Get("经典独立窗口（兼容）", "Legacy WinForms")],
+                    ref modeIndex,
+                    Math.Min(availWidth, 420 * s)))
+            {
+                var nextMode = modeIndex == 0 ? OverlayRenderMode.NativeInGame : OverlayRenderMode.LegacyWinForms;
+                if (fusion.RenderMode != nextMode)
+                {
+                    fusion.RenderMode = nextMode;
+                    changed = true;
+                    restartNeeded = true;
+                }
+            }
+
+            if (fusion.RenderMode == OverlayRenderMode.NativeInGame)
+            {
+                var nativeCactbot = fusion.NativeCactbotRaidboss;
+                if (ImGui.Checkbox(
+                        text.Get("Cactbot Raidboss 使用 144Hz 原生 ImGui 时间轴与警报（零截屏开销）",
+                            "Render Cactbot Raidboss natively in ImGui (144Hz, zero screencast overhead)") + "##fusion-native-cactbot",
+                        ref nativeCactbot))
+                {
+                    fusion.NativeCactbotRaidboss = nativeCactbot;
+                    changed = true;
+                }
+
+                var fpsIndex = fusion.OffscreenOverlayTargetFps <= 15 ? 0 : fusion.OffscreenOverlayTargetFps <= 30 ? 1 : 2;
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted(text.Get("其他 HTML 悬浮窗离屏帧率上限：", "Offscreen HTML overlay FPS cap:"));
+                ImGui.SameLine();
+                if (DactUi.Segmented("fusion-fps-cap", ["15 FPS", "30 FPS", "60 FPS"], ref fpsIndex, 220 * s))
+                {
+                    var nextFps = fpsIndex == 0 ? 15 : fpsIndex == 1 ? 30 : 60;
+                    if (fusion.OffscreenOverlayTargetFps != nextFps)
+                    {
+                        fusion.OffscreenOverlayTargetFps = nextFps;
+                        changed = true;
+                    }
+                }
+            }
+
+            ImGui.Spacing();
+            ImGui.TextColored(DactTheme.Palette.Gold, text.Get("游戏原生 UI 自动退让", "Automatic Game UI Yielding"));
+
+            var twoColumns = availWidth >= 520 * s;
+            var hideCutscene = fusion.HideDuringCutscene;
+            if (ImGui.Checkbox(text.Get("过场动画中自动隐藏", "Hide during cutscenes") + "##fusion-cutscene", ref hideCutscene))
+            {
+                fusion.HideDuringCutscene = hideCutscene;
+                changed = true;
+            }
+            if (twoColumns) ImGui.SameLine(MathF.Max(260 * s, availWidth * 0.5f));
+            var hideGpose = fusion.HideDuringGpose;
+            if (ImGui.Checkbox(text.Get("拍照模式 (GPose) 自动隐藏", "Hide during GPose") + "##fusion-gpose", ref hideGpose))
+            {
+                fusion.HideDuringGpose = hideGpose;
+                changed = true;
+            }
+
+            var hideUi = fusion.HideWhenGameUiHidden;
+            if (ImGui.Checkbox(text.Get("隐藏游戏界面 (ScrollLock) 时自动隐藏", "Hide when Game UI hidden (ScrollLock)") + "##fusion-ui-hidden", ref hideUi))
+            {
+                fusion.HideWhenGameUiHidden = hideUi;
+                changed = true;
+            }
+            if (twoColumns) ImGui.SameLine(MathF.Max(260 * s, availWidth * 0.5f));
+            var hideLoading = fusion.HideDuringZoneTransition;
+            if (ImGui.Checkbox(text.Get("过图加载时自动隐藏", "Hide during zone loading") + "##fusion-loading", ref hideLoading))
+            {
+                fusion.HideDuringZoneTransition = hideLoading;
+                changed = true;
+            }
+
+            var hideQuest = fusion.HideDuringQuestDialogue;
+            if (ImGui.Checkbox(text.Get("NPC 剧情对话时自动隐藏", "Hide during quest dialogue") + "##fusion-quest", ref hideQuest))
+            {
+                fusion.HideDuringQuestDialogue = hideQuest;
+                changed = true;
+            }
+            if (twoColumns) ImGui.SameLine(MathF.Max(260 * s, availWidth * 0.5f));
+            var applyMeter = fusion.ApplyFusionToCombatMeter;
+            if (ImGui.Checkbox(text.Get("上述退让规则同步应用于战斗统计窗", "Also hide combat meter") + "##fusion-meter", ref applyMeter))
+            {
+                fusion.ApplyFusionToCombatMeter = applyMeter;
+                changed = true;
+            }
+        }
+
+        DactUi.EndCard();
+
+        if (changed)
+        {
+            fusion.Normalize();
+            ApplyOverlayFusion?.Invoke(restartNeeded);
+        }
+
+        return changed;
     }
 
     private PillTone CactbotStatusTone()

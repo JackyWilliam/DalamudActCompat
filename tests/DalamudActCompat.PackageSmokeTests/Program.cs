@@ -167,6 +167,17 @@ try
         await OverlayLocalOnlyHandlerSmokeTests.RunAsync();
         return 0;
     }
+    if (args.Contains("--native-overlay-fusion-only", StringComparer.Ordinal))
+    {
+        NativeOverlayFusionSmokeTests.Run();
+        var debugLoader = Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Debug",
+            "net10.0-windows", "win-x64", "WebView2Loader.dll");
+        var releaseLoader = Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Release",
+            "net10.0-windows", "win-x64", "WebView2Loader.dll");
+        var loader = File.Exists(debugLoader) ? debugLoader : releaseLoader;
+        await NativeOverlayFusionSmokeTests.RunLiveAsync(testRoot, loader);
+        return 0;
+    }
     if (args.Contains("--overlay-dialog-live-only", StringComparer.Ordinal))
     {
         await OverlayCompatibilitySmokeTests.RunLiveAsync(testRoot,
@@ -493,6 +504,7 @@ try
     await ValidateEncounterRetentionAsync(testRoot);
     await EncounterHistorySmokeTests.RunAsync(testRoot);
     await OverlayCompatibilitySmokeTests.RunAsync(FindProjectRoot());
+    NativeOverlayFusionSmokeTests.Run();
     await ValidateAtomicEncounterStateUpdatesAsync();
     await ValidateFactoryResetRollbackAsync(testRoot);
     await ValidatePortableConfigurationArchiveAsync(testRoot);
