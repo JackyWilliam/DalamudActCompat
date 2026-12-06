@@ -105,8 +105,9 @@ public sealed partial class ControlCenterWindow
             AddPage("users", "来信提醒", "Message alerts", Page.Friends, () => friendNotificationsPage = true);
         }
         AddPage("cloud", "账号与云同步", "Account & Cloud", Page.Cloud);
-        AddPage("gear", "设置", "Settings", Page.Diagnostics, () => scenesPage = false);
-        AddPage("layers", "场景方案", "Scene presets", Page.Diagnostics, () => scenesPage = true);
+        AddPage("gear", "设置", "Settings", Page.Diagnostics, () => { scenesPage = false; audioPage = false; });
+        AddPage("layers", "场景方案", "Scene presets", Page.Diagnostics, () => { scenesPage = true; audioPage = false; });
+        AddPage("pulse", "原生音频与 TTS 路由（EdgeTTS.Dalamud）", "Native audio & TTS routing (EdgeTTS.Dalamud)", Page.Diagnostics, () => { scenesPage = false; audioPage = true; });
 
         var home = Page.Overview;
         Setting("pulse", "启用解析", "Enable parsing", "主页 · 基础设置", "Home · Basics", home, "home-general",
@@ -162,21 +163,26 @@ public sealed partial class ControlCenterWindow
         Setting("edit", "修改密码 / 退出登录", "Change password / sign out", "账号与云同步 · 账号", "Account & Cloud · Account", cloudPage, "cloud-account");
 
         var settings = Page.Diagnostics;
-        Setting("palette", "外观与皮肤", "Appearance and skins", "设置", "Settings", settings, null, () => scenesPage = false);
-        Setting("gear", "界面语言", "Interface language", "设置 · 通用", "Settings · General", settings, "settings-general", () => scenesPage = false);
-        Setting("sparkle", "开屏动画", "Splash animation", "设置 · 通用", "Settings · General", settings, "settings-general", () => scenesPage = false);
-        Setting("home", "显示 ACT 快捷按钮", "Show ACT quick button", "设置 · 通用", "Settings · General", settings, "settings-general", () => scenesPage = false,
+        void ResetSettingsSubpages() { scenesPage = false; audioPage = false; }
+        Setting("palette", "外观与皮肤", "Appearance and skins", "设置", "Settings", settings, null, ResetSettingsSubpages);
+        Setting("gear", "界面语言", "Interface language", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages);
+        Setting("sparkle", "开屏动画", "Splash animation", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages);
+        Setting("home", "显示 ACT 快捷按钮", "Show ACT quick button", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages,
             () => configuration.ShowLauncherButton, value => { configuration.ShowLauncherButton = value; saveConfiguration(); });
-        Setting("wrench", "调试模式", "Debug mode", "设置 · 通用", "Settings · General", settings, "settings-general", () => scenesPage = false,
+        Setting("wrench", "调试模式", "Debug mode", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages,
             () => configuration.DebugMode, value => { configuration.DebugMode = value; saveConfiguration(); });
-        Setting("history", "历史记录上限", "History limit", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", () => scenesPage = false);
-        Setting("folder", "FFLogs 上传日志目录", "FFLogs upload log folder", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", () => scenesPage = false);
-        Setting("copy", "复制诊断日志", "Copy diagnostic log", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", () => scenesPage = false);
-        Setting("heart", "支持 DACT（爱发电）", "Support DACT", "设置", "Settings", settings, "settings-support", () => scenesPage = false);
-        Setting("refresh", "重启解析器 / 运行状态", "Restart parser / runtime status", "设置 · 解析器与诊断", "Settings · Parser", settings, "settings-parser", () => scenesPage = false);
+        Setting("history", "历史记录上限", "History limit", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", ResetSettingsSubpages);
+        Setting("folder", "FFLogs 上传日志目录", "FFLogs upload log folder", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", ResetSettingsSubpages);
+        Setting("copy", "复制诊断日志", "Copy diagnostic log", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", ResetSettingsSubpages);
+        Setting("heart", "支持 DACT（爱发电）", "Support DACT", "设置", "Settings", settings, "settings-support", ResetSettingsSubpages);
+        Setting("refresh", "重启解析器 / 运行状态", "Restart parser / runtime status", "设置 · 解析器与诊断", "Settings · Parser", settings, "settings-parser", ResetSettingsSubpages);
         Setting("layers", "按内容类型自动切换（场景方案）", "Switch by content type (scene presets)", "设置 · 场景方案", "Settings · Scenes", settings, "settings-scenes",
-            () => scenesPage = false, () => configuration.Scenes.Enabled, value => { configuration.Scenes.Enabled = value; ScenePresets?.RequestApply(); saveConfiguration(); });
-        Setting("reset", "恢复出厂设置", "Factory reset", "设置", "Settings", settings, null, () => scenesPage = false);
+            ResetSettingsSubpages, () => configuration.Scenes.Enabled, value => { configuration.Scenes.Enabled = value; ScenePresets?.RequestApply(); saveConfiguration(); });
+        Setting("pulse", "语音后端 / EdgeTTS.Dalamud / 独立音频设备", "TTS backend / EdgeTTS.Dalamud / independent audio device", "设置 · 原生音频与 TTS", "Settings · Audio & TTS", settings, "audio-engine",
+            () => { scenesPage = false; audioPage = true; });
+        Setting("pulse", "全局静音 TTS 语音播报", "Mute all TTS speech", "设置 · 原生音频与 TTS", "Settings · Audio & TTS", settings, "settings-audio",
+            ResetSettingsSubpages, () => configuration.Audio.MuteAllTts, value => { configuration.Audio.MuteAllTts = value; if (value) AudioManager?.StopTts(); saveConfiguration(); });
+        Setting("reset", "恢复出厂设置", "Factory reset", "设置", "Settings", settings, null, ResetSettingsSubpages);
         if (snapshot.CanUseDact && Friends is not null)
         {
             var friends = Page.Friends;

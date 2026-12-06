@@ -61,14 +61,33 @@ internal sealed class AuthorizedTtsQueue : IAsyncDisposable
         return correlationId;
     }
 
+    public enum AuthorizationOutcome
+    {
+        Denied = 0,
+        SpeakLocally = 1,
+        HandledByGame = 2,
+    }
+
     public bool Complete(string correlationId, bool allowed, DateTimeOffset completedAt)
+        => Complete(
+            correlationId,
+            allowed ? AuthorizationOutcome.SpeakLocally : AuthorizationOutcome.Denied,
+            completedAt);
+
+    public bool Complete(string correlationId, AuthorizationOutcome outcome, DateTimeOffset completedAt)
     {
         if (!pending.TryGetValue(correlationId, out var request))
         {
             return false;
         }
 
-        request.Authorization.TrySetResult(allowed && completedAt < request.Deadline);
+        var resolved = outcome switch
+        {
+            AuthorizationOutcome.HandledByGame => AuthorizationOutcome.HandledByGame,
+            AuthorizationOutcome.SpeakLocally when completedAt < request.Deadline => AuthorizationOutcome.SpeakLocally,
+            _ => AuthorizationOutcome.Denied,
+        };
+        request.Authorization.TrySetResult(resolved);
         return true;
     }
 
@@ -79,7 +98,7 @@ internal sealed class AuthorizedTtsQueue : IAsyncDisposable
             return false;
         }
 
-        request.Authorization.TrySetResult(false);
+        request.Authorization.TrySetResult(AuthorizationOutcome.Denied);
         return true;
     }
 
@@ -106,7 +125,7 @@ internal sealed class AuthorizedTtsQueue : IAsyncDisposable
         DateTimeOffset? lastDispatchAt = null;
         await foreach (var request in queue.Reader.ReadAllAsync(lifetime.Token).ConfigureAwait(false))
         {
-            var allowed = false;
+            var outcome = AuthorizationOutcome.Denied;
             try
             {
                 var authorization = request.Authorization.Task;
@@ -114,14 +133,14 @@ internal sealed class AuthorizedTtsQueue : IAsyncDisposable
                 // stays valid even when a slow provider kept this request queued past it.
                 if (authorization.IsCompleted)
                 {
-                    allowed = await authorization.ConfigureAwait(false);
+                    outcome = await authorization.ConfigureAwait(false);
                 }
                 else
                 {
                     var remaining = request.Deadline - DateTimeOffset.UtcNow;
                     if (remaining > TimeSpan.Zero)
                     {
-                        allowed = await authorization
+                        outcome = await authorization
                             .WaitAsync(remaining, lifetime.Token)
                             .ConfigureAwait(false);
                     }
@@ -136,7 +155,12 @@ internal sealed class AuthorizedTtsQueue : IAsyncDisposable
                 Interlocked.Decrement(ref count);
             }
 
-            if (!allowed)
+            if (outcome == AuthorizationOutcome.HandledByGame)
+            {
+                continue;
+            }
+
+            if (outcome != AuthorizationOutcome.SpeakLocally)
             {
                 var total = Interlocked.Increment(ref dropped);
                 if ((total & (total - 1)) == 0)
@@ -185,7 +209,7 @@ internal sealed class AuthorizedTtsQueue : IAsyncDisposable
         DateTimeOffset RequestedAt,
         DateTimeOffset Deadline)
     {
-        public TaskCompletionSource<bool> Authorization { get; } = new(
+        public TaskCompletionSource<AuthorizationOutcome> Authorization { get; } = new(
             TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }
