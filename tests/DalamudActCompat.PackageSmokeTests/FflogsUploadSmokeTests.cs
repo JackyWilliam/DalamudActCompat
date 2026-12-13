@@ -389,6 +389,7 @@ internal static class FflogsUploadSmokeTests
               var startDate = 0, finished = [], scanned = [], current = null, next = 0;
               function relative(line) { return Date.parse(line.split('|')[1]) - startDate; }
               window.addEventListener('message', function (e) {
+                if (e.source !== window.parent) return;
                 var m = e.data;
                 function answer(channel, data) { e.source.postMessage({ message: channel, id: m.id, data: data }); }
                 switch (m.message) {
