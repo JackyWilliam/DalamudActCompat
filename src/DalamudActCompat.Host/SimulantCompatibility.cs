@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 
 namespace DalamudActCompat.Host;
 
@@ -218,6 +219,224 @@ public static class SimulantCompatibility
         EnsureStandaloneNativeAccess();
         ValidateSendHookEntryCore(SimulantEntryPointCompatibility.ReadStandaloneMemory);
     }
+
+    public static void ValidateStandalonePatchSendHookEntries()
+    {
+        EnsureStandaloneNativeAccess();
+        var assembly = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "Simulant");
+        var addressStore = assembly.GetType("Simulant.Game.AddressStore")
+                           ?? throw new TypeLoadException("Simulant.Game.AddressStore");
+        var connection = assembly.GetType("Simulant.Game.GameInterop")?
+                             .GetProperty("Connection", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?
+                             .GetValue(null)
+                         ?? throw new InvalidOperationException("Simulant 尚未连接游戏进程。");
+        var image = connection.GetType()
+                        .GetProperty("Image", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?
+                        .GetValue(connection)
+                    ?? throw new InvalidOperationException("Simulant 游戏映像扫描结果尚未就绪。");
+        var addresses = image.GetType()
+            .GetProperty("Addresses", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?
+            .GetValue(image);
+        var indexer = addresses?.GetType().GetProperty("Item")
+                      ?? throw new MissingMemberException("Simulant.Game.GameImageScan", "Addresses");
+
+        ValidatePatchSendEntry(addressStore, addresses!, indexer, "OnSendPacketFuncPtr", required: true);
+        ValidatePatchSendEntry(addressStore, addresses!, indexer, "SendZonePacketFuncPtr", required: false);
+        ValidatePatchSendEntry(addressStore, addresses!, indexer, "SendZonePacketImmediateFuncPtr", required: false);
+    }
+
+    private static void ValidatePatchSendEntry(
+        Type addressStore,
+        object addresses,
+        PropertyInfo indexer,
+        string propertyName,
+        bool required)
+    {
+        var property = addressStore.GetProperty(propertyName, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                       ?? throw new MissingMemberException(addressStore.FullName, propertyName);
+        var address = (IntPtr)property.GetValue(null)!;
+        if (address == IntPtr.Zero)
+        {
+            if (required)
+            {
+                throw new InvalidOperationException("发包函数尚未就绪。");
+            }
+
+            return;
+        }
+
+        var patchAttr = property.GetCustomAttributes(inherit: false)
+            .Single(attr => attr.GetType().FullName == "Simulant.Game.PatchAttribute");
+        var offset = (int)patchAttr.GetType().GetProperty("Offset", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(patchAttr)!;
+        var length = (int)patchAttr.GetType().GetProperty("Length", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(patchAttr)!;
+        var target = address + offset;
+        var live = SimulantEntryPointCompatibility.ReadStandaloneMemory(target, length);
+
+        var matchBox = indexer.GetValue(addresses, [property]);
+        if (matchBox is not null)
+        {
+            var matchType = matchBox.GetType();
+            var matchRva = (int)matchType.GetProperty("MatchRva", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(matchBox)!;
+            var targetRva = (int)matchType.GetProperty("TargetRva", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(matchBox)!;
+            var matchBytes = (byte[])matchType.GetProperty("MatchBytes", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(matchBox)!;
+            var expectedOffset = checked(targetRva - matchRva + offset);
+            if (live.AsSpan().SequenceEqual(matchBytes.AsSpan(expectedOffset, length)))
+            {
+                return;
+            }
+        }
+
+        _ = SimulantEntryPointCompatibility.RelocateJump(live, target, SimulantEntryPointCompatibility.ReadStandaloneMemory);
+    }
+
+    public static int AppendStandaloneSendTrampoline(
+        List<byte> code,
+        ushort heartbeatOpcode,
+        IntPtr target,
+        ArraySegment<byte> expected)
+    {
+        EnsureStandaloneNativeAccess();
+        return AppendStandaloneSendTrampolineCore(
+            code,
+            heartbeatOpcode,
+            target,
+            expected,
+            SimulantEntryPointCompatibility.ReadStandaloneMemory);
+    }
+
+    internal static int AppendStandaloneSendTrampolineCore(
+        List<byte> code,
+        ushort heartbeatOpcode,
+        IntPtr target,
+        ArraySegment<byte> expected,
+        Func<IntPtr, int, byte[]> read)
+    {
+        code.AddRange([0x66, 0x81, 0x3A]);
+        code.AddRange(BitConverter.GetBytes(heartbeatOpcode));
+        code.Add(0x75);
+        var jumpOffset = code.Count;
+        code.Add(0x00);
+
+        var live = read(target, expected.Count);
+        if (live.AsSpan().SequenceEqual(expected.AsSpan()))
+        {
+            code.AddRange(expected);
+            var jumpBack = new byte[14];
+            jumpBack[0] = 0xFF;
+            jumpBack[1] = 0x25;
+            BinaryPrimitives.WriteInt64LittleEndian(jumpBack.AsSpan(6), (target + expected.Count).ToInt64());
+            code.AddRange(jumpBack);
+        }
+        else
+        {
+            code.AddRange(SimulantEntryPointCompatibility.RelocateJump(live, target, read));
+        }
+
+        return jumpOffset;
+    }
+
+    public static byte[] PrepareStandalonePatchEntry(object patch, byte[] replacement)
+    {
+        if (!IsAbsoluteJumpPatch(replacement))
+        {
+            return replacement;
+        }
+
+        EnsureStandaloneNativeAccess();
+        var patchType = patch.GetType();
+        var targetPtr = (IntPtr)patchType
+            .GetProperty("TargetPtr", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .GetValue(patch)!;
+        var destination = new IntPtr(BinaryPrimitives.ReadInt64LittleEndian(replacement.AsSpan(6, 8)));
+        var shortPatch = SimulantNearMemory.CreateEntryPatch(targetPtr, destination);
+
+        var originalProperty = patchType.GetProperty("OriginalBytes", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+        var originalBytes = (byte[]?)originalProperty.GetValue(patch);
+        if (originalBytes is null || originalBytes.Length < shortPatch.Length)
+        {
+            throw new InvalidOperationException("发包入口备份长度无效。");
+        }
+
+        originalProperty.SetValue(patch, originalBytes[..shortPatch.Length]);
+        return shortPatch;
+    }
+
+    internal static bool IsAbsoluteJumpPatch(ReadOnlySpan<byte> replacement)
+    {
+        if (replacement.Length < 14 ||
+            !replacement[..6].SequenceEqual(new byte[] { 0xFF, 0x25, 0, 0, 0, 0 }))
+        {
+            return false;
+        }
+
+        for (var i = 14; i < replacement.Length; i++)
+        {
+            if (replacement[i] != 0x90)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static bool HasTcpConnection(int processId)
+        => HasTcpConnectionForFamily(processId, addressFamily: 2, rowSize: 24, remotePortOffset: 16, owningPidOffset: 20) ||
+           HasTcpConnectionForFamily(processId, addressFamily: 23, rowSize: 56, remotePortOffset: 44, owningPidOffset: 52);
+
+    private static bool HasTcpConnectionForFamily(
+        int processId,
+        int addressFamily,
+        int rowSize,
+        int remotePortOffset,
+        int owningPidOffset)
+    {
+        const int TcpTableOwnerPidAll = 5;
+        const uint ErrorInsufficientBuffer = 122;
+        var size = 0;
+        var result = GetExtendedTcpTable(IntPtr.Zero, ref size, order: false, addressFamily, TcpTableOwnerPidAll, 0);
+        if (result != ErrorInsufficientBuffer || size < 4)
+        {
+            return false;
+        }
+
+        var buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            result = GetExtendedTcpTable(buffer, ref size, order: false, addressFamily, TcpTableOwnerPidAll, 0);
+            if (result != 0)
+            {
+                return false;
+            }
+
+            var count = Marshal.ReadInt32(buffer, 0);
+            var maxRows = Math.Min(count, (size - 4) / rowSize);
+            for (var i = 0; i < maxRows; i++)
+            {
+                var rowOffset = 4 + i * rowSize;
+                var owningPid = Marshal.ReadInt32(buffer, rowOffset + owningPidOffset);
+                if (owningPid == processId && Marshal.ReadInt32(buffer, rowOffset + remotePortOffset) != 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint GetExtendedTcpTable(
+        IntPtr tcpTable,
+        ref int size,
+        [MarshalAs(UnmanagedType.Bool)] bool order,
+        int addressFamily,
+        int tableClass,
+        uint reserved);
 
     private static void ValidateSendHookEntryCore(Func<IntPtr, int, byte[]> read)
     {

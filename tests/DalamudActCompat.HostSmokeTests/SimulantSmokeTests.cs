@@ -59,7 +59,83 @@ internal static class SimulantSmokeTests
         Throws(() => SimulantCompatibility.ValidateSignatures(new() { ["MissingFunction"] = "not found" }),
             "MissingFunction");
         SetPermissions(0);
+        RunPatchFirewallHelpers();
         RunVersionGuard();
+    }
+
+    private static void RunPatchFirewallHelpers()
+    {
+        // Unhooked entry emits expected bytes + absolute jump back to target + expected.Count.
+        var target = new IntPtr(0x140100000);
+        var expected = new byte[]
+        {
+            0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x4C, 0x89, 0x64, 0x24, 0x18,
+        };
+        var code = new List<byte>();
+        var jumpOffset = SimulantCompatibility.AppendStandaloneSendTrampolineCore(
+            code,
+            0x0210,
+            target,
+            new ArraySegment<byte>(expected),
+            (_, count) => expected[..count]);
+        Assert(jumpOffset == 6 && code.Count == 7 + expected.Length + 14,
+            "Unhooked v0.5.0.0 send trampoline did not emit expected prologue and return jump.");
+
+        // Hooked entry relocates the pre-existing jump without copying stale disk bytes.
+        var detour = new IntPtr(0x140200000);
+        var hooked = (byte[])expected.Clone();
+        hooked[0] = 0xE9;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(
+            hooked.AsSpan(1, 4),
+            checked((int)(detour.ToInt64() - target.ToInt64() - 5)));
+        var hookedCode = new List<byte>();
+        var hookedJumpOffset = SimulantCompatibility.AppendStandaloneSendTrampolineCore(
+            hookedCode,
+            0x0210,
+            target,
+            new ArraySegment<byte>(expected),
+            (address, count) => address == target ? hooked[..count] : address == detour && count == 1 ? [0xC3] : throw new IOException());
+        Assert(hookedJumpOffset == 6 && hookedCode.Count == 7 + 14 &&
+               hookedCode[7] == 0xFF && hookedCode[8] == 0x25 &&
+               System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(hookedCode.ToArray().AsSpan(13, 8)) == detour.ToInt64(),
+            "Hooked v0.5.0.0 send trampoline did not relocate the existing jump.");
+
+        // PrepareStandalonePatchEntry shortens FF 25 jumps to 5-byte E9 and trims OriginalBytes,
+        // while leaving non-jump overwrites untouched.
+        SetPermissions(1);
+        try
+        {
+            var fakePatch = new FakePatchFixture(target, (byte[])hooked.Clone());
+            var nonJump = new byte[] { 0xC3, 0x90, 0x90, 0x90 };
+            Assert(ReferenceEquals(SimulantCompatibility.PrepareStandalonePatchEntry(fakePatch, nonJump), nonJump) &&
+                   fakePatch.OriginalBytes.Length == 15,
+                "Non-jump patch was unexpectedly modified.");
+
+            var absJump = new byte[15];
+            absJump[0] = 0xFF;
+            absJump[1] = 0x25;
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(absJump.AsSpan(6, 8), detour.ToInt64());
+            absJump[14] = 0x90;
+            var shortJump = SimulantCompatibility.PrepareStandalonePatchEntry(fakePatch, absJump);
+            Assert(shortJump.Length == 5 && shortJump[0] == 0xE9 &&
+                   fakePatch.OriginalBytes.Length == 5 &&
+                   fakePatch.OriginalBytes.SequenceEqual(hooked[..5]),
+                "Absolute jump patch was not shortened to a 5-byte near jump with matching OriginalBytes.");
+        }
+        finally
+        {
+            SetPermissions(0);
+        }
+
+        // HasTcpConnection must work without System.Management and return false for an unused PID.
+        Assert(!SimulantCompatibility.HasTcpConnection(-1),
+            "HasTcpConnection unexpectedly reported a connection for an invalid PID.");
+    }
+
+    private sealed class FakePatchFixture(IntPtr targetPtr, byte[] originalBytes)
+    {
+        public IntPtr TargetPtr { get; } = targetPtr;
+        public byte[] OriginalBytes { get; private set; } = originalBytes;
     }
 
     // A build newer than the newest adapted one does not match the rewriter and used to fail
@@ -80,7 +156,7 @@ internal static class SimulantSmokeTests
                 return path;
             }
             var context = new System.Runtime.Loader.AssemblyLoadContext("simulant-version-guard", isCollectible: true);
-            foreach (var unsupported in new[] { new Version(0, 1, 0, 1), new Version(0, 2, 0, 0), new Version(0, 3, 0, 0), new Version(0, 4, 0, 1), new Version(0, 5, 0, 0), new Version(1, 0, 0, 0) })
+            foreach (var unsupported in new[] { new Version(0, 1, 0, 1), new Version(0, 2, 0, 0), new Version(0, 3, 0, 0), new Version(0, 4, 0, 1), new Version(0, 5, 0, 1), new Version(0, 6, 0, 0), new Version(1, 0, 0, 0) })
             {
                 var unsupportedPath = Write(unsupported);
                 try
@@ -91,7 +167,7 @@ internal static class SimulantSmokeTests
                 catch (NotSupportedException refused)
                 {
                     Assert(refused.Message.Contains($"v{unsupported}", StringComparison.Ordinal) &&
-                           refused.Message.Contains("v0.4.0.0", StringComparison.Ordinal) &&
+                           refused.Message.Contains("v0.5.0.0", StringComparison.Ordinal) &&
                            refused.Message.Contains("尚未适配", StringComparison.Ordinal),
                         "The refusal must name the imported version, the adapted version and the reason.");
                 }
@@ -99,7 +175,7 @@ internal static class SimulantSmokeTests
             Assert(!context.Assemblies.Any(), "A refused Simulant build must not be loaded.");
             // The adapted version and older ones still reach the rewriter itself: these empty
             // fixtures stop at its first type lookup, not at the version message.
-            foreach (var adapted in new[] { new Version(0, 4, 0, 0), new Version(0, 1, 0, 0), new Version(0, 0, 4, 2), new Version(0, 0, 4, 1) })
+            foreach (var adapted in new[] { new Version(0, 5, 0, 0), new Version(0, 4, 0, 0), new Version(0, 1, 0, 0), new Version(0, 0, 4, 2), new Version(0, 0, 4, 1) })
             {
                 try
                 {
@@ -164,17 +240,41 @@ internal static class SimulantSmokeTests
             var connect = Method("Simulant.Game.GameInterop", "Connect");
             Check(connect.Body.Instructions[0].Operand is Mono.Cecil.MethodReference { Name: nameof(SimulantCompatibility.EnsureStandaloneNativeAccess) },
                 "GameInterop.Connect does not start with the standalone permission check.");
-            var standaloneSend = Method("Simulant.Core.Firewall.FirewallService", "SendHookEnableCore");
-            Check(Calls(standaloneSend, nameof(SimulantCompatibility.PrepareStandaloneSendHookInstructions)) == 1 &&
-                  Calls(standaloneSend, nameof(SimulantCompatibility.AllocateStandaloneSendHookMemory)) == 1 &&
-                  Calls(standaloneSend, nameof(SimulantCompatibility.PrepareStandaloneSendEntryPatch)) == 1 &&
-                  Calls(standaloneSend, "AllocateMemory") == 0,
-                "The standalone send hook is missing one of its three entry patches.");
-            var standaloneEnable = module.GetType("Simulant.Core.Firewall.FirewallService").Methods
-                .Single(method => method.Name == "Enable" && method.Parameters.Count == 0);
-            Check(standaloneEnable.Body.Instructions[0].Operand is Mono.Cecil.MethodReference { Name: nameof(SimulantCompatibility.ValidateStandaloneSendHookEntry) } &&
-                  Calls(standaloneEnable, "EnableWithRollback") == 1,
-                "Enable lost the standalone entry check or upstream rollback.");
+            if (version >= new Version(0, 5, 0, 0))
+            {
+                var patchEnable = module.GetType("Simulant.Game.Patch").Methods
+                    .Single(method => method.Name == "Enable" && method.Parameters.Count == 1);
+                Check(Calls(patchEnable, nameof(SimulantCompatibility.AllocateStandaloneSendHookMemory)) == 1 &&
+                      Calls(patchEnable, "AllocateMemory") == 0 &&
+                      Calls(patchEnable, nameof(SimulantCompatibility.PrepareStandalonePatchEntry)) == 1,
+                    "Simulant.Game.Patch.Enable is missing near allocation or entry patch shortening.");
+                var trampoline = Method("Simulant.Core.Firewall.FirewallService", "AppendSendTrampoline");
+                Check(Calls(trampoline, nameof(SimulantCompatibility.AppendStandaloneSendTrampoline)) == 1 &&
+                      trampoline.Body.Instructions.Count == 6,
+                    "FirewallService.AppendSendTrampoline was not replaced with hook-relocating trampoline builder.");
+                var patchFirewallEnable = module.GetType("Simulant.Core.Firewall.FirewallService").Methods
+                    .Single(method => method.Name == "Enable" && method.Parameters.Count == 0);
+                Check(patchFirewallEnable.Body.Instructions[0].Operand is Mono.Cecil.MethodReference { Name: nameof(SimulantCompatibility.ValidateStandalonePatchSendHookEntries) },
+                    "FirewallService.Enable does not start with the v0.5.0.0 pre-write send entry validation.");
+                var hasTcp = Method("Simulant.Core.Zone.ZoneService", "HasTcpConnection");
+                Check(Calls(hasTcp, nameof(SimulantCompatibility.HasTcpConnection)) == 1 &&
+                      hasTcp.Body.Instructions.Count == 3,
+                    "ZoneService.HasTcpConnection still depends on System.Management.");
+            }
+            else
+            {
+                var standaloneSend = Method("Simulant.Core.Firewall.FirewallService", "SendHookEnableCore");
+                Check(Calls(standaloneSend, nameof(SimulantCompatibility.PrepareStandaloneSendHookInstructions)) == 1 &&
+                      Calls(standaloneSend, nameof(SimulantCompatibility.AllocateStandaloneSendHookMemory)) == 1 &&
+                      Calls(standaloneSend, nameof(SimulantCompatibility.PrepareStandaloneSendEntryPatch)) == 1 &&
+                      Calls(standaloneSend, "AllocateMemory") == 0,
+                    "The standalone send hook is missing one of its three entry patches.");
+                var standaloneEnable = module.GetType("Simulant.Core.Firewall.FirewallService").Methods
+                    .Single(method => method.Name == "Enable" && method.Parameters.Count == 0);
+                Check(standaloneEnable.Body.Instructions[0].Operand is Mono.Cecil.MethodReference { Name: nameof(SimulantCompatibility.ValidateStandaloneSendHookEntry) } &&
+                      Calls(standaloneEnable, "EnableWithRollback") == 1,
+                    "Enable lost the standalone entry check or upstream rollback.");
+            }
             var updater = module.GetType("Simulant.Core.PluginUpdater").Methods.Single(method => method.Name == "RunAsync");
             Check(updater.Body.Instructions.Count == 2 && Calls(updater, "get_CompletedTask") == 1,
                 "The self-updater can still run.");
@@ -321,6 +421,14 @@ internal static class SimulantSmokeTests
                 finally
                 {
                     ActGlobals.oFormActMain.OnLogLineRead -= OnLine;
+                }
+
+                if (assembly.GetName().Version >= new Version(0, 5, 0, 0))
+                {
+                    var zoneService = assembly.GetType("Simulant.Core.Zone.ZoneService")!;
+                    var hasTcp = zoneService.GetMethod("HasTcpConnection", BindingFlags.Static | BindingFlags.NonPublic)!;
+                    Assert(!(bool)hasTcp.Invoke(null, [-1])!,
+                        "Rewritten ZoneService.HasTcpConnection failed or returned true for invalid PID.");
                 }
 
                 // Wait briefly for WatchGameProcessAsync to settle one poll cycle against our facade.
