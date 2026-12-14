@@ -262,9 +262,15 @@ internal static class NativeOverlayFusionSmokeTests
     private static void ValidateGameUiFusionPolicy()
     {
         var settings = new GameUiFusionSettings();
-        Check(settings.RenderMode == OverlayRenderMode.NativeInGame, "Default render mode must be NativeInGame.");
+        // In-game rendering is opt-in; the classic windows keep their old behaviour, so none
+        // of the hiding rules apply to them.
+        Check(settings.RenderMode == OverlayRenderMode.LegacyWinForms, "Default render mode must be LegacyWinForms.");
         Check(settings.NativeCactbotRaidboss, "Default NativeCactbotRaidboss must be true.");
+        var legacyCutscene = GameUiFusionPolicy.Evaluate(settings, new GameUiContextSnapshot(true, true, true, true, true));
+        Check(!legacyCutscene.SuppressOverlays && !legacyCutscene.SuppressMeter && legacyCutscene.Reason == GameUiFusionReason.None,
+            "The classic mode must not hide overlays or the meter on its own.");
 
+        settings.RenderMode = OverlayRenderMode.NativeInGame;
         var normal = GameUiFusionPolicy.Evaluate(settings, new GameUiContextSnapshot(false, false, false, false, false));
         Check(!normal.SuppressOverlays && !normal.SuppressMeter && normal.Reason == GameUiFusionReason.None,
             "Normal gameplay must not suppress overlays or meter.");
@@ -442,12 +448,12 @@ internal static class NativeOverlayFusionSmokeTests
         var restored = JsonConvert.DeserializeObject<PluginConfiguration>("{}")!;
         restored.ApplyMigrations();
         Check(restored.OverlayFusion is not null, "OverlayFusion must be initialized after migration.");
-        Check(restored.OverlayFusion!.RenderMode == OverlayRenderMode.NativeInGame,
-            "Migrated config must default to NativeInGame.");
+        Check(restored.OverlayFusion!.RenderMode == OverlayRenderMode.LegacyWinForms,
+            "A configuration from before in-game rendering must stay on the classic windows.");
         Check(restored.OverlayFusion.OffscreenOverlayTargetFps == 30,
             "Default offscreen overlay FPS cap must be 30.");
 
-        restored.OverlayFusion.RenderMode = OverlayRenderMode.LegacyWinForms;
+        restored.OverlayFusion.RenderMode = OverlayRenderMode.NativeInGame;
         restored.OverlayFusion.OffscreenOverlayTargetFps = 999;
         restored.OverlayFusion.Normalize();
         Check(restored.OverlayFusion.OffscreenOverlayTargetFps == 60, "FPS cap must clamp to 60.");
@@ -455,7 +461,7 @@ internal static class NativeOverlayFusionSmokeTests
         var snapshot = restored.CreateSnapshot();
         var target = new PluginConfiguration();
         target.RestoreFrom(snapshot);
-        Check(target.OverlayFusion.RenderMode == OverlayRenderMode.LegacyWinForms &&
+        Check(target.OverlayFusion.RenderMode == OverlayRenderMode.NativeInGame &&
               target.OverlayFusion.OffscreenOverlayTargetFps == 60,
             "Configuration snapshot restore must preserve OverlayFusion settings.");
     }
