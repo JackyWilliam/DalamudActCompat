@@ -16,13 +16,14 @@ internal static class DactFonts
 
     private static readonly int[] CrispLookupOrder = [Tiny, Small, Body, H2, Title, RaidbossInfo, RaidbossAlert, RaidbossAlarm];
     private static readonly Dictionary<int, IFontHandle> Handles = new();
+    private static IUiBuilder? uiBuilder;
 
     public static void Initialize(IUiBuilder ui)
     {
-        foreach (var size in new[] { Title, H2, Small, Tiny, RaidbossInfo, RaidbossAlert, RaidbossAlarm })
+        uiBuilder = ui;
+        foreach (var size in new[] { Title, H2, Small, Tiny })
         {
-            var pixels = ui.FontDefaultSizePx * size / Body;
-            Handles[size] = ui.FontAtlas.NewDelegateFontHandle(e => e.OnPreBuild(tk => tk.AddDalamudDefaultFont(pixels)));
+            AddHandle(size);
         }
     }
 
@@ -30,6 +31,31 @@ internal static class DactFonts
     {
         foreach (var handle in Handles.Values) handle.Dispose();
         Handles.Clear();
+        uiBuilder = null;
+    }
+
+    private static void AddHandle(int size)
+    {
+        var ui = uiBuilder!;
+        var pixels = ui.FontDefaultSizePx * size / Body;
+        Handles[size] = ui.FontAtlas.NewDelegateFontHandle(e => e.OnPreBuild(tk => tk.AddDalamudDefaultFont(pixels)));
+    }
+
+    // The three Raidboss sizes are only drawn by the in-game Cactbot renderer, an opt-in mode.
+    // With the CJK default font each of them adds a sizeable atlas, so they are built the first
+    // time that renderer asks for them instead of for every user at startup; until the atlas
+    // has them, PushBestForPixels falls back to the largest size already available.
+    private static void EnsureRaidbossSizes()
+    {
+        if (uiBuilder is null || Handles.ContainsKey(RaidbossInfo))
+        {
+            return;
+        }
+
+        foreach (var size in new[] { RaidbossInfo, RaidbossAlert, RaidbossAlarm })
+        {
+            AddHandle(size);
+        }
     }
 
     // Until the atlas has built the size (or outside Dalamud, in screenshot tests) the body
@@ -53,6 +79,7 @@ internal static class DactFonts
             return null;
         }
 
+        EnsureRaidbossSizes();
         var bodyPixels = MathF.Max(1f, baseBodyPixels ?? ImGui.GetFontSize());
         IFontHandle? bestHandle = null;
         var bestDistance = float.MaxValue;

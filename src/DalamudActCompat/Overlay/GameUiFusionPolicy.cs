@@ -67,6 +67,13 @@ public static class GameUiFusionPolicy
     {
         ArgumentNullException.ThrowIfNull(settings);
 
+        // The hiding rules belong to in-game rendering. WinForms overlays and the meter behave
+        // as before in the classic mode: Dalamud alone decides when its UI is hidden.
+        if (settings.RenderMode != OverlayRenderMode.NativeInGame)
+        {
+            return GameUiFusionDecision.Visible;
+        }
+
         var reason = GameUiFusionReason.None;
         if (settings.HideWhenGameUiHidden && context.IsGameUiHidden)
         {
@@ -108,6 +115,15 @@ public static class GameUiFusionPolicy
         // Dalamud skips Draw() entirely when Disable* is false. Keep Draw() running when
         // ApplyFusionToCombatMeter is disabled so combat meters stay visible while our own
         // fusionDecision.SuppressOverlays still hides overlays and pauses offscreen screencasts.
+        if (settings.RenderMode != OverlayRenderMode.NativeInGame)
+        {
+            // Dalamud's own defaults, which DACT never changed before in-game rendering.
+            uiBuilder.DisableCutsceneUiHide = false;
+            uiBuilder.DisableGposeUiHide = false;
+            uiBuilder.DisableUserUiHide = false;
+            return;
+        }
+
         var letDalamudHideAll = settings.ApplyFusionToCombatMeter;
         uiBuilder.DisableCutsceneUiHide = !letDalamudHideAll || !settings.HideDuringCutscene;
         uiBuilder.DisableGposeUiHide = !letDalamudHideAll || !settings.HideDuringGpose;

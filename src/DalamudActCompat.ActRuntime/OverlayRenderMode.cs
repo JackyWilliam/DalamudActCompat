@@ -10,7 +10,10 @@ public enum OverlayRenderMode
 
 public sealed class GameUiFusionSettings
 {
-    public OverlayRenderMode RenderMode { get; set; } = OverlayRenderMode.NativeInGame;
+    // In-game rendering is opt-in: it changes how every HTML overlay and Cactbot is drawn and
+    // positioned, and has not been tested in the game yet. Existing users keep the WinForms
+    // windows they have until they switch it on themselves.
+    public OverlayRenderMode RenderMode { get; set; } = OverlayRenderMode.LegacyWinForms;
 
     public bool NativeCactbotRaidboss { get; set; } = true;
 
@@ -33,7 +36,7 @@ public sealed class GameUiFusionSettings
         var changed = false;
         if (!Enum.IsDefined(RenderMode))
         {
-            RenderMode = OverlayRenderMode.NativeInGame;
+            RenderMode = OverlayRenderMode.LegacyWinForms;
             changed = true;
         }
 
