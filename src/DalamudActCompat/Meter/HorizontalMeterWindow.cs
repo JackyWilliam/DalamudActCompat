@@ -21,6 +21,8 @@ public sealed class HorizontalMeterWindow : Window
     private readonly WindowDragController headerDrag = new();
     private readonly JobIconTextureSet jobIcons;
     private readonly Action saveConfiguration;
+    private readonly Action<string?, CombatDrilldownTab>? onInspectCombatant;
+    private string? contextMenuCombatantId;
     private float scrollOffset;
     private bool locateOnNextDraw;
     private long locatePreviewExpiresAt;
@@ -30,7 +32,8 @@ public sealed class HorizontalMeterWindow : Window
         PluginConfiguration configuration,
         UiText text,
         JobIconTextureSet jobIcons,
-        Action saveConfiguration)
+        Action saveConfiguration,
+        Action<string?, CombatDrilldownTab>? onInspectCombatant = null)
         : base("横版战斗统计###DalamudActCompatHorizontalMeter")
     {
         this.meterService = meterService;
@@ -38,6 +41,7 @@ public sealed class HorizontalMeterWindow : Window
         this.text = text;
         this.jobIcons = jobIcons;
         this.saveConfiguration = saveConfiguration;
+        this.onInspectCombatant = onInspectCombatant;
         ShowCloseButton = false;
         RespectCloseHotkey = false;
         Size = new Vector2(1280, 360);
@@ -440,6 +444,9 @@ public sealed class HorizontalMeterWindow : Window
 
         var drawList = ImGui.GetWindowDrawList();
         var bodyEnd = bodyStart + bodySize;
+        var canOpenContext = onInspectCombatant is not null &&
+                             previewInteraction is null &&
+                             !(Profile.IsLocked && Profile.ClickThroughWhenLocked);
         drawList.PushClipRect(bodyStart, bodyEnd, true);
         for (var index = 0; index < rows.Count; index++)
         {
@@ -449,6 +456,14 @@ public sealed class HorizontalMeterWindow : Window
             if (cardStart.X + itemWidth < bodyStart.X || cardStart.X > bodyEnd.X)
             {
                 continue;
+            }
+
+            if (canOpenContext &&
+                ImGui.IsMouseHoveringRect(cardStart, cardStart + new Vector2(itemWidth, cardHeight)) &&
+                ImGui.IsMouseClicked(ImGuiMouseButton.Right))
+            {
+                contextMenuCombatantId = rows[index].Id;
+                ImGui.OpenPopup("horizontal-row-ctx");
             }
 
             DrawPlayer(
@@ -461,6 +476,25 @@ public sealed class HorizontalMeterWindow : Window
                 previewInteraction);
         }
         drawList.PopClipRect();
+
+        if (canOpenContext &&
+            contextMenuCombatantId is { } targetId &&
+            ImGui.BeginPopup("horizontal-row-ctx"))
+        {
+            if (ImGui.MenuItem(text.Get("查看技能与承伤明细", "Inspect skills & damage taken")))
+            {
+                onInspectCombatant!(targetId, CombatDrilldownTab.OutgoingDamage);
+            }
+            if (ImGui.MenuItem(text.Get("查看治疗与过量明细", "Inspect healing & overheal")))
+            {
+                onInspectCombatant!(targetId, CombatDrilldownTab.OutgoingHealing);
+            }
+            if (ImGui.MenuItem(text.Get("查看死亡回放", "Inspect death recap")))
+            {
+                onInspectCombatant!(targetId, CombatDrilldownTab.DeathRecap);
+            }
+            ImGui.EndPopup();
+        }
     }
 
     private void DrawPlayer(

@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Dalamud.Plugin.Services;
+using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Fflogs.Upload;
 using DalamudActCompat.Infrastructure.Logging;
 using DalamudActCompat.Infrastructure.Resources;
@@ -127,6 +128,51 @@ internal static class FflogsUploadSmokeTests
             await service.StopLiveAsync();
             Assert(await UntilAsync(service, current => !current.LiveActive), "Live upload kept running after it was stopped.");
             Assert(service.Status is { LoggedIn: true, LiveError: null }, "Stopping live upload ended the session or was reported as an error.");
+
+            // Non-opcode logs (e.g. Day-0 client-hook captures) must be blocked across every upload path.
+            var blockedLog = SyntheticLog.Write(Path.Combine(root, "blocked-logs"), includeNonOpcodeMarker: true);
+            var blockedLatest = await LatestLogAsync(service, blockedLog.Directory);
+            Assert(blockedLatest is { Name: "Network_fixture.log", HasNonOpcodeCapture: true },
+                "LatestLog did not report HasNonOpcodeCapture for a marked non-opcode log.");
+            var reportsBeforeBlocked = site.Requests.Count(request => request.Path == "/desktop-client/create-report");
+            var blockedLatestErr = await FailureAsync(() => service.UploadLatestAsync(blockedLog.Directory, Options));
+            var blockedPrepareErr = await FailureAsync(() => service.PrepareAsync(blockedLog.Directory));
+            var blockedEncounterErr = await FailureAsync(() => service.UploadEncounterAsync(
+                blockedLog.Directory, blockedLog.SecondStart, blockedLog.SecondEnd.AddSeconds(5), Options));
+            var blockedLiveErr = await FailureAsync(() => service.StartLiveAsync(blockedLog.Directory, Options));
+            Assert(blockedLatestErr.Code == FflogsUploadProtocol.UnsupportedCapture &&
+                   blockedPrepareErr.Code == FflogsUploadProtocol.UnsupportedCapture &&
+                   blockedEncounterErr.Code == FflogsUploadProtocol.UnsupportedCapture &&
+                   blockedLiveErr.Code == FflogsUploadProtocol.UnsupportedCapture &&
+                   site.Requests.Count(request => request.Path == "/desktop-client/create-report") == reportsBeforeBlocked,
+                $"A non-opcode log was not blocked across all upload paths (latest={blockedLatestErr.Code}, prepare={blockedPrepareErr.Code}, encounter={blockedEncounterErr.Code}, live={blockedLiveErr.Code}).");
+
+            // Game-side guard must also fail fast without spawning a helper when live capture is non-opcode.
+            using (var guardedService = new FflogsUploadService(
+                Logger(),
+                () => executable,
+                Path.Combine(root, "guarded-cred.dat"),
+                Path.Combine(root, "parser-cache"),
+                (_, _) => Task.FromResult(engine),
+                site.Base,
+                getCaptureStatus: () => new ParserCaptureStatus(
+                    ParserCaptureMode.Auto,
+                    ParserCaptureBackend.ClientHookAutoFallback,
+                    "2026.12.25.0000.0000",
+                    false,
+                    ["ActionEffect"],
+                    [],
+                    "Day-0 fallback")))
+            {
+                var guardLive = await FailureAsync(() => guardedService.StartLiveAsync(log.Directory, Options));
+                var guardLatest = await FailureAsync(() => guardedService.UploadLatestAsync(log.Directory, Options));
+                var guardPrepare = await FailureAsync(() => guardedService.PrepareAsync(log.Directory));
+                Assert(guardLive.Code == FflogsUploadProtocol.UnsupportedCapture &&
+                       guardLatest.Code == FflogsUploadProtocol.UnsupportedCapture &&
+                       guardPrepare.Code == FflogsUploadProtocol.UnsupportedCapture &&
+                       guardedService.HelperProcessId == 0,
+                    "Game-side capture guard did not fail fast before starting the helper process.");
+            }
 
             await service.LogoutAsync();
             Assert(!service.IsLoggedIn && service.HelperProcessId == helper, "Signing out did not end the session inside the same helper.");
@@ -330,12 +376,16 @@ internal static class FflogsUploadSmokeTests
         DateTimeOffset SecondStart,
         DateTimeOffset SecondEnd)
     {
-        public static SyntheticLog Write(string directory)
+        public static SyntheticLog Write(string directory, bool includeNonOpcodeMarker = false)
         {
             System.IO.Directory.CreateDirectory(directory);
             var origin = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddMinutes(-30);
             var log = new SyntheticLog(directory, origin.AddSeconds(60), origin.AddSeconds(180), origin.AddSeconds(600), origin.AddSeconds(750));
             var lines = new List<string> { Line("253", origin, "FFXIV_ACT_Plugin Version: fixture") };
+            if (includeNonOpcodeMarker)
+            {
+                lines.Add(Line("251", origin.AddSeconds(1), FflogsCaptureGuard.FormatLogMarkerMessage("ClientHookAutoFallback", "2026.12.25.0000.0000", false)));
+            }
             void Fight(string name, string tag, DateTimeOffset start, DateTimeOffset end)
             {
                 lines.Add(Line("FS", start, name));

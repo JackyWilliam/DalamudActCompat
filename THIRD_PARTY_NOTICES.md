@@ -131,6 +131,11 @@ PostNamazu's mixed-mode GreyMagic native image while replacing one obsolete
 <https://github.com/0xd4d/dnlib>. Its license text is included under
 `LICENSES/dnlib-MIT.txt`.
 
+The built-in Edge Neural TTS v2 `Sec-MS-GEC` handshake hash in
+`src/DalamudActCompat/Audio/NativeEdgeTtsSynthesizer.cs` adapts protocol logic
+from [AtmoOmen/EdgeTTS](https://github.com/AtmoOmen/EdgeTTS), licensed under
+MIT. Its license text is included under `LICENSES/EdgeTTS-MIT.txt`.
+
 The release archive also contains 96 FINAL FANTASY XIV class/job icon PNGs,
 used non-commercially as combat-meter UI indicators.
 
