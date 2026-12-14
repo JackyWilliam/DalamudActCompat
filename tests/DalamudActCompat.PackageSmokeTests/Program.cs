@@ -181,6 +181,11 @@ try
         await OverlayCompatibilitySmokeTests.RunAsync(FindProjectRoot());
         return 0;
     }
+    if (args.Contains("--combat-drilldown-only", StringComparer.Ordinal))
+    {
+        CombatDrilldownSmokeTests.Run();
+        return 0;
+    }
     if (args.Contains("--diagnostic-report-only", StringComparer.Ordinal))
     {
         ValidateDiagnosticReport(testRoot);
@@ -492,6 +497,7 @@ try
     await ValidateEncounterShutdownFlushAsync(testRoot);
     await ValidateEncounterRetentionAsync(testRoot);
     await EncounterHistorySmokeTests.RunAsync(testRoot);
+    CombatDrilldownSmokeTests.Run();
     await OverlayCompatibilitySmokeTests.RunAsync(FindProjectRoot());
     await ValidateAtomicEncounterStateUpdatesAsync();
     await ValidateFactoryResetRollbackAsync(testRoot);

@@ -12,6 +12,8 @@ internal sealed class DutyEncounterAccumulator
     private readonly HashSet<Guid> completedSegmentIds = [];
     private readonly HashSet<Guid> segmentIds = [];
     private readonly List<Encounter> completedSegments = [];
+    private readonly List<ActionSummary> completedActionSummaries = [];
+    private readonly List<DeathEvent> completedDeathEvents = [];
     private readonly List<string> displayRoster = [];
     private double completedDurationSeconds;
     private int partyCapacity;
@@ -46,6 +48,8 @@ internal sealed class DutyEncounterAccumulator
             var segmentDurationSeconds = ResolveSegmentDurationSeconds(segment, now);
             AddCombatants(segment.Combatants, segmentDurationSeconds);
             AddCombatants(segment.ParsedPlayers ?? segment.Combatants, segmentDurationSeconds, completedParsedPlayers);
+            completedActionSummaries.AddRange(segment.ActionSummaries);
+            completedDeathEvents.AddRange(segment.DeathEvents);
             completedDurationSeconds += segmentDurationSeconds;
             completedSegments.Add(CompleteSegmentRecord(segment, now));
         }
@@ -69,6 +73,8 @@ internal sealed class DutyEncounterAccumulator
             var segmentDurationSeconds = ResolveSegmentDurationSeconds(latestSegment, endTime);
             AddCombatants(latestSegment.Combatants, segmentDurationSeconds);
             AddCombatants(latestSegment.ParsedPlayers ?? latestSegment.Combatants, segmentDurationSeconds, completedParsedPlayers);
+            completedActionSummaries.AddRange(latestSegment.ActionSummaries);
+            completedDeathEvents.AddRange(latestSegment.DeathEvents);
             completedDurationSeconds += segmentDurationSeconds;
             completedSegments.Add(CompleteSegmentRecord(latestSegment, endTime));
         }
@@ -85,6 +91,8 @@ internal sealed class DutyEncounterAccumulator
         completedSegmentIds.Clear();
         segmentIds.Clear();
         completedSegments.Clear();
+        completedActionSummaries.Clear();
+        completedDeathEvents.Clear();
         displayRoster.Clear();
         completedDurationSeconds = 0;
         partyCapacity = 0;
@@ -251,6 +259,14 @@ internal sealed class DutyEncounterAccumulator
         var displayName = string.IsNullOrWhiteSpace(zoneName)
             ? activeSegment?.EnemyName ?? "Duty"
             : zoneName;
+        var mergedActions = MergeActionSummaries(
+            completedActionSummaries,
+            activeSegment?.ActionSummaries,
+            visibleRoster);
+        var mergedDeaths = MergeDeathEvents(
+            completedDeathEvents,
+            activeSegment?.DeathEvents,
+            visibleRoster);
         return new Encounter(
             sessionId,
             sessionStart,
@@ -260,8 +276,8 @@ internal sealed class DutyEncounterAccumulator
             combatants,
             Array.Empty<DamageEvent>(),
             Array.Empty<HealEvent>(),
-            Array.Empty<DeathEvent>(),
-            Array.Empty<ActionSummary>(),
+            mergedDeaths,
+            mergedActions,
             jobs)
         {
             // FFLogs comparisons must use a concrete ACT record, never the pull folder
@@ -309,6 +325,127 @@ internal sealed class DutyEncounterAccumulator
                 (segment.EndTime.GetValueOrDefault(fallbackEndTime) - segment.StartTime)
                 .TotalSeconds);
 
+    private static IReadOnlyList<ActionSummary> MergeActionSummaries(
+        IReadOnlyList<ActionSummary> completed,
+        IReadOnlyList<ActionSummary>? active,
+        HashSet<string> visibleRoster)
+    {
+        if (completed.Count == 0 && (active is null || active.Count == 0))
+        {
+            return Array.Empty<ActionSummary>();
+        }
+
+        var buckets = new Dictionary<ActionMergeKey, ActionSummary>();
+        void MergeList(IEnumerable<ActionSummary> source)
+        {
+            foreach (var item in source)
+            {
+                if (visibleRoster.Count > 0 &&
+                    !visibleRoster.Contains(item.CombatantId) &&
+                    !string.Equals(item.CombatantId, ChineseCombatChatContext.LimitBreakActorName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var key = new ActionMergeKey(
+                    item.CombatantId,
+                    item.EffectiveKind,
+                    item.ActionName,
+                    item.CounterpartyName ?? string.Empty);
+                if (!buckets.TryGetValue(key, out var existing))
+                {
+                    buckets[key] = item;
+                    continue;
+                }
+
+                var minAmount = existing.MinAmount == 0
+                    ? item.MinAmount
+                    : item.MinAmount == 0
+                        ? existing.MinAmount
+                        : Math.Min(existing.MinAmount, item.MinAmount);
+                buckets[key] = existing with
+                {
+                    TotalDamage = existing.TotalDamage + item.TotalDamage,
+                    TotalHealing = existing.TotalHealing + item.TotalHealing,
+                    TotalOverheal = existing.TotalOverheal + item.TotalOverheal,
+                    Uses = existing.Uses + item.Uses,
+                    Crits = existing.Crits + item.Crits,
+                    DirectHits = existing.DirectHits + item.DirectHits,
+                    CriticalDirectHits = existing.CriticalDirectHits + item.CriticalDirectHits,
+                    MinAmount = minAmount,
+                    MaxAmount = Math.Max(existing.MaxAmount, item.MaxAmount),
+                };
+            }
+        }
+
+        MergeList(completed);
+        if (active is not null)
+        {
+            MergeList(active);
+        }
+
+        return buckets.Values.ToArray();
+    }
+
+    private static IReadOnlyList<DeathEvent> MergeDeathEvents(
+        IReadOnlyList<DeathEvent> completed,
+        IReadOnlyList<DeathEvent>? active,
+        HashSet<string> visibleRoster)
+    {
+        if (completed.Count == 0 && (active is null || active.Count == 0))
+        {
+            return Array.Empty<DeathEvent>();
+        }
+
+        var result = new List<DeathEvent>(completed.Count + (active?.Count ?? 0));
+        var combined = active is null ? completed : completed.Concat(active);
+        foreach (var item in combined.OrderBy(static death => death.Timestamp))
+        {
+            if (visibleRoster.Count > 0 && !visibleRoster.Contains(item.CombatantId))
+            {
+                continue;
+            }
+
+            if (result.Any(existing =>
+                    string.Equals(existing.CombatantId, item.CombatantId, StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs((existing.Timestamp - item.Timestamp).TotalSeconds) <= 1.0))
+            {
+                continue;
+            }
+
+            result.Add(item);
+        }
+
+        return result.ToArray();
+    }
+
+    private readonly struct ActionMergeKey(
+        string combatantId,
+        ActionSummaryKind kind,
+        string actionName,
+        string counterpartyName) : IEquatable<ActionMergeKey>
+    {
+        public string CombatantId { get; } = combatantId;
+        public ActionSummaryKind Kind { get; } = kind;
+        public string ActionName { get; } = actionName;
+        public string CounterpartyName { get; } = counterpartyName;
+
+        public bool Equals(ActionMergeKey other)
+            => Kind == other.Kind &&
+               string.Equals(CombatantId, other.CombatantId, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(ActionName, other.ActionName, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(CounterpartyName, other.CounterpartyName, StringComparison.OrdinalIgnoreCase);
+
+        public override bool Equals(object? obj) => obj is ActionMergeKey other && Equals(other);
+
+        public override int GetHashCode()
+            => HashCode.Combine(
+                (int)Kind,
+                StringComparer.OrdinalIgnoreCase.GetHashCode(CombatantId),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(ActionName),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(CounterpartyName));
+    }
+
     private static string CombatantKey(Combatant combatant)
         => string.IsNullOrWhiteSpace(combatant.Id)
             ? combatant.Name
@@ -328,6 +465,11 @@ internal sealed class DutyEncounterAccumulator
         private bool isLocalPlayer;
         private long totalDamage;
         private long totalHealing;
+        private long totalDamageTaken;
+        private long totalHealingTaken;
+        private long totalOverheal;
+        private int healHits;
+        private int criticalHeals;
         private int deaths;
         private int damageHits;
         private int criticalHits;
@@ -368,6 +510,11 @@ internal sealed class DutyEncounterAccumulator
             isLocalPlayer |= combatant.IsLocalPlayer;
             totalDamage += combatant.TotalDamage;
             totalHealing += combatant.TotalHealing;
+            totalDamageTaken += combatant.TotalDamageTaken;
+            totalHealingTaken += combatant.TotalHealingTaken;
+            totalOverheal += combatant.TotalOverheal;
+            healHits += combatant.HealHits;
+            criticalHeals += combatant.CriticalHeals;
             deaths += combatant.Deaths;
             damageHits += combatant.DamageHits;
             criticalHits += combatant.CriticalHits;
@@ -420,6 +567,11 @@ internal sealed class DutyEncounterAccumulator
                 isLocalPlayer = isLocalPlayer,
                 totalDamage = totalDamage,
                 totalHealing = totalHealing,
+                totalDamageTaken = totalDamageTaken,
+                totalHealingTaken = totalHealingTaken,
+                totalOverheal = totalOverheal,
+                healHits = healHits,
+                criticalHeals = criticalHeals,
                 deaths = deaths,
                 damageHits = damageHits,
                 criticalHits = criticalHits,
@@ -474,7 +626,12 @@ internal sealed class DutyEncounterAccumulator
                 directHits,
                 highestDamageAction,
                 highestDamage,
-                partyGroup);
+                partyGroup,
+                totalDamageTaken,
+                totalHealingTaken,
+                Math.Min(totalHealing, totalOverheal),
+                healHits,
+                criticalHeals);
         }
 
         private static double ResolveDamageDuration(

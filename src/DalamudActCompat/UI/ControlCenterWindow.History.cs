@@ -29,7 +29,7 @@ public sealed partial class ControlCenterWindow
     private string historyRawJson = string.Empty;
     private string historyLoadError = string.Empty;
     private bool historyShowRawJson;
-    private bool historyActionsOpen;
+    private readonly CombatDrilldownView historyDrilldown = new();
     private uint? historySelectedDuty;
     private int historyProgressionVersion = -1;
     private IReadOnlyList<DutyProgress> historyDuties = [];
@@ -422,19 +422,7 @@ public sealed partial class ControlCenterWindow
                     : encounter.TotalDeaths == 0 ? text.Get("无人倒下", "No one fell") : string.Empty));
 
         DrawPartyPerformance(encounter);
-
-        if (encounter.ActionSummaries.Count > 0)
-        {
-            DactUi.Disclosure(text.Get("技能统计（来源、技能、次数、伤害、治疗）", "Action summaries (source, action, uses, damage, healing)"), ref historyActionsOpen);
-            if (historyActionsOpen) DrawActionTable(encounter);
-        }
-
-        // Live ACT encounters keep totals, not per-event detail; "0 damage" beside a non-zero
-        // total read as an error, so the counts appear only when retained.
-        if (encounter.DamageEvents.Count + encounter.HealEvents.Count + encounter.DeathEvents.Count > 0)
-            DactUi.Hint(text.Format(
-                $"事件：{encounter.DamageEvents.Count} 伤害，{encounter.HealEvents.Count} 治疗，{encounter.DeathEvents.Count} 死亡",
-                $"Events: {encounter.DamageEvents.Count} damage, {encounter.HealEvents.Count} healing, {encounter.DeathEvents.Count} deaths"));
+        historyDrilldown.Draw(encounter, configuration.Meter, text, id);
         ImGui.PopStyleVar();
         ImGui.EndChild();
         ImGui.PopStyleColor();
@@ -497,13 +485,17 @@ public sealed partial class ControlCenterWindow
         var start = ImGui.GetCursorScreenPos();
         var width = ImGui.GetContentRegionAvail().X;
         var height = 30 * s;
-        ImGui.InvisibleButton($"member-{combatant.Id}", new Vector2(width, height));
+        if (ImGui.InvisibleButton($"member-{combatant.Id}", new Vector2(width, height)))
+            historyDrilldown.ToggleCombatant(combatant.Id);
         var hovered = ImGui.IsItemHovered();
+        var selected = string.Equals(historyDrilldown.SelectedCombatantId, combatant.Id, StringComparison.OrdinalIgnoreCase);
         var draw = ImGui.GetWindowDrawList();
         var self = combatant.IsLocalPlayer;
         var limitBreak = MeterService.IsLimitBreak(combatant);
-        var background = self ? palette.Gold with { W = .12f } : hovered ? palette.Hover : DactUi.Field;
+        var background = selected ? palette.Accent with { W = .16f } : self ? palette.Gold with { W = .12f } : hovered ? palette.Hover : DactUi.Field;
         draw.AddRectFilled(start, start + new Vector2(width, height), DactUi.U32(background), 6 * s);
+        if (selected)
+            draw.AddRect(start, start + new Vector2(width, height), DactUi.U32(palette.Accent with { W = .65f }), 6 * s, ImDrawFlags.None, Math.Max(1, s));
 
         // Job: the meter's icon set when it uses icons, otherwise the dsl tag in the role colour.
         var x = start.X + 10 * s;
@@ -548,48 +540,16 @@ public sealed partial class ControlCenterWindow
         var tooltip = (fitted != name ? name + "\n" : string.Empty) +
                       text.Format($"{(hps ? "HPS" : HistoryRateLabel())} {rate:N0} · 占比 {share:0.0}% · 死亡 {combatant.Deaths}",
                           $"{(hps ? "HPS" : HistoryRateLabel())} {rate:N0} · share {share:0.0}% · KO {combatant.Deaths}");
+        if (combatant.TotalDamageTaken > 0 || combatant.TotalOverheal > 0)
+            tooltip += "\n" + text.Format(
+                $"承伤 {combatant.TotalDamageTaken:N0} · 有效治疗 {combatant.EffectiveHealing:N0} · 过量 {combatant.OverhealPercent:0.0}%",
+                $"Damage taken {combatant.TotalDamageTaken:N0} · Effective heal {combatant.EffectiveHealing:N0} · Overheal {combatant.OverhealPercent:0.0}%");
+        tooltip += "\n" + text.Get("点击查看该队员技能、承伤与死亡回放明细", "Click to filter skill, damage taken and death recap details");
         if (estimate is not null)
             tooltip += "\n" + text.Format(
                 $"DPS Parse 预估：{estimate.Score}\n根据本场实际 DPS 与当前 FFLogs 同职业、同副本、同分区的 DPS 分布估算。\nFFLogs 数据更新于：{estimate.DataUpdatedAt.ToLocalTime():yyyy/MM/dd}",
                 $"Estimated DPS Parse: {estimate.Score}\nEstimated from this encounter's actual DPS and the current FFLogs DPS distribution for the same job, encounter, and partition.\nFFLogs data updated: {estimate.DataUpdatedAt.ToLocalTime():yyyy/MM/dd}");
         DactUi.Tooltip(tooltip);
-    }
-
-    private void DrawActionTable(Encounter encounter)
-    {
-        var s = DactUi.S;
-        var palette = DactTheme.Palette;
-        ImGui.PushStyleColor(ImGuiCol.TableHeaderBg, palette.Hover);
-        ImGui.PushStyleColor(ImGuiCol.TableRowBg, Vector4.Zero);
-        ImGui.PushStyleColor(ImGuiCol.TableRowBgAlt, palette.Hover with { W = .35f });
-        ImGui.PushStyleColor(ImGuiCol.TableBorderLight, DactUi.DividerColor);
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(8, 5) * s);
-        if (ImGui.BeginTable("history-actions", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp))
-        {
-            ImGui.TableSetupColumn(text.Get("来源", "Source"));
-            ImGui.TableSetupColumn(text.Get("技能", "Action"));
-            ImGui.TableSetupColumn(text.Get("次数", "Uses"), ImGuiTableColumnFlags.WidthFixed, 56 * s);
-            ImGui.TableSetupColumn(text.Get("伤害", "Damage"), ImGuiTableColumnFlags.WidthFixed, 96 * s);
-            ImGui.TableSetupColumn(text.Get("治疗", "Healing"), ImGuiTableColumnFlags.WidthFixed, 96 * s);
-            using (DactFonts.Push(DactFonts.Small)) ImGui.TableHeadersRow();
-            foreach (var action in encounter.ActionSummaries.OrderByDescending(static item => item.TotalDamage))
-            {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(PlayerIdentityFormatter.FormatActionOwner(action.CombatantId, encounter.Combatants, configuration.Meter, text));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(action.ActionName);
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(action.Uses.ToString());
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(action.TotalDamage.ToString("N0"));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(action.TotalHealing.ToString("N0"));
-            }
-            ImGui.EndTable();
-        }
-        ImGui.PopStyleVar();
-        ImGui.PopStyleColor(4);
     }
 
     // ---- 日志文件
