@@ -627,8 +627,10 @@ public sealed partial class ControlCenterWindow
         historyLoadError = string.Empty;
         try
         {
-            historyRawJson = File.ReadAllText(file);
-            historyFileEncounter = JsonSerializer.Deserialize<Encounter>(historyRawJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            var json = File.ReadAllText(file);
+            // Only the start of the file is kept for the raw view (see RawJsonPreview).
+            historyRawJson = RawJsonPreview.Limit(json);
+            historyFileEncounter = JsonSerializer.Deserialize<Encounter>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             if (historyFileEncounter is null) historyLoadError = text.Get("日志内容为空。", "The log is empty.");
         }
         catch (Exception error)
