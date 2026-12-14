@@ -63,12 +63,13 @@ var drawingProbe = string.Equals(focusedProbe, "--probe-drawing-diagnostics", St
 var clearProbe = string.Equals(focusedProbe, "--probe-u7b-clear-effects", StringComparison.Ordinal);
 var drawingSoakProbe = string.Equals(focusedProbe, "--probe-drawing-soak", StringComparison.Ordinal);
 var timingProbe = string.Equals(focusedProbe, "--probe-triggernometry-timing", StringComparison.Ordinal);
-var effectiveArgs = entityTimingProbe || mapEffectProbe || u7bProbe || u7bOrderingProbe || u7bTetherProbe || drawingProbe || drawingSoakProbe || timingProbe || clearProbe ? args[1..] : args;
+var shutdownSaveProbe = string.Equals(focusedProbe, "--probe-triggernometry-shutdown-save", StringComparison.Ordinal);
+var effectiveArgs = entityTimingProbe || mapEffectProbe || u7bProbe || u7bOrderingProbe || u7bTetherProbe || drawingProbe || drawingSoakProbe || timingProbe || clearProbe || shutdownSaveProbe ? args[1..] : args;
 if (effectiveArgs.Length is not (1 or 2 or 3))
 {
     throw new ArgumentException(
         "Pass Host.exe and optionally <triggernometry.dll>, or <plugin-root> <config-root>. " +
-        "Use --probe-triggernometry-entity-timing, --probe-triggernometry-mapeffect, --probe-triggernometry-u7b, --probe-triggernometry-u7b-ordering, --probe-triggernometry-u7b-tether, --probe-triggernometry-timing, --probe-drawing-diagnostics, --probe-drawing-soak or --probe-u7b-clear-effects " +
+        "Use --probe-triggernometry-entity-timing, --probe-triggernometry-mapeffect, --probe-triggernometry-u7b, --probe-triggernometry-u7b-ordering, --probe-triggernometry-u7b-tether, --probe-triggernometry-timing, --probe-triggernometry-shutdown-save, --probe-drawing-diagnostics, --probe-drawing-soak or --probe-u7b-clear-effects " +
         "with the three-path form for a focused probe.");
 }
 
@@ -98,6 +99,12 @@ DrawingDiagnosticTests.Run();
 if (clearProbe)
 {
     await ValidateU7bClearEffectsAsync();
+    return;
+}
+
+if (shutdownSaveProbe)
+{
+    await ValidateTriggernometryShutdownSaveAsync();
     return;
 }
 
@@ -3095,6 +3102,101 @@ async Task ValidateU7bClearEffectsAsync()
         {
             var log = processLogs[host.Id].Snapshot();
             Console.Error.WriteLine("Clear probe output:\n" + log.Output + "\n" + log.Error);
+            throw;
+        }
+        finally
+        {
+            if (!host.HasExited) { host.Kill(entireProcessTree: true); await host.WaitForExitAsync(); }
+        }
+    }
+}
+
+// Players' 宝宝椅 settings (Triggernometry persistent variables) were lost whenever DACT was
+// closed or the Host restarted: TN writes them only on autosave (off here) and as the last step
+// of DeInitPlugin, after stopping its event thread and overlays, and the Host exited 250 ms
+// into DeInit. In players' logs DeInit outlasted that window under real load. Here TN's UI
+// thread is kept busy for 1.5 s at Shutdown instead, which delays DeInit the same way on any
+// machine. A variable set just before Shutdown must be in the file after the Host has exited.
+async Task ValidateTriggernometryShutdownSaveAsync()
+{
+    await PrepareLegacySmokeConfigurationAsync();
+    var path = Path.Combine(configRoot!, "Config", "Triggernometry.config.xml");
+    var configuration = XDocument.Load(path);
+    var root = configuration.Root!.Element("Root")!;
+    root.RemoveNodes();
+    const string setter = """
+        using System;
+        using System.Threading;
+        using Triggernometry.Core;
+        using Triggernometry.Core.Scripting;
+        ScriptHelper.SetScalarVariable(true, "ACTCOMPAT_BBY_SETTING", "kept-after-shutdown");
+        RealPlugin.Instance.ui.BeginInvoke(new Action(() => Thread.Sleep(1500)));
+        Console.WriteLine("ACTCOMPAT_PERSIST_SET");
+        """;
+    root.Add(new XElement("Triggers", new XElement("Trigger", new XAttribute("Enabled", "true"),
+        new XAttribute("Id", Guid.NewGuid()), new XAttribute("Name", "persistent setting"),
+        new XAttribute("RegularExpression", "^ACTCOMPAT_PERSIST_LINE$"), new XAttribute("Source", "Log"),
+        new XElement("Actions", new XElement("Action", new XAttribute("ActionType", "ExecuteScript"),
+            new XAttribute("OrderNumber", "1"), new XAttribute("ExecScriptExpression", setter))))));
+    configuration.Save(path);
+    string PersistedVariables() => XDocument.Load(path).Root!.Element("PersistentVariables")?.ToString() ?? string.Empty;
+    Assert(!PersistedVariables().Contains("ACTCOMPAT_BBY_SETTING", StringComparison.Ordinal),
+        "The shutdown-save fixture already holds the variable it checks for.");
+
+    var (host, pipe, session) = await StartConnectedHostAsync(loadPlugins: true);
+    using var watchdog = new System.Threading.Timer(_ =>
+    {
+        try { if (!host.HasExited) host.Kill(entireProcessTree: true); }
+        catch (InvalidOperationException) { }
+    }, null, TimeSpan.FromSeconds(120), Timeout.InfiniteTimeSpan);
+    await using (pipe)
+    using (host)
+    {
+        try
+        {
+            _ = await ReadWithTimeoutAsync(pipe);
+            long sequence = 1;
+            async Task Send<T>(string type, HostMessagePriority priority, T payload) =>
+                await HostFrameCodec.WriteAsync(pipe.Writer, HostEnvelope.Create(session, sequence++, type, priority, payload), CancellationToken.None);
+            await Send(HostMessageTypes.Hello, HostMessagePriority.Control,
+                new HostHello("tn-shutdown-save", "1", Environment.ProcessId, [HostProtocol.CurrentVersion]));
+            await ReadUntilAsync(pipe, HostMessageTypes.HelloAck, 90);
+            await Send(HostMessageTypes.Permissions, HostMessagePriority.Control,
+                new HostPermissionSnapshot(new Dictionary<string, IReadOnlyList<string>>
+                {
+                    ["triggernometry"] = ["ReadCombatLogs", "ReadLocalConfiguration", "HighRiskScript"],
+                }, ["triggernometry"]));
+            var ready = await ReadUntilAsync(pipe, HostMessageTypes.Health, 90);
+            Assert(ready.Payload.Deserialize<HostHealth>()?.State == "plugins.ready", "Shutdown-save probe plugins not ready.");
+            await Send(HostMessageTypes.LogBatch, HostMessagePriority.Data,
+                new[] { new HostLogEvent(DateTimeOffset.UtcNow, "ACTCOMPAT_PERSIST_LINE", false, "ACTCOMPAT_PERSIST_LINE") });
+            await WaitForProcessOutputAsync(host, "ACTCOMPAT_PERSIST_SET", TimeSpan.FromSeconds(30));
+
+            var stopwatch = Stopwatch.StartNew();
+            await Send(HostMessageTypes.Shutdown, HostMessagePriority.Control,
+                new HostHealth("stopping", "Shutdown-save probe", DateTimeOffset.UtcNow));
+            await ReadUntilAsync(pipe, HostMessageTypes.ShutdownAck, 90);
+            // As the plugin side does (CompatibilityHostProcess.GracefulExitWindow).
+            try
+            {
+                await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            catch (TimeoutException)
+            {
+                host.Kill(entireProcessTree: true);
+                await host.WaitForExitAsync();
+            }
+            var persisted = PersistedVariables();
+            Assert(persisted.Contains("ACTCOMPAT_BBY_SETTING", StringComparison.Ordinal) &&
+                   persisted.Contains("kept-after-shutdown", StringComparison.Ordinal),
+                "A Triggernometry persistent variable set before Shutdown was not saved when the Host exited.");
+            Console.WriteLine(
+                $"Triggernometry shutdown save: persistent variable kept across Host exit with a busy UI thread (exit after {stopwatch.ElapsedMilliseconds} ms).");
+        }
+        catch
+        {
+            var log = processLogs[host.Id].Snapshot();
+            Console.Error.WriteLine("Shutdown-save probe output:\n" + log.Output + "\n" + log.Error);
             throw;
         }
         finally
