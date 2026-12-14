@@ -542,6 +542,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                     var batch = await LogFileHelper.ReadBatchSharedAsync(logPath, position).ConfigureAwait(false);
                     if (batch.Lines.Count > 0)
                     {
+                        EnsureUploadableBatch(batch);
                         SendParseLines(logPath, batch, regionCode);
                         position = batch.CurrentPosition;
                     }
@@ -638,6 +639,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                 var batch = await LogFileHelper.ReadBatchSharedAsync(logPath, position).ConfigureAwait(false);
                 if (batch.Lines.Count > 0)
                 {
+                    EnsureUploadableBatch(batch);
                     SendParseLines(logPath, batch, regionCode, scanning, raidsToUpload);
                     lineCount += batch.Lines.Count;
                 }
@@ -690,6 +692,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                 var batch = await LogFileHelper.ReadBatchSharedAsync(logPath, position).ConfigureAwait(false);
                 if (batch.Lines.Count > 0)
                 {
+                    EnsureUploadableBatch(batch);
                     SendParseLines(logPath, batch, regionCode, scanning, raidsToUpload);
                     position = batch.CurrentPosition;
                     if (afterParse != null)
@@ -808,6 +811,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                 if (files.Length == 0) throw new Exception("No log files found in directory");
 
                 string logPath = files.OrderByDescending(f => File.GetLastWriteTimeUtc(f)).First();
+                EnsureUploadableLogFile(logPath);
                 UploadLog.Info($"[LiveLog] Monitoring: {Path.GetFileName(logPath)}");
 
                 int nextSegmentId = 1;
@@ -909,6 +913,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                                         null,
                                         cancellationToken).ConfigureAwait(false);
                                     UploadLog.Info($"[LiveLog] Switching to newer log file: {Path.GetFileName(newestFile)}");
+                                    EnsureUploadableLogFile(newestFile);
                                     logPath = newestFile;
                                     lastPosition = 0;
                                     livePhaseReady = false;
@@ -929,6 +934,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                         await Task.Delay(LiveLogPollIntervalMs, cancellationToken).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) { break; }
+                    catch (FflogsUploadFailure) { throw; }
                     catch (FileNotFoundException)
                     {
                         var replacement = Directory.Exists(actualDirectory)
@@ -938,6 +944,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                             : null;
                         if (!string.IsNullOrEmpty(replacement))
                         {
+                            EnsureUploadableLogFile(replacement);
                             logPath = replacement;
                             lastPosition = 0;
                             livePhaseReady = false;
@@ -969,6 +976,29 @@ namespace DalamudActCompat.Host.FflogsUpload
             finally
             {
                 StopParser();
+            }
+        }
+
+        private static void EnsureUploadableLogFile(string logPath)
+        {
+            if (DalamudActCompat.Protocol.FflogsCaptureGuard.ContainsNonOpcodeCaptureMarker(logPath, failClosedOnError: true))
+            {
+                throw new FflogsUploadFailure(
+                    DalamudActCompat.Protocol.FflogsUploadProtocol.UnsupportedCapture,
+                    DalamudActCompat.Protocol.FflogsCaptureGuard.UnsupportedCaptureReason);
+            }
+        }
+
+        private static void EnsureUploadableBatch(LogFileHelper.LogFileBatch batch)
+        {
+            foreach (var line in batch.Lines)
+            {
+                if (DalamudActCompat.Protocol.FflogsCaptureGuard.IsNonOpcodeMarkerLine(line))
+                {
+                    throw new FflogsUploadFailure(
+                        DalamudActCompat.Protocol.FflogsUploadProtocol.UnsupportedCapture,
+                        DalamudActCompat.Protocol.FflogsCaptureGuard.UnsupportedCaptureReason);
+                }
             }
         }
 

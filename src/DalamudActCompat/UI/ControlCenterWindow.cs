@@ -108,6 +108,10 @@ public sealed partial class ControlCenterWindow : Window
     private readonly Func<int, bool> applyHistoryLimit;
     private readonly Action applyPermissionChanges;
     private readonly Func<GameRegionSelection> getGameRegionSelection;
+    internal Func<ParserCaptureStatus>? GetParserCaptureStatus { get; set; }
+
+    internal Action<ParserCaptureMode>? SetParserCaptureMode { get; set; }
+
     private readonly Action<GameRegionMode> setGameRegionMode;
     private readonly Action<bool> setSimplifiedMode;
     private readonly Action<bool> setHideHtmlOverlaysWhenUnfocused;
@@ -743,6 +747,7 @@ public sealed partial class ControlCenterWindow : Window
             var parsing = configuration.EnableParsing;
             if (DactUi.ToggleRow(text.Get("启用解析", "Enable parsing"), ref parsing)) { configuration.EnableParsing = parsing; changed = true; }
             GameRegionSelector.DrawField(text, getGameRegionSelection(), setGameRegionMode);
+            ParserCaptureModeSelector.DrawField(text, configuration, GetParserCaptureStatus?.Invoke(), SetParserCaptureMode);
             var simplifiedMode = configuration.SimplifiedModeEnabled;
             if (DactUi.ToggleRow(text.Get("精简模式", "Simplified mode"), ref simplifiedMode)) setSimplifiedMode(simplifiedMode);
             if (ImGui.IsItemHovered())

@@ -118,6 +118,7 @@ public sealed partial class ControlCenterWindow
         Setting("layers", "游戏失焦时隐藏网页悬浮窗", "Hide web overlays when the game is unfocused", "主页 · 基础设置", "Home · Basics", home, "home-general",
             get: () => configuration.HideHtmlOverlaysWhenGameUnfocused, set: value => setHideHtmlOverlaysWhenUnfocused(value));
         Setting("cloud", "游戏区域（国服 / 国际服 / 台服）", "Game region", "主页 · 基础设置", "Home · Basics", home, "home-general");
+        Setting("pulse", "解析数据源（Day-0）", "Parser capture backend (Day-0)", "主页 · 基础设置", "Home · Basics", home, "home-general");
         Setting("users", "游戏解析范围", "Parse scope", "主页 · 基础设置", "Home · Basics", home, "home-general");
 
         var meter = Page.Meter;
