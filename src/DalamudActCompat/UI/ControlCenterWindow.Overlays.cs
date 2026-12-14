@@ -182,8 +182,8 @@ public sealed partial class ControlCenterWindow
                     "所有 HTML 悬浮窗与 Cactbot 均直接绘制在游戏内 ImGui 图层，告别顶层 WinForms 窗口、全屏失效、抢焦点与光标冲突。",
                     "All HTML overlays and Cactbot render directly inside the game's ImGui layer with no top-level WinForms windows, focus stealing, or fullscreen issues.")
                 : text.Get(
-                    "当前为兼容回退模式（传统顶层 WinForms 窗口）。切换为「游戏内原生融合」可彻底消除外部悬浮窗口。",
-                    "Using legacy top-level WinForms windows. Switch to Native In-Game to eliminate external overlay windows."),
+                    "当前为经典独立窗口模式（默认）。「游戏内原生融合」是实验功能，会改变悬浮窗的绘制和定位方式，尚未在游戏里充分测试。",
+                    "Using classic standalone windows (default). Native In-Game is experimental: it changes how overlays are drawn and positioned and has not been fully tested in game."),
             DactUi.HintColor, DactFonts.Small, availWidth);
 
         if (overlayFusionExpanded)
@@ -192,7 +192,7 @@ public sealed partial class ControlCenterWindow
             var modeIndex = isNative ? 0 : 1;
             if (DactUi.Segmented(
                     "overlay-render-mode",
-                    [text.Get("游戏内原生融合（推荐）", "Native In-Game (Recommended)"), text.Get("经典独立窗口（兼容）", "Legacy WinForms")],
+                    [text.Get("游戏内原生融合（实验）", "Native In-Game (Experimental)"), text.Get("经典独立窗口（默认）", "Legacy WinForms")],
                     ref modeIndex,
                     Math.Min(availWidth, 420 * s)))
             {
