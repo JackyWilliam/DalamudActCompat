@@ -65,4 +65,69 @@ public static class FflogsCaptureGuard
 
         return false;
     }
+
+    // Scans only what was appended after `offset` (a byte position at the start of a line) and
+    // moves `offset` past the last complete line, so a caller polling a growing log reads each
+    // byte once instead of the whole file on every poll. A partial last line is read again
+    // next time. Matches IsNonOpcodeMarkerLine: the marker is ASCII, so bytes are compared.
+    public static bool ContainsNonOpcodeCaptureMarkerSince(string logFilePath, ref long offset)
+    {
+        using var stream = new FileStream(
+            logFilePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 1);
+        if (offset < 0 || offset > stream.Length)
+        {
+            // Truncated or replaced: start over.
+            offset = 0;
+        }
+
+        stream.Seek(offset, SeekOrigin.Begin);
+        var token = Encoding.ASCII.GetBytes(NonOpcodeMarkerToken);
+        var buffer = new byte[65536];
+        var carry = Array.Empty<byte>();
+        var position = offset;
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            var chunk = buffer.AsSpan(0, read);
+            var start = 0;
+            int newline;
+            while ((newline = chunk[start..].IndexOf((byte)'\n')) >= 0)
+            {
+                var end = start + newline;
+                var line = chunk[start..end];
+                if (carry.Length > 0)
+                {
+                    var joined = new byte[carry.Length + line.Length];
+                    carry.CopyTo(joined, 0);
+                    line.CopyTo(joined.AsSpan(carry.Length));
+                    line = joined;
+                    carry = Array.Empty<byte>();
+                }
+
+                start = end + 1;
+                offset = position + start;
+                if (line.StartsWith("251|"u8) && line.IndexOf(token) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            var rest = chunk[start..];
+            if (!rest.IsEmpty)
+            {
+                var merged = new byte[carry.Length + rest.Length];
+                carry.CopyTo(merged, 0);
+                rest.CopyTo(merged.AsSpan(carry.Length));
+                carry = merged;
+            }
+
+            position += read;
+        }
+
+        return false;
+    }
 }

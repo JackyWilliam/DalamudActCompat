@@ -197,8 +197,8 @@ public sealed partial class ControlCenterWindow
                     "最新日志包含非原版 Opcode 记录，已封锁上传",
                     "Latest log contains non-opcode capture records"),
                 text.Get(
-                    "最新的 Network 日志由非原版 Opcode 方式记录，无法上传到 FFLogs。仍可在战斗记录中上传此前使用原版 Opcode 记录的历史战斗。",
-                    "The latest Network log was recorded without the verified original opcode pipeline and cannot be uploaded. Earlier encounters recorded with verified opcodes can still be uploaded from Encounter history."));
+                    "最新的 Network 日志由非原版 Opcode 方式记录，这个日志文件里的战斗都无法上传到 FFLogs。其他用原版 Opcode 记录的日志文件仍可在战斗记录中上传。",
+                    "The latest Network log was recorded without the verified original opcode pipeline, so no fight in this log file can be uploaded. Fights in other logs recorded with verified opcodes can still be uploaded from Encounter history."));
         }
 
         var canUpload = !busy && !latestLogBlocked;

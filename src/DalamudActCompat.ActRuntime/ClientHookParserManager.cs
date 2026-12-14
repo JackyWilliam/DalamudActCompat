@@ -205,6 +205,10 @@ internal sealed unsafe class ClientHookParserManager : IDisposable
 
         try
         {
+            // Compile the detour before installing it. A FFXIVClientStructs field or delegate
+            // that changed on patch day then fails here and the hook is skipped, instead of
+            // throwing a MissingFieldException on the game thread when the game first calls it.
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(detour.Method.MethodHandle);
             var hook = hooks.HookFromAddress(address, detour);
             activeHooks.Add(hookName);
             return hook;
@@ -311,7 +315,7 @@ internal sealed unsafe class ClientHookParserManager : IDisposable
         }
         finally
         {
-            actionEffectHook!.Original(casterEntityId, casterPtr, targetPos, header, effects, targetEntityIds);
+            actionEffectHook!.OriginalDisposeSafe(casterEntityId, casterPtr, targetPos, header, effects, targetEntityIds);
         }
     }
 
@@ -339,7 +343,7 @@ internal sealed unsafe class ClientHookParserManager : IDisposable
         }
         finally
         {
-            actorCastHook!.Original(entityId, packet);
+            actorCastHook!.OriginalDisposeSafe(entityId, packet);
         }
     }
 
@@ -383,7 +387,7 @@ internal sealed unsafe class ClientHookParserManager : IDisposable
         }
         finally
         {
-            actorControlHook!.Original(
+            actorControlHook!.OriginalDisposeSafe(
                 entityId,
                 category,
                 arg1,
@@ -420,7 +424,7 @@ internal sealed unsafe class ClientHookParserManager : IDisposable
         }
         finally
         {
-            mapEffectHook!.Original(packet);
+            mapEffectHook!.OriginalDisposeSafe(packet);
         }
     }
 
@@ -433,7 +437,7 @@ internal sealed unsafe class ClientHookParserManager : IDisposable
         GameObjectId sourceObject,
         bool refreshFlags)
     {
-        var result = statusSetHook!.Original(
+        var result = statusSetHook!.OriginalDisposeSafe(
             thisPtr,
             statusIndex,
             statusId,
@@ -491,7 +495,7 @@ internal sealed unsafe class ClientHookParserManager : IDisposable
         }
         finally
         {
-            statusRemoveHook!.Original(thisPtr, statusIndex, u2);
+            statusRemoveHook!.OriginalDisposeSafe(thisPtr, statusIndex, u2);
         }
     }
 

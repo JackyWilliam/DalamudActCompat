@@ -420,6 +420,39 @@ internal static class Day0ClientHookSmokeTests
                     FflogsCaptureGuard.ContainsNonOpcodeCaptureMarker(markedPath),
                     "Actively written non-opcode log file must be detected with shared read.");
             }
+
+            // The FFLogs page polls the newest log: the incremental scan reads only what was
+            // appended, carries a half-written line over to the next poll, and finds a marker
+            // that arrives later (also when it straddles the 64 KiB read buffer).
+            var growingPath = Path.Combine(tempDir, "growing.log");
+            using (var growing = new FileStream(growingPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+            {
+                void Append(string text)
+                {
+                    var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+                    growing.Write(bytes);
+                    growing.Flush();
+                }
+
+                long offset = 0;
+                var filler = "21|2026-12-25T10:00:01.000+08:00|" + new string('x', 200) + "|0000\n";
+                Append(string.Concat(Enumerable.Repeat(filler, 400)));
+                Require(!FflogsCaptureGuard.ContainsNonOpcodeCaptureMarkerSince(growingPath, ref offset) &&
+                        offset == growing.Length,
+                    $"A clean log must be scanned to its end (offset {offset}, length {growing.Length}).");
+                var half = markerLine[..20];
+                Append(half);
+                var beforeHalf = offset;
+                Require(!FflogsCaptureGuard.ContainsNonOpcodeCaptureMarkerSince(growingPath, ref offset) && offset == beforeHalf,
+                    "A half-written line must not move the scan offset.");
+                Append(markerLine[20..] + "\n");
+                Require(FflogsCaptureGuard.ContainsNonOpcodeCaptureMarkerSince(growingPath, ref offset),
+                    "A marker completed in a later write must be found by the incremental scan.");
+
+                long fresh = 0;
+                Require(FflogsCaptureGuard.ContainsNonOpcodeCaptureMarkerSince(growingPath, ref fresh),
+                    "A full scan of the same file must find the marker across read-buffer boundaries.");
+            }
         }
         finally
         {

@@ -32,6 +32,10 @@ public sealed class FflogsUploadService : IDisposable
     private FflogsLatestLog? latestLog;
     private Task? latestLogScan;
     private long latestLogScannedAt;
+    private readonly object markerScanLock = new();
+    private string? markerScanPath;
+    private long markerScanOffset;
+    private bool markerScanFound;
 
     // resolveEngine fetches the verified V8 runtime and reports download progress in percent.
     public FflogsUploadService(
@@ -215,7 +219,7 @@ public sealed class FflogsUploadService : IDisposable
                         .FirstOrDefault();
                     if (newest is not null)
                     {
-                        var hasNonOpcodeCapture = FflogsCaptureGuard.ContainsNonOpcodeCaptureMarker(newest.FullName);
+                        var hasNonOpcodeCapture = ScanNewestLogForMarker(newest.FullName);
                         found = new FflogsLatestLog(newest.Name, newest.LastWriteTime, hasNonOpcodeCapture);
                     }
                 }
@@ -230,6 +234,29 @@ public sealed class FflogsUploadService : IDisposable
                 }
             });
             return latestLog;
+        }
+    }
+
+    // The newest log is polled every few seconds while the FFLogs page is open and keeps growing
+    // all evening (hundreds of MB after a long night). Remember how far it was read and scan only
+    // the lines added since; a marker, once seen, stays, because the log is only appended to.
+    private bool ScanNewestLogForMarker(string path)
+    {
+        lock (markerScanLock)
+        {
+            if (!string.Equals(markerScanPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                markerScanPath = path;
+                markerScanOffset = 0;
+                markerScanFound = false;
+            }
+
+            if (!markerScanFound)
+            {
+                markerScanFound = FflogsCaptureGuard.ContainsNonOpcodeCaptureMarkerSince(path, ref markerScanOffset);
+            }
+
+            return markerScanFound;
         }
     }
 

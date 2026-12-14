@@ -751,7 +751,12 @@ public sealed partial class ControlCenterWindow : Window
             var parsing = configuration.EnableParsing;
             if (DactUi.ToggleRow(text.Get("启用解析", "Enable parsing"), ref parsing)) { configuration.EnableParsing = parsing; changed = true; }
             GameRegionSelector.DrawField(text, getGameRegionSelection(), setGameRegionMode);
-            ParserCaptureModeSelector.DrawField(text, configuration, GetParserCaptureStatus?.Invoke(), SetParserCaptureMode);
+            // Auto is right for everyone: verified builds keep the packet parser, patch day falls
+            // back to hooks. Forcing either side costs data (hooks synthesize fewer line types)
+            // or the parser itself, so the choice is shown only in debug mode, or while a
+            // non-Auto value is set so it can be switched back.
+            if (configuration.DebugMode || Day0ParserPolicy.Normalize(configuration.ParserCaptureMode) != ParserCaptureMode.Auto)
+                ParserCaptureModeSelector.DrawField(text, configuration, GetParserCaptureStatus?.Invoke(), SetParserCaptureMode);
             var simplifiedMode = configuration.SimplifiedModeEnabled;
             if (DactUi.ToggleRow(text.Get("精简模式", "Simplified mode"), ref simplifiedMode)) setSimplifiedMode(simplifiedMode);
             if (ImGui.IsItemHovered())

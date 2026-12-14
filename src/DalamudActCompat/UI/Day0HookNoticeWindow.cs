@@ -244,8 +244,8 @@ internal sealed class Day0HookNoticeWindow : Window
         DactUi.Divider();
         DactUi.Wrapped(
             text.Get(
-                "• 实时统计、伤害明细、Cactbot 报点、悬浮窗与触发器均可继续正常使用。",
-                "• Live meters, combat details, Cactbot callouts, overlays, and triggers continue working normally."));
+                "• 实时统计、伤害明细、悬浮窗，以及 Cactbot 和触发器的大部分报点可以继续使用；少数依赖客户端 Hook 合成不了的数据（部分机制和 OverlayPlugin 扩展事件）的报点可能不响。",
+                "• Live meters, combat details, overlays, and most Cactbot and trigger callouts keep working; a few that rely on data the client hooks cannot provide (some mechanics and OverlayPlugin extension events) may not fire."));
         DactUi.Wrapped(
             text.Get(
                 "• 为避免向 FFLogs 提交与原版抓包存在差异的日志，已自动封锁本次解析记录的 FFLogs 上传（含实时上传与历史单场上传）。待新版本 Opcode 更新后将自动切回原版抓包并恢复上传。",
