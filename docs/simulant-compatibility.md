@@ -1,6 +1,6 @@
 # Simulant（仿生石）兼容适配
 
-DACT 只提供用户自行导入的 Simulant 的运行时适配（0.4.3.0 起支持 v0.0.4.2，1.0.0.10 起增加 v0.1.0.0，现已增加 v0.4.0.0）。未安装时不显示入口、推荐或专属权限项；产品不下载、不捆绑 Simulant。
+DACT 只提供用户自行导入的 Simulant 的运行时适配（0.4.3.0 起支持 v0.0.4.2，1.0.0.10 起增加 v0.1.0.0，1.0.1.4 起增加 v0.4.0.0，现已增加 v0.5.0.0）。未安装时不显示入口、推荐或专属权限项；产品不下载、不捆绑 Simulant。
 
 ## 用户手动导入
 
@@ -113,6 +113,26 @@ DACT 按程序集版本（`0.4.0.0`）走独立适配分支，同时保留 `v0.0
 - Host 在仅启用 Simulant（未启用 Triggernometry）时也会挂载空的 `BeforeLogLineRead` 订阅，确保 `/e sim ...` 默语命令能通过 `OnLogLineRead` 到达 `SimCommandListener`。
 - 2026-11-27 本机游戏内实测（Debug 构建加载 `Simulant.dll` v0.4.0.0）：成功完成弹窗授权、预加载 `SimuMagic` ACL 垫片、保存配置至 DACT 的 `Config\Simulant.config.xml`、加载区域 1122 / 1238 并运行预设模拟（如 U7a P13 / P22），期间无 Simulant 报错或闪退。
 - `GenerateActLogs`（实验性模拟 ACT 日志）在离线冒烟中已验证按 `ParseMediator` 格式派发至 `FormActMain.OnLogLineRead`，尚未在游戏内实测开启该选项后的触发器联动。
+
+## v0.5.0.0（已适配，离线验证与本机游戏内实测通过）
+
+上游 v0.5.0.0（DLL 5,427,200 字节，SHA-256
+`F3F1691BDB2378CFD46D4A433FBFA95B6DB663EEDA449D1E45F76F4001512698`）沿用独立 `SimuMagic`、磁盘 EXE 扫描与 Lumina 读取架构，但将防火墙重构为统一的 `Simulant.Game.Patch` 抽象，新增 `SendZonePacketFuncPtr` / `SendZonePacketImmediateFuncPtr` 共用发包代码洞（4,496 字节，含技能请求采集队列），并在离线练习检查中通过 `System.Management`（WMI）检测 TCP 连接。
+
+DACT 按程序集版本（`0.5.0.0`）走独立 `Patch` 防火墙分支，同时保留 `v0.0.4.2`、`v0.1.0.0`、`v0.4.0.0` 的原有补丁；未核对的中间版本（`0.1.0.1`～`0.3.x`、`0.4.0.1`～`0.4.x`）与高于 `0.5.0.0` 的版本均在加载前拒绝并说明原因。
+
+| 位置 | v0.5.0.0 的做法 |
+| --- | --- |
+| `Simulant.Game.Patch.Enable` | 将代码洞分配（`AllocateMemory`）改为 `SimulantCompatibility.AllocateStandaloneSendHookMemory` 就近分配（`SimulantNearMemory.Allocate` 放宽至 64 KiB 并按 4 KiB 页向上对齐，以容纳 4,496 字节代码洞）；在写入 `_replacement` 前调用 `SimulantCompatibility.PrepareStandalonePatchEntry`，对 `FF 25` 跳转补丁（`OnSendPacketFuncPtr` / `SendZonePacketFuncPtr` / `SendZonePacketImmediateFuncPtr`）改为 5 字节 `E9` 近跳并同步截断 `OriginalBytes` 供 `RestoreEntry` 精确还原，其余补丁保持原样 |
+| `FirewallService.AppendSendTrampoline` | 改为 `SimulantCompatibility.AppendStandaloneSendTrampoline`：函数入口未被其他插件 Hook 时沿用上游磁盘预期字节与回跳；已被 Dalamud 等插件 Hook 时自动重定位原有跳转，保留原 Hook 链 |
+| `FirewallService.Enable` | 入口加入 `SimulantCompatibility.ValidateStandalonePatchSendHookEntries`，在写入任何 Hook 前校验发包入口形态与独立原生内存权限 |
+| `ZoneService.HasTcpConnection` | 上游依赖 .NET Framework 的 `System.Management` 查询 WMI（.NET 10 非内置）；改为 `SimulantCompatibility.HasTcpConnection`，直接调用 `iphlpapi.dll` 的 `GetExtendedTcpTable` 检查 IPv4/IPv6 连接 |
+| 其余补丁 | 沿用 v0.4.0.0：`costura64.simumagic.dll` ACL 垫片、`PluginHost.RefreshXivPlugin` / `ReadGameProcess` / `UpdateGameProcess` / `RetryGameConnection`、`GameInterop.Connect`、`PluginUpdater.RunAsync`、`PluginHost` 配置路径重定向、`ZoneService.TryEnterTerritory` 日志与 `XivNetworkLog.WriteLine` 桥接 |
+
+### 验证记录（v0.5.0.0）
+
+- 2026-12-13 离线验证：静态改写检查（13 项）、Host 冒烟（含 `SimuMagic` 垫片、配置重定向、权限门禁、`XivNetworkLog.WriteLine`、`ZoneService.HasTcpConnection` 与 4,496 字节近距代码洞分配）及 Package 冒烟全部通过。
+- 2026-12-13 本机游戏内实测（Debug 构建加载 `Simulant.dll` v0.5.0.0）：成功开启防火墙、加载区域 1238 与 1122 并持续运行模拟（与 Triggernometry / PostNamazu / PictoACT 联动），日志无 Simulant 异常或崩溃。
 
 ## 维护者验证
 

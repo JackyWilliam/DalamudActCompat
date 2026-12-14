@@ -10,7 +10,7 @@ public static partial class LegacyAssemblyRewriter
 {
     // The newest upstream build whose firewall, unload and start code the patches below were
     // written against (docs/simulant-compatibility.md).
-    internal static readonly Version LastAdaptedSimulantVersion = new(0, 4, 0, 0);
+    internal static readonly Version LastAdaptedSimulantVersion = new(0, 5, 0, 0);
 
     // v0.1.0.0 rebuilt the firewall around per-hook records, subscribes to process and zone
     // changes, updates itself and makes native calls through PostNamazu's call scheduler.
@@ -21,6 +21,12 @@ public static partial class LegacyAssemblyRewriter
     // v0.4.0.0 replaced PostNamazu / Triggernometry entity interop with its own mixed-mode
     // SimuMagic assembly, disk EXE scanning, Lumina game data, and direct FFXIV_ACT_Plugin polling.
     private static readonly Version FirstStandaloneSimulantVersion = new(0, 4, 0, 0);
+    private static readonly Version LastHookRecordStandaloneSimulantVersion = new(0, 4, 0, 0);
+
+    // v0.5.0.0 replaced HookState with Simulant.Game.Patch, added SendZonePacket /
+    // SendZonePacketImmediate hooks into the shared send cave, and uses System.Management in
+    // ZoneService.HasTcpConnection for offline practice checks.
+    private static readonly Version FirstPatchFirewallSimulantVersion = new(0, 5, 0, 0);
 
     public static Assembly LoadSimulant(string assemblyPath, AssemblyLoadContext loadContext)
     {
@@ -49,7 +55,9 @@ public static partial class LegacyAssemblyRewriter
         // and what works instead; nothing of it is loaded.
         if (definition.Name.Version > LastAdaptedSimulantVersion ||
             (definition.Name.Version > LastPostNamazuSimulantVersion &&
-             definition.Name.Version < FirstStandaloneSimulantVersion))
+             definition.Name.Version < FirstStandaloneSimulantVersion) ||
+            (definition.Name.Version > LastHookRecordStandaloneSimulantVersion &&
+             definition.Name.Version < FirstPatchFirewallSimulantVersion))
         {
             throw new NotSupportedException(GetUnsupportedSimulantMessage(definition.Name.Version));
         }
@@ -259,12 +267,23 @@ public static partial class LegacyAssemblyRewriter
 
         var firewall = module.GetType("Simulant.Core.Firewall.FirewallService")
                        ?? throw new TypeLoadException("Simulant.Core.Firewall.FirewallService");
-        var sendAddress = module.GetType("Simulant.Game.AddressStore")!
-            .Properties.Single(p => p.Name == "OnSendPacketFuncPtr").GetMethod;
-        PatchHookRecordFirewall(module, firewall, sendAddress, standalone: true);
+        var zone = module.GetType("Simulant.Core.Zone.ZoneService")
+                   ?? throw new TypeLoadException("Simulant.Core.Zone.ZoneService");
+        if (definition.Name.Version >= FirstPatchFirewallSimulantVersion)
+        {
+            PatchPatchFirewall(module, firewall);
+            ReplaceZoneTcpConnectionCheck(module, zone);
+        }
+        else
+        {
+            var sendAddress = module.GetType("Simulant.Game.AddressStore")!
+                .Properties.Single(p => p.Name == "OnSendPacketFuncPtr").GetMethod;
+            PatchHookRecordFirewall(module, firewall, sendAddress, standalone: true);
+        }
+
         DisableSimulantUpdater(module);
         RedirectSimulantConfiguration(module, host);
-        PatchZoneTraceLoad(module, module.GetType("Simulant.Core.Zone.ZoneService")!);
+        PatchZoneTraceLoad(module, zone);
 
         var networkLog = module.GetType("Simulant.ACT.XivNetworkLog")
                          ?? throw new TypeLoadException("Simulant.ACT.XivNetworkLog");
@@ -382,6 +401,81 @@ public static partial class LegacyAssemblyRewriter
             module.ImportReference(typeof(SimulantCompatibility).GetMethod(standalone
                 ? nameof(SimulantCompatibility.ValidateStandaloneSendHookEntry)
                 : nameof(SimulantCompatibility.ValidateSendHookEntry))!)));
+    }
+
+    // From v0.5.0.0: FirewallService manages hooks through Simulant.Game.Patch and shares one
+    // send cave across OnSendPacketFuncPtr, SendZonePacketFuncPtr, and SendZonePacketImmediateFuncPtr.
+    // Upstream still allocates the cave anywhere and writes 14/15-byte FF 25 jumps at each entry,
+    // which can overwrite an existing Dalamud hook's return point (+7/+10/+11). Allocate the cave
+    // near OnSendPacketFuncPtr, relocate any pre-existing jump in AppendSendTrampoline, and shorten
+    // jump-to-cave entry writes to 5-byte E9 near jumps while trimming OriginalBytes to match.
+    private static void PatchPatchFirewall(ModuleDefinition module, TypeDefinition firewall)
+    {
+        var patchType = module.GetType("Simulant.Game.Patch")
+                        ?? throw new TypeLoadException("Simulant.Game.Patch");
+        var patchEnable = patchType.Methods.Single(method => method.Name == "Enable" && method.Parameters.Count == 1);
+        var allocation = patchEnable.Body.Instructions.Single(instruction =>
+            instruction.Operand is MethodReference { Name: "AllocateMemory" });
+        allocation.OpCode = OpCodes.Call;
+        allocation.Operand = module.ImportReference(typeof(SimulantCompatibility).GetMethod(
+            nameof(SimulantCompatibility.AllocateStandaloneSendHookMemory))!);
+
+        var storeReplacement = patchEnable.Body.Instructions.Single(instruction =>
+            instruction.OpCode == OpCodes.Stfld &&
+            instruction.Operand is FieldReference { Name: "_replacement" });
+        var loadReplacement = storeReplacement.Previous;
+        if (loadReplacement?.OpCode != OpCodes.Ldloc_0 || loadReplacement.Previous?.OpCode != OpCodes.Ldarg_0)
+        {
+            throw new InvalidDataException("Unexpected Simulant Patch.Enable replacement layout.");
+        }
+
+        // Preserve loadReplacement.Previous (ldarg.0) in place so brfalse targets stay valid.
+        var patchEnableIl = patchEnable.Body.GetILProcessor();
+        loadReplacement.OpCode = OpCodes.Dup;
+        loadReplacement.Operand = null;
+        var loadOriginal = Instruction.Create(OpCodes.Ldloc_0);
+        var prepareCall = Instruction.Create(OpCodes.Call, module.ImportReference(typeof(SimulantCompatibility).GetMethod(
+            nameof(SimulantCompatibility.PrepareStandalonePatchEntry))!));
+        var dupPrepared = Instruction.Create(OpCodes.Dup);
+        var storePrepared = Instruction.Create(OpCodes.Stloc_0);
+        patchEnableIl.InsertAfter(loadReplacement, loadOriginal);
+        patchEnableIl.InsertAfter(loadOriginal, prepareCall);
+        patchEnableIl.InsertAfter(prepareCall, dupPrepared);
+        patchEnableIl.InsertAfter(dupPrepared, storePrepared);
+
+        var trampoline = firewall.Methods.Single(method =>
+            method.Name == "AppendSendTrampoline" && method.Parameters.Count == 4);
+        trampoline.Body = new Mono.Cecil.Cil.MethodBody(trampoline);
+        var trampolineIl = trampoline.Body.GetILProcessor();
+        trampolineIl.Emit(OpCodes.Ldarg_0);
+        trampolineIl.Emit(OpCodes.Ldarg_1);
+        trampolineIl.Emit(OpCodes.Ldarg_2);
+        trampolineIl.Emit(OpCodes.Ldarg_3);
+        trampolineIl.Emit(OpCodes.Call, module.ImportReference(typeof(SimulantCompatibility).GetMethod(
+            nameof(SimulantCompatibility.AppendStandaloneSendTrampoline))!));
+        trampolineIl.Emit(OpCodes.Ret);
+
+        var enable = firewall.Methods.Single(method => method.Name == "Enable" && method.Parameters.Count == 0);
+        enable.Body.GetILProcessor().InsertBefore(
+            enable.Body.Instructions[0],
+            Instruction.Create(OpCodes.Call, module.ImportReference(typeof(SimulantCompatibility).GetMethod(
+                nameof(SimulantCompatibility.ValidateStandalonePatchSendHookEntries))!)));
+    }
+
+    // v0.5.0.0's ZoneService.HasTcpConnection queries WMI via System.Management, which is not
+    // inbox on .NET 10. Route it through iphlpapi.dll GetExtendedTcpTable instead.
+    private static void ReplaceZoneTcpConnectionCheck(ModuleDefinition module, TypeDefinition zone)
+    {
+        var hasTcp = zone.Methods.Single(method =>
+            method.Name == "HasTcpConnection" &&
+            method.Parameters.Count == 1 &&
+            method.Parameters[0].ParameterType.FullName == "System.Int32");
+        hasTcp.Body = new Mono.Cecil.Cil.MethodBody(hasTcp);
+        var il = hasTcp.Body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Call, module.ImportReference(typeof(SimulantCompatibility).GetMethod(
+            nameof(SimulantCompatibility.HasTcpConnection))!));
+        il.Emit(OpCodes.Ret);
     }
 
     // Upstream requires PostNamazu 1.3.6.7, a version number no official release carries yet.
