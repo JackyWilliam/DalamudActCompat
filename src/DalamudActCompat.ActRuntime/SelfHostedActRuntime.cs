@@ -918,9 +918,29 @@ public sealed class SelfHostedActRuntime : IDisposable
     /// </summary>
     public event Action<DateTimeOffset, string, string>? ReplayLogLineForHost;
 
-    private static readonly AsyncLocal<ReplayDispatchScope?> ActiveReplayScope = new();
+    // Cactbot triggers fire inside the page some time after their line (delays, timelines),
+    // so overlay calls into PostNamazu stay refused for a while after the last replayed line.
+    private const long ReplayOverlayGuardMilliseconds = 30_000;
+    private long replayOverlayGuardUntil;
 
-    private sealed record ReplayDispatchScope(bool DispatchToExternalHosts);
+    private static readonly FieldInfo? BeforeLogLineReadHandlers = typeof(FormActMain).GetField(
+        nameof(FormActMain.BeforeLogLineRead), BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? OnLogLineReadHandlers = typeof(FormActMain).GetField(
+        nameof(FormActMain.OnLogLineRead), BindingFlags.Instance | BindingFlags.NonPublic);
+
+    // Both are field-like events in NotACT; if that ever changes, replay to overlays would
+    // silently send nothing, so the smoke tests check this.
+    internal static bool CanDispatchReplayToOverlayPlugin
+        => BeforeLogLineReadHandlers?.FieldType == typeof(LogLineEventDelegate) &&
+           OnLogLineReadHandlers?.FieldType == typeof(LogLineEventDelegate);
+
+    /// <summary>
+    /// True while a replay is feeding overlays, and for a grace period after it: overlay
+    /// requests that would act in the real game (PostNamazu waymarks, markers, chat) are
+    /// refused then, because they were triggered by an old fight.
+    /// </summary>
+    public bool IsReplayOverlayGuardActive
+        => Environment.TickCount64 < Volatile.Read(ref replayOverlayGuardUntil);
 
     public void DispatchReplayLogLine(
         DateTimeOffset detectedTime,
@@ -935,28 +955,113 @@ public sealed class SelfHostedActRuntime : IDisposable
 
         if (dispatchToOverlays && IsOverlayRunning)
         {
-            var previous = ActiveReplayScope.Value;
-            ActiveReplayScope.Value = new ReplayDispatchScope(dispatchToExternalHosts);
+            Volatile.Write(ref replayOverlayGuardUntil, Environment.TickCount64 + ReplayOverlayGuardMilliseconds);
             try
             {
-                // Dispatch through NotACT's ParseRawLogLine without writing to the live
-                // Network_*.log writer so OverlayPlugin / Cactbot receive live events cleanly.
-                ActGlobals.oFormActMain.ParseRawLogLine(false, detectedTime.LocalDateTime, rawLine);
+                DispatchReplayLineToOverlayPlugin(detectedTime, rawLine);
             }
             catch (Exception ex)
             {
                 log.Warning(ex, "Offline log replay failed to dispatch a line to OverlayPlugin.");
             }
-            finally
-            {
-                ActiveReplayScope.Value = previous;
-            }
-            return;
         }
 
         if (dispatchToExternalHosts)
         {
             ReplayLogLineForHost?.Invoke(detectedTime, rawLine, rawLine);
+        }
+    }
+
+    // FormActMain.ParseRawLogLine would append the old line to today's Network log and run it
+    // through FFXIV_ACT_Plugin and DACT's own handlers: a fake live encounter, history entry
+    // and FFLogs live upload, merged into a real pull. Only OverlayPlugin's own subscribers of
+    // the two log events get the line here, so Cactbot and the other overlays see it and
+    // nothing else does.
+    private static void DispatchReplayLineToOverlayPlugin(DateTimeOffset detectedTime, string rawLine)
+    {
+        var form = ActGlobals.oFormActMain;
+        var overlayAssembly = typeof(RainbowMage.OverlayPlugin.PluginMain).Assembly;
+        var time = detectedTime.LocalDateTime;
+        var before = new LogLineEventArgs(rawLine, ReplayDetectedType(rawLine), time, form.CurrentZone, form.InCombat, "Plugin");
+        InvokeOverlaySubscribers(BeforeLogLineReadHandlers, form, overlayAssembly, before);
+        var after = new LogLineEventArgs(before.logLine, before.detectedType, time, form.CurrentZone, form.InCombat, "Plugin");
+        InvokeOverlaySubscribers(OnLogLineReadHandlers, form, overlayAssembly, after);
+    }
+
+    // OverlayPlugin acts on a few line types beyond passing them to the pages: a director wipe
+    // or an in-combat line ends the live ACT encounter. Only zone and primary-player changes
+    // keep their type, so Cactbot loads the replayed duty and the right "me"; every other
+    // line goes out as type 0, which OverlayPlugin only forwards. RestoreLiveOverlayState puts
+    // the real zone and player back when the replay ends.
+    internal static int ReplayDetectedType(string rawLine)
+    {
+        var separator = rawLine.IndexOf('|');
+        return separator > 0 &&
+               int.TryParse(rawLine.AsSpan(0, separator), NumberStyles.None, CultureInfo.InvariantCulture, out var type) &&
+               type is 1 or 2 // 01 ChangeZone, 02 ChangePrimaryPlayer (OverlayPlugin's LogMessageType)
+            ? type
+            : 0;
+    }
+
+    private static void InvokeOverlaySubscribers(
+        FieldInfo? handlersField,
+        FormActMain form,
+        Assembly overlayAssembly,
+        LogLineEventArgs args)
+    {
+        if (handlersField?.GetValue(form) is not Delegate handlers)
+        {
+            return;
+        }
+
+        Exception? failure = null;
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            if (handler.Method.DeclaringType?.Assembly != overlayAssembly)
+            {
+                continue;
+            }
+
+            try
+            {
+                ((LogLineEventDelegate)handler)(false, args);
+            }
+            catch (Exception ex)
+            {
+                // One overlay source failing must not keep the line from the others.
+                failure ??= ex;
+            }
+        }
+
+        if (failure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    /// <summary>
+    /// After a replay has fed overlays, sends them the real zone and primary player again
+    /// (the replay may have switched both to the old log's).
+    /// </summary>
+    public void RestoreLiveOverlayState()
+    {
+        try
+        {
+            if (ActGlobals.oFormActMain?.OverlayPluginContainer is not RainbowMage.OverlayPlugin.TinyIoCContainer container)
+            {
+                return;
+            }
+
+            var registry = container.Resolve<RainbowMage.OverlayPlugin.Registry>();
+            var source = registry.EventSources.FirstOrDefault(item =>
+                item.GetType().FullName == "RainbowMage.OverlayPlugin.EventSources.FFXIVOptionalEventSource");
+            source?.GetType()
+                .GetMethod("CacheCurrentGameState", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.Invoke(source, null);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "Could not restore the live zone and player in overlays after a replay.");
         }
     }
 
@@ -2083,6 +2188,15 @@ public sealed class SelfHostedActRuntime : IDisposable
 
         externalPostNamazuEventSource.SetAction((action, payload) =>
         {
+            if (IsReplayOverlayGuardActive)
+            {
+                // Waymarks, markers and chat from a Cactbot trigger reacting to an old fight
+                // would land in the player's real party.
+                log.Warning($"PostNamazu action '{action}' from an overlay was refused during offline log replay.");
+                throw new InvalidOperationException(
+                    "PostNamazu actions from overlays are blocked while an offline log replay feeds them.");
+            }
+
             var dispatcher = Volatile.Read(ref externalPostNamazuDispatcher);
             if (dispatcher?.Invoke(action, payload) != true)
             {
@@ -2322,18 +2436,6 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     private void OnBeforeLogLineReadSerialized(bool isImport, LogLineEventArgs logInfo)
     {
-        if (ActiveReplayScope.Value is { } replay)
-        {
-            if (replay.DispatchToExternalHosts)
-            {
-                ReplayLogLineForHost?.Invoke(
-                    new DateTimeOffset(logInfo.detectedTime),
-                    logInfo.originalLogLine,
-                    logInfo.logLine);
-            }
-            return;
-        }
-
         RawLogLineReceived?.Invoke(
             new DateTimeOffset(logInfo.detectedTime),
             logInfo.originalLogLine,

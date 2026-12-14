@@ -2332,7 +2332,7 @@
   "Export summary": "戦績を出力",
   "Export summary to clipboard or game chat": "クリップボードまたはチャットへ出力",
   "Export summary to clipboard or game chat (Shift+Click to quick copy)": "クリップボード／チャットへ出力（Shift+クリックで即時コピー）",
-  "Exported single-pull log: {0}": "単戦ログを出力しました: {0}",
+  "Exported single-pull log: Exported\\{0}": "単戦ログを出力しました: Exported\\{0}",
   "Free Company (/fc) · Party summary": "FC (/fc) · パーティ要約",
   "Hist": "履歴",
   "History": "履歴",
@@ -2346,7 +2346,7 @@
   "Log": "切替",
   "Log import failed: {0}": "ログ読み込み失敗: {0}",
   "Log replay": "ログリプレイ",
-  "Never writes to active disk logs or live FFLogs state": "現在のリアルタイムログや FFLogs 状態には書き込みません",
+  "Replay never writes to the live log or reaches the live parser and FFLogs. While it runs, waymarks, target markers, chat and PostNamazu key presses from overlays and extensions are blocked.": "リプレイはライブログに書き込まず、ライブ解析や FFLogs にも届きません。再生中は、オーバーレイや拡張から送られるフィールドマーカー、ターゲットマーカー、チャット、PostNamazu のキー入力はブロックされます。",
   "No encounter data to export": "出力できる戦闘データがありません",
   "No player data": "プレイヤーデータなし",
   "No saved historical fights yet": "保存済みの履歴はありません",
@@ -2528,5 +2528,8 @@
   "EdgeTTS.Dalamud connected": "EdgeTTS.Dalamud接続済み",
   "EdgeTTS.Dalamud {0} connected": "EdgeTTS.Dalamud {0} 接続済み",
   "EdgeTTS.Dalamud disabled": "EdgeTTS.Dalamud無効",
-  "EdgeTTS.Dalamud not installed": "EdgeTTS.Dalamud未インストール"
+  "EdgeTTS.Dalamud not installed": "EdgeTTS.Dalamud未インストール",
+  "Triggers really react to every replayed line: speech and drawings run; PostNamazu waymarks, markers, chat and key presses are blocked; but Triggernometry's own key, mouse, window-message and launch-program actions still run for real. While this is on, a live pull always stops the replay.": "トリガーはリプレイの各行に実際に反応します。読み上げと描画はそのまま実行され、PostNamazu のフィールドマーカー、マーカー、チャット、キー入力はブロックされますが、Triggernometry 自身のキー入力・マウス・ウィンドウメッセージ・プログラム起動アクションは実際に実行されます。オンの間は、実際の戦闘が始まると必ずリプレイが停止します。",
+  "Turn on": "オンにする",
+  "DACT does not post combat numbers to party, alliance or FC chat. Use /dact export e for Echo, or copy the text from the meter's export menu.": "DACT は戦闘の数値をパーティ・アライアンス・FC チャットに送信しません。/dact export e でエコーに出すか、統計ウィンドウのエクスポートメニューからテキストをコピーしてください。"
 }

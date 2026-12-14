@@ -421,7 +421,7 @@ public sealed partial class ControlCenterWindow
                 ShowEncounterInMeter(encounter);
             }
         }
-        if (!string.IsNullOrWhiteSpace(logImportNotice) && ImGui.GetTime() < logImportNoticeUntil)
+        if (!string.IsNullOrWhiteSpace(logImportNotice) && Environment.TickCount64 < logImportNoticeUntil)
         {
             ImGui.SameLine(0, 10 * s);
             DactUi.Text(logImportNotice, DactTheme.Palette.Accent, DactFonts.Small);

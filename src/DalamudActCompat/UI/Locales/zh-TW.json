@@ -2332,7 +2332,7 @@
   "Export summary": "匯出戰績",
   "Export summary to clipboard or game chat": "匯出戰績到剪貼簿或遊戲聊天",
   "Export summary to clipboard or game chat (Shift+Click to quick copy)": "匯出戰績到剪貼簿或遊戲聊天（Shift+左鍵快速複製）",
-  "Exported single-pull log: {0}": "已匯出單場日誌：{0}",
+  "Exported single-pull log: Exported\\{0}": "已匯出單場日誌：Exported\\{0}",
   "Free Company (/fc) · Party summary": "部隊 (/fc) · 全隊摘要",
   "Hist": "歷史",
   "History": "歷史",
@@ -2346,7 +2346,7 @@
   "Log": "場次",
   "Log import failed: {0}": "日誌匯入失敗：{0}",
   "Log replay": "日誌回放",
-  "Never writes to active disk logs or live FFLogs state": "不會寫入目前即時日誌，也不會污染 FFLogs 即時資料",
+  "Replay never writes to the live log or reaches the live parser and FFLogs. While it runs, waymarks, target markers, chat and PostNamazu key presses from overlays and extensions are blocked.": "回放不會寫入目前的即時日誌，也不會進入即時解析和 FFLogs；回放期間懸浮視窗和擴充發出的標點、目標標記、喊話和郵差按鍵會被攔下。",
   "No encounter data to export": "目前沒有可匯出的戰鬥資料",
   "No player data": "暫無玩家資料",
   "No saved historical fights yet": "暫無已儲存的歷史戰鬥",
@@ -2528,5 +2528,8 @@
   "EdgeTTS.Dalamud connected": "EdgeTTS.Dalamud 已連線",
   "EdgeTTS.Dalamud {0} connected": "EdgeTTS.Dalamud {0} 已連線",
   "EdgeTTS.Dalamud disabled": "EdgeTTS.Dalamud 未啟用",
-  "EdgeTTS.Dalamud not installed": "未安裝 EdgeTTS.Dalamud"
+  "EdgeTTS.Dalamud not installed": "未安裝 EdgeTTS.Dalamud",
+  "Triggers really react to every replayed line: speech and drawings run; PostNamazu waymarks, markers, chat and key presses are blocked; but Triggernometry's own key, mouse, window-message and launch-program actions still run for real. While this is on, a live pull always stops the replay.": "觸發器會對回放的每一行真的做出反應：語音、畫圖照常；郵差的標點、標記、喊話、按鍵會被攔下；但 Triggernometry 自帶的「按鍵」「滑鼠」「視窗訊息」「啟動程式」動作仍會真的執行。開啟後，進真實戰鬥時一定會停止回放。",
+  "Turn on": "確認開啟",
+  "DACT does not post combat numbers to party, alliance or FC chat. Use /dact export e for Echo, or copy the text from the meter's export menu.": "DACT 不會把戰鬥數據發到小隊、團隊或部隊頻道。可以用 /dact export e 發到默語，或在統計視窗的匯出選單裡複製文字。"
 }

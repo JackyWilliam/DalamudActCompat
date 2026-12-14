@@ -306,9 +306,12 @@ public sealed class RoleSplitMeterWindow : Window
         var historyEnd = new Vector2((exportWidth > 0 ? exportStart.X : toggleStart.X) - 5, toggleEnd.Y);
         var historyStart = new Vector2(historyEnd.X - historyWidth, toggleStart.Y);
 
-        var toggleHovered = ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
-        var exportHovered = exportWidth > 0 && ImGui.IsMouseHoveringRect(exportStart, exportEnd);
-        var historyHovered = historyWidth > 0 && ImGui.IsMouseHoveringRect(historyStart, historyEnd);
+        // IsMouseHoveringRect ignores the window's no-input flag: with click-through on, a click
+        // meant for the game under the header must not open these menus or fold the meter.
+        var acceptsMouse = !(Profile.IsLocked && Profile.ClickThroughWhenLocked);
+        var toggleHovered = acceptsMouse && ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
+        var exportHovered = acceptsMouse && exportWidth > 0 && ImGui.IsMouseHoveringRect(exportStart, exportEnd);
+        var historyHovered = acceptsMouse && historyWidth > 0 && ImGui.IsMouseHoveringRect(historyStart, historyEnd);
         var title = group == RoleSplitGroup.Healer
             ? text.Get("治疗", "Healer")
             : text.Get("D / T", "D / T");

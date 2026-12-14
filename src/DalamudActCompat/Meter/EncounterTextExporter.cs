@@ -52,11 +52,10 @@ public static class EncounterTextExporter
             return false;
         }
 
-        return command.StartsWith("/e ", StringComparison.OrdinalIgnoreCase) ||
-               command.StartsWith("/p ", StringComparison.OrdinalIgnoreCase) ||
-               command.StartsWith("/a ", StringComparison.OrdinalIgnoreCase) ||
-               command.StartsWith("/fc ", StringComparison.OrdinalIgnoreCase) ||
-               command.StartsWith("/cwls1 ", StringComparison.OrdinalIgnoreCase);
+        // Echo only: it is visible to the player alone. Posting party members' numbers to
+        // party, alliance or FC chat is what Square Enix acts against, so DACT never sends it;
+        // players who want to share can copy the text and decide themselves.
+        return command.StartsWith("/e ", StringComparison.OrdinalIgnoreCase);
     }
 
     public static string Format(

@@ -190,6 +190,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly HashSet<uint> hostEntitySeenIdsBuffer = new(256);
     private IReadOnlyList<ActPlayerIdentity> playerIdentitySnapshot = [];
     private IReadOnlyList<ActPlayerIdentity> observedPlayerIdentitySnapshot = [];
+    // Environment.TickCount64 until which replay-blocked Host commands are refused.
+    private long replayHostGuardUntil;
     private ActPlayerPose? localPlayerPoseSnapshot;
     private HostPostNamazuHeading? pendingPostNamazuHeading;
     private CactbotOperationStatus cactbotOperationStatus = new(CactbotOperationState.Idle);
@@ -580,7 +582,8 @@ public sealed class Plugin : IDalamudPlugin
             actRuntime.DispatchReplayLogLine,
             snapshot => meterService.PinExternalEncounter(ActEncounterMapper.Map(snapshot), isReplay: true),
             meterService.ClearReplayEncounter,
-            id => dataManager.GetExcelSheet<Lumina.Excel.Sheets.Status>().GetRowOrDefault(id)?.Name.ToString());
+            id => dataManager.GetExcelSheet<Lumina.Excel.Sheets.Status>().GetRowOrDefault(id)?.Name.ToString(),
+            actRuntime.RestoreLiveOverlayState);
 
         text = new UiText(configuration);
         DactTheme.GameAssets = new GameSkinAssets(textureProvider, dataManager);
@@ -1061,6 +1064,7 @@ public sealed class Plugin : IDalamudPlugin
         CancelCloudRuntimeSession();
         independentHostStartupCancellation.Cancel();
         bundledPluginUpdateChecker.Dispose();
+        settingsWindow.CancelLogImport();
         logReplayController.Dispose();
         chatExportSender.Dispose();
         nativeAudioManager.Dispose();
@@ -5457,9 +5461,19 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
+        // Triggers fire on these lines with their delays, so the broker keeps refusing actions
+        // others can see for a while after the last replayed line (see HandleHostCommandAsync).
+        Volatile.Write(ref replayHostGuardUntil, Environment.TickCount64 + 30_000);
         hostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport: false);
         genericHostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport: false);
     }
+
+    // Host commands that reach other players or press keys in the game. While a replay feeds
+    // the Hosts, triggers reacting to an old fight must not run them in the real one; local
+    // speech and drawings stay allowed so the replay can still be checked.
+    private static bool IsReplayBlockedHostCommand(string command)
+        => command is "postnamazu.chat" or "postnamazu.mark" or "postnamazu.place" or
+            "postnamazu.preset" or "postnamazu.sendkey";
 
     private void SendEncounterSummaryToChat(
         Encounter encounter,
@@ -5499,14 +5513,14 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "p":
             case "party":
-                SendEncounterSummaryToChat(encounter, GameChatChannel.Party, EncounterExportPreset.PartySummary);
-                break;
             case "a":
             case "alliance":
-                SendEncounterSummaryToChat(encounter, GameChatChannel.Alliance, EncounterExportPreset.PartySummary);
-                break;
             case "fc":
-                SendEncounterSummaryToChat(encounter, GameChatChannel.FreeCompany, EncounterExportPreset.PartySummary);
+                // Only Echo is sent (see EncounterTextExporter.IsAllowedChatCommand); say so in
+                // the player's own echo instead of silently doing nothing.
+                services.ChatGui.Print(text.Get(
+                    "DACT 不会把战斗数据发到小队、团队或部队频道。可以用 /dact export e 发到默语，或在统计窗口的导出菜单里复制文字。",
+                    "DACT does not post combat numbers to party, alliance or FC chat. Use /dact export e for Echo, or copy the text from the meter's export menu."));
                 break;
             case "self":
                 ImGui.SetClipboardText(EncounterTextExporter.Format(
@@ -6138,6 +6152,20 @@ public sealed class Plugin : IDalamudPlugin
                     "DACT access is banned.");
                 return;
             }
+            if (Environment.TickCount64 < Volatile.Read(ref replayHostGuardUntil) &&
+                IsReplayBlockedHostCommand(invocation.Request.Command))
+            {
+                logger.Warning(
+                    $"ACT Host command broker refused plugin={invocation.Request.PluginId} " +
+                    $"action={invocation.Request.Command} during offline log replay.");
+                hostSupervisor.ReplyCommand(
+                    invocation.CorrelationId,
+                    false,
+                    "replay",
+                    "Blocked while an offline log replay feeds the ACT Host.");
+                return;
+            }
+
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
             string? resultDetail = null;

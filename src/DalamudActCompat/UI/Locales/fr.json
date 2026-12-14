@@ -2332,7 +2332,7 @@
   "Export summary": "Exporter le résumé",
   "Export summary to clipboard or game chat": "Exporter vers le presse-papiers ou le chat",
   "Export summary to clipboard or game chat (Shift+Click to quick copy)": "Exporter vers le presse-papiers ou le chat (Maj+Clic pour copie rapide)",
-  "Exported single-pull log: {0}": "Journal du pull exporté : {0}",
+  "Exported single-pull log: Exported\\{0}": "Journal du pull exporté : Exported\\{0}",
   "Free Company (/fc) · Party summary": "Compagnie libre (/fc) · Résumé du groupe",
   "Hist": "Hist.",
   "History": "Historique",
@@ -2346,7 +2346,7 @@
   "Log": "Combat",
   "Log import failed: {0}": "Échec de l'import du journal : {0}",
   "Log replay": "Relecture",
-  "Never writes to active disk logs or live FFLogs state": "N'écrit jamais dans les journaux actifs ni dans l'état FFLogs en direct",
+  "Replay never writes to the live log or reaches the live parser and FFLogs. While it runs, waymarks, target markers, chat and PostNamazu key presses from overlays and extensions are blocked.": "La relecture n'écrit jamais dans le journal en direct et n'atteint ni l'analyseur en direct ni FFLogs. Pendant qu'elle tourne, les marqueurs au sol, marqueurs de cible, messages et touches PostNamazu envoyés par les overlays et extensions sont bloqués.",
   "No encounter data to export": "Aucune donnée de combat à exporter",
   "No player data": "Aucune donnée joueur",
   "No saved historical fights yet": "Aucun combat enregistré",
@@ -2528,5 +2528,8 @@
   "EdgeTTS.Dalamud connected": "EdgeTTS.Dalamud connecté",
   "EdgeTTS.Dalamud {0} connected": "EdgeTTS.Dalamud {0} connecté",
   "EdgeTTS.Dalamud disabled": "EdgeTTS.Dalamud désactivé",
-  "EdgeTTS.Dalamud not installed": "EdgeTTS.Dalamud non installé"
+  "EdgeTTS.Dalamud not installed": "EdgeTTS.Dalamud non installé",
+  "Triggers really react to every replayed line: speech and drawings run; PostNamazu waymarks, markers, chat and key presses are blocked; but Triggernometry's own key, mouse, window-message and launch-program actions still run for real. While this is on, a live pull always stops the replay.": "Les déclencheurs réagissent réellement à chaque ligne relue : la synthèse vocale et les dessins s'exécutent ; les marqueurs au sol, marqueurs, messages et touches PostNamazu sont bloqués ; mais les actions de touche, de souris, de message de fenêtre et de lancement de programme propres à Triggernometry s'exécutent réellement. Tant que cette option est active, un vrai combat arrête toujours la relecture.",
+  "Turn on": "Activer",
+  "DACT does not post combat numbers to party, alliance or FC chat. Use /dact export e for Echo, or copy the text from the meter's export menu.": "DACT ne publie pas les chiffres de combat dans les canaux d'équipe, d'alliance ou de CL. Utilisez /dact export e pour l'écho, ou copiez le texte depuis le menu d'export des statistiques."
 }

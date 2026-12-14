@@ -64,20 +64,23 @@ internal static class LogReplayAndExportSmokeTests
             encounter,
             config.Meter,
             text,
-            GameChatChannel.Party,
+            GameChatChannel.Echo,
             preset: EncounterExportPreset.PartySummary,
             maxUtf8Bytes: 150);
         Check(chatLines.Count is >= 1 and <= EncounterTextExporter.MaximumChatLinesPerExport,
             $"Expected 1..{EncounterTextExporter.MaximumChatLinesPerExport} chat lines, got {chatLines.Count}.");
         foreach (var line in chatLines)
         {
-            Check(line.StartsWith("/p ", StringComparison.Ordinal), $"Unexpected chat prefix: {line}");
+            Check(line.StartsWith("/e ", StringComparison.Ordinal), $"Unexpected chat prefix: {line}");
             Check(EncounterTextExporter.IsAllowedChatCommand(line), $"Generated chat command failed whitelist check: {line}");
             Check(Encoding.UTF8.GetByteCount(line) <= 150, $"Chat command exceeded byte budget: {Encoding.UTF8.GetByteCount(line)}");
         }
 
         Check(!EncounterTextExporter.IsAllowedChatCommand("/shutdown now"), "Non-chat command must be rejected.");
-        Check(!EncounterTextExporter.IsAllowedChatCommand("/p hello\n/logout"), "Multiline injection must be rejected.");
+        Check(!EncounterTextExporter.IsAllowedChatCommand("/e hello\n/logout"), "Multiline injection must be rejected.");
+        // Combat numbers are never posted where other players read them.
+        foreach (var shared in new[] { "/p 1. PLD 10k", "/a 1. PLD 10k", "/fc 1. PLD 10k", "/cwls1 1. PLD 10k" })
+            Check(!EncounterTextExporter.IsAllowedChatCommand(shared), $"Export must not post to a shared channel: {shared}");
     }
 
     private static void VerifyMeterQuickHistorySwitching()
@@ -175,11 +178,13 @@ internal static class LogReplayAndExportSmokeTests
         var dispatched = new List<(DateTimeOffset Time, string Line, bool Overlay, bool Host)>();
         var previews = new List<ActEncounterSnapshot>();
         var clearedCount = 0;
+        var overlayDispatchEnded = 0;
 
         using var controller = new LogReplayController(
             (time, line, toOverlay, toHost) => dispatched.Add((time, line, toOverlay, toHost)),
             snapshot => previews.Add(snapshot),
-            () => clearedCount++);
+            () => clearedCount++,
+            onOverlayDispatchEnded: () => overlayDispatchEnded++);
 
         // Instant replay into overlays only (external hosts disabled).
         controller.Start(logPath, pull1, new LogReplayOptions(
@@ -197,6 +202,20 @@ internal static class LogReplayAndExportSmokeTests
         Check(dispatched.All(static item => item.Overlay && !item.Host),
             "Replay dispatch flags must match LogReplayOptions.");
         Check(previews.Count > 0, "Replay with UpdateLiveMeter=true should emit live meter preview snapshots.");
+        Check(overlayDispatchEnded == 1,
+            $"A replay that fed overlays must hand them the live zone and player back once (got {overlayDispatchEnded}).");
+
+        // Only zone and primary-player lines keep their type when replayed into OverlayPlugin;
+        // director wipes, combat state and the rest go out as plain lines, so OverlayPlugin
+        // cannot end the live ACT encounter on an old fight's wipe.
+        Check(SelfHostedActRuntime.ReplayDetectedType($"01|{BaseTime:O}|04D6|Futures Rewritten (Ultimate)|x") == 1 &&
+              SelfHostedActRuntime.ReplayDetectedType($"02|{BaseTime:O}|10000001|Alice|x") == 2,
+            "Replayed zone and primary-player lines must keep their type.");
+        Check(SelfHostedActRuntime.CanDispatchReplayToOverlayPlugin,
+            "Replay reaches OverlayPlugin through FormActMain's two log-event delegates; they must be readable.");
+        foreach (var plain in new[] { "00", "21", "33", "260", "261", "abc" })
+            Check(SelfHostedActRuntime.ReplayDetectedType($"{plain}|{BaseTime:O}|40000010|x") == 0,
+                $"Replayed line type {plain} must reach OverlayPlugin as a plain line.");
 
         // Verify timestamp rebasing produced recent timestamps rather than the synthetic log's timestamp.
         var lastLine = dispatched[^1].Line;

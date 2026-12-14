@@ -61,6 +61,7 @@ public sealed class LogReplayController : IDisposable
     private readonly Action<ActEncounterSnapshot>? onLivePreviewUpdated;
     private readonly Action? onReplayCleared;
     private readonly Func<uint, string?>? resolveStatusName;
+    private readonly Action? onOverlayDispatchEnded;
     private readonly object syncRoot = new();
 
     private CancellationTokenSource? activeCts;
@@ -77,12 +78,33 @@ public sealed class LogReplayController : IDisposable
         Action<DateTimeOffset, string, bool, bool> dispatchLine,
         Action<ActEncounterSnapshot>? onLivePreviewUpdated = null,
         Action? onReplayCleared = null,
-        Func<uint, string?>? resolveStatusName = null)
+        Func<uint, string?>? resolveStatusName = null,
+        Action? onOverlayDispatchEnded = null)
     {
         this.dispatchLine = dispatchLine ?? throw new ArgumentNullException(nameof(dispatchLine));
         this.onLivePreviewUpdated = onLivePreviewUpdated;
         this.onReplayCleared = onReplayCleared;
         this.resolveStatusName = resolveStatusName;
+        this.onOverlayDispatchEnded = onOverlayDispatchEnded;
+    }
+
+    // A replay that fed overlays may have switched their zone and player to the old log's;
+    // however it ends (finished, stopped, failed), they get the live ones back.
+    private void EndOverlayDispatch(LogReplayOptions options)
+    {
+        if (!options.DispatchToOverlays)
+        {
+            return;
+        }
+
+        try
+        {
+            onOverlayDispatchEnded?.Invoke();
+        }
+        catch
+        {
+            // Restoring is best effort; the next real zone change fixes the overlays anyway.
+        }
     }
 
     public LogReplayStatus Status
@@ -310,6 +332,10 @@ public sealed class LogReplayController : IDisposable
                 };
             }
         }
+        finally
+        {
+            EndOverlayDispatch(options);
+        }
     }
 
     private void RunReplayFromMemory(
@@ -343,6 +369,10 @@ public sealed class LogReplayController : IDisposable
                     ErrorMessage = ex.Message,
                 };
             }
+        }
+        finally
+        {
+            EndOverlayDispatch(options);
         }
     }
 
@@ -447,7 +477,9 @@ public sealed class LogReplayController : IDisposable
             {
                 lastMeterEmit = now;
                 var liveSnapshot = preview.BuildSnapshot(lineTime == default ? firstTimestamp : lineTime, isActive: i < fightLines.Count - 1);
-                if (liveSnapshot is not null)
+                // Stop clears the meter preview; a snapshot built just before it must not pin
+                // the replay back onto the meter afterwards.
+                if (liveSnapshot is not null && !cancellationToken.IsCancellationRequested)
                 {
                     onLivePreviewUpdated?.Invoke(liveSnapshot);
                 }

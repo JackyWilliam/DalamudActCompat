@@ -156,25 +156,7 @@ internal static class MeterQuickActions
                     onNotifyFeedback?.Invoke(text.Get("已发送到默语频道", "Sent to Echo chat"));
                 }
 
-                ImGui.Separator();
-                if (ImGui.MenuItem(text.Get("小队 (/p) · 全队摘要", "Party (/p) · Party summary")))
-                {
-                    onSendToChat(encounter, GameChatChannel.Party, EncounterExportPreset.PartySummary);
-                    onNotifyFeedback?.Invoke(text.Get("已发送到小队频道", "Sent to Party chat"));
-                }
-
-                if (ImGui.MenuItem(text.Get("团队 (/a) · 全队摘要", "Alliance (/a) · Party summary")))
-                {
-                    onSendToChat(encounter, GameChatChannel.Alliance, EncounterExportPreset.PartySummary);
-                    onNotifyFeedback?.Invoke(text.Get("已发送到团队频道", "Sent to Alliance chat"));
-                }
-
-                if (ImGui.MenuItem(text.Get("部队 (/fc) · 全队摘要", "Free Company (/fc) · Party summary")))
-                {
-                    onSendToChat(encounter, GameChatChannel.FreeCompany, EncounterExportPreset.PartySummary);
-                    onNotifyFeedback?.Invoke(text.Get("已发送到部队频道", "Sent to Free Company chat"));
-                }
-
+                // No party / alliance / FC entries: see EncounterTextExporter.IsAllowedChatCommand.
                 ImGui.EndMenu();
             }
         }

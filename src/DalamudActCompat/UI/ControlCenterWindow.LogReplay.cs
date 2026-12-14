@@ -22,11 +22,15 @@ public sealed partial class ControlCenterWindow
     private double logImportProgress;
     private string? logImportError;
     private string? logImportNotice;
-    private double logImportNoticeUntil;
+    // Environment.TickCount64 deadline: notices are also posted from import and export tasks,
+    // where ImGui.GetTime() must not be called.
+    private long logImportNoticeUntil;
 
     private double replaySpeed = 1.0;
     private bool replayToOverlays = true;
     private bool replayToExternalHosts;
+    // Set while the warning about Triggernometry acting for real waits for a confirmation.
+    private bool replayExternalHostsPending;
     private bool replayUpdateMeter = true;
     private bool replayStopOnLiveCombat = true;
     private bool replayRebaseTimestamps = true;
@@ -74,7 +78,7 @@ public sealed partial class ControlCenterWindow
             DactUi.Wrapped(text.Format($"日志导入失败：{logImportError}", $"Log import failed: {logImportError}"), DactUi.Danger, DactFonts.Small);
         }
 
-        if (!string.IsNullOrWhiteSpace(logImportNotice) && ImGui.GetTime() < logImportNoticeUntil)
+        if (!string.IsNullOrWhiteSpace(logImportNotice) && Environment.TickCount64 < logImportNoticeUntil)
         {
             DactUi.Wrapped(logImportNotice, palette.Accent, DactFonts.Small);
         }
@@ -347,7 +351,9 @@ public sealed partial class ControlCenterWindow
             null,
             DactUi.PillWidth(statusLabel, false),
             () => DactUi.Pill(statusLabel, statusTone, false));
-        DactUi.Hint(text.Get("不会写入当前实时日志，也不会污染 FFLogs 实时数据", "Never writes to active disk logs or live FFLogs state"));
+        DactUi.Hint(text.Get(
+            "回放不会写入当前实时日志，也不会进入实时解析和 FFLogs；回放期间悬浮窗和扩展发出的标点、目标标记、喊话和邮差按键会被拦下。",
+            "Replay never writes to the live log or reaches the live parser and FFLogs. While it runs, waymarks, target markers, chat and PostNamazu key presses from overlays and extensions are blocked."));
 
         // Primary transport buttons
         if (!playing)
@@ -367,7 +373,7 @@ public sealed partial class ControlCenterWindow
                         DispatchToExternalHosts: replayToExternalHosts,
                         UpdateLiveMeter: replayUpdateMeter,
                         RebaseTimestamps: replayRebaseTimestamps,
-                        StopOnLiveCombat: replayStopOnLiveCombat);
+                        StopOnLiveCombat: replayStopOnLiveCombat || replayToExternalHosts);
                     replay!.Start(session.FilePath, selected, options);
                 }
             }
@@ -431,7 +437,7 @@ public sealed partial class ControlCenterWindow
                     DispatchToExternalHosts: replayToExternalHosts,
                     UpdateLiveMeter: replayUpdateMeter,
                     RebaseTimestamps: replayRebaseTimestamps,
-                    StopOnLiveCombat: replayStopOnLiveCombat);
+                    StopOnLiveCombat: replayStopOnLiveCombat || replayToExternalHosts);
                 replay.Start(session.FilePath, selected, options, startOffset);
             }
         }
@@ -445,9 +451,47 @@ public sealed partial class ControlCenterWindow
         DactUi.InlineToggle(text.Get("推送到 Cactbot / 悬浮窗", "Dispatch to Cactbot / Overlays"), ref replayToOverlays);
         ImGui.SameLine(0, 14 * s);
         DactUi.InlineToggle(text.Get("同步动画更新统计窗", "Animate Combat Meter"), ref replayUpdateMeter);
-        DactUi.InlineToggle(text.Get("触发 Triggernometry 等外部扩展", "Trigger Triggernometry / external Hosts"), ref replayToExternalHosts);
+        // Triggers react to replayed lines for real. The broker blocks what others would see,
+        // but Triggernometry's own key, mouse, window-message and launch actions run inside the
+        // Host, so turning this on needs an explicit confirmation, and a live pull always stops
+        // the replay while it is on.
+        var wantsExternalHosts = replayToExternalHosts || replayExternalHostsPending;
+        if (DactUi.InlineToggle(text.Get("触发 Triggernometry 等外部扩展", "Trigger Triggernometry / external Hosts"), ref wantsExternalHosts))
+        {
+            if (wantsExternalHosts)
+            {
+                replayExternalHostsPending = true;
+            }
+            else
+            {
+                replayToExternalHosts = false;
+                replayExternalHostsPending = false;
+            }
+        }
         ImGui.SameLine(0, 14 * s);
-        DactUi.InlineToggle(text.Get("进真实战斗时自动停止", "Stop on live combat"), ref replayStopOnLiveCombat);
+        var stopOnLiveCombat = replayStopOnLiveCombat || replayToExternalHosts;
+        if (DactUi.InlineToggle(text.Get("进真实战斗时自动停止", "Stop on live combat"), ref stopOnLiveCombat) && !replayToExternalHosts)
+        {
+            replayStopOnLiveCombat = stopOnLiveCombat;
+        }
+
+        if (replayExternalHostsPending)
+        {
+            DactUi.Wrapped(text.Get(
+                "触发器会对回放的每一行真的做出反应：语音、画图照常；邮差的标点、标记、喊话、按键会被拦下；但 Triggernometry 自带的「按键」「鼠标」「窗口消息」「启动程序」动作仍会真的执行。开启后，进真实战斗时一定会停止回放。",
+                "Triggers really react to every replayed line: speech and drawings run; PostNamazu waymarks, markers, chat and key presses are blocked; but Triggernometry's own key, mouse, window-message and launch-program actions still run for real. While this is on, a live pull always stops the replay."),
+                DactUi.Danger, DactFonts.Small);
+            if (DactUi.Button(text.Get("确认开启", "Turn on") + "##replay-hosts-confirm", ButtonKind.Primary))
+            {
+                replayToExternalHosts = true;
+                replayExternalHostsPending = false;
+            }
+            ImGui.SameLine(0, 8 * s);
+            if (DactUi.Button(text.Get("取消", "Cancel") + "##replay-hosts-cancel", ButtonKind.Ghost))
+            {
+                replayExternalHostsPending = false;
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(status.ErrorMessage))
         {
@@ -541,18 +585,23 @@ public sealed partial class ControlCenterWindow
             safeTitle = safeTitle[..36];
         }
 
+        // Not in the combat-log folder itself: FFLogs live logging follows the newest *.log
+        // there and per-pull upload scans it, so an export written mid-raid would pull the
+        // live logger onto an old fight. Both only look at the top level of the folder.
+        var exportDir = Path.Combine(baseDir, "Exported");
         var destFile = Path.Combine(
-            baseDir,
+            exportDir,
             $"Trimmed_{mapped.StartTime.LocalDateTime:yyyyMMdd-HHmmss}_Pull{selected.Index}_{safeTitle}.log");
 
         _ = Task.Run(async () =>
         {
             try
             {
+                Directory.CreateDirectory(exportDir);
                 await NetworkLogImporter.ExportEncounterLogAsync(session.FilePath, selected, destFile).ConfigureAwait(false);
                 ShowImportNotice(text.Format(
-                    $"已导出单场日志：{Path.GetFileName(destFile)}",
-                    $"Exported single-pull log: {Path.GetFileName(destFile)}"));
+                    $"已导出单场日志：Exported\\{Path.GetFileName(destFile)}",
+                    $"Exported single-pull log: Exported\\{Path.GetFileName(destFile)}"));
             }
             catch (Exception ex)
             {
@@ -561,9 +610,13 @@ public sealed partial class ControlCenterWindow
         });
     }
 
+    // Plugin unload: an import still reading a large log must not keep running in the
+    // background after this load context is gone.
+    public void CancelLogImport() => logImportCts?.Cancel();
+
     private void ShowImportNotice(string message)
     {
         logImportNotice = message;
-        logImportNoticeUntil = ImGui.GetTime() + 4.0;
+        logImportNoticeUntil = Environment.TickCount64 + 4000;
     }
 }
