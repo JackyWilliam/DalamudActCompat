@@ -4,6 +4,7 @@ namespace DalamudActCompat.Parser;
 
 internal sealed class DutyEncounterFolderAccumulator
 {
+    internal const int DetailedPullLimit = 5;
     private readonly List<Encounter> pulls = [];
     private Guid folderId;
     private DateTimeOffset? startTime;
@@ -50,6 +51,19 @@ internal sealed class DutyEncounterFolderAccumulator
         else
         {
             pulls.Add(leaf);
+        }
+
+        // A pull's skill breakdown and death recap run to hundreds of rows (three times that
+        // in 24-player content), and the folder is rewritten to the history file after every
+        // pull. A long progression night would grow it to tens of MB, so only the most
+        // recent pulls keep their details; older ones keep their totals, which the history
+        // view already shows as "summary only".
+        for (var index = 0; index < pulls.Count - DetailedPullLimit; index++)
+        {
+            if (pulls[index].ActionSummaries.Count > 0 || pulls[index].DeathEvents.Count > 0)
+            {
+                pulls[index] = pulls[index] with { ActionSummaries = [], DeathEvents = [] };
+            }
         }
 
         return Build();

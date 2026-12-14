@@ -3,8 +3,8 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>DalamudActCompat</AssemblyName>
     <RootNamespace>DalamudActCompat</RootNamespace>
-    <Version>1.0.2.0</Version>
-    <AssemblyVersion>1.0.2.0</AssemblyVersion>
+    <Version>1.0.2.2</Version>
+    <AssemblyVersion>1.0.2.2</AssemblyVersion>
     <Name>DACT</Name>
     <Author>raynording</Author>
     <Punchline>In-game ACT-compatible parsing platform foundation.</Punchline>
@@ -47,6 +47,7 @@
     <Content Include="../../vendor/ThirdParty/ACTLogsUploader-LICENSE.txt" Link="LICENSES/ACTLogsUploader-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../vendor/ThirdParty/dotnet-MIT.txt" Link="LICENSES/dotnet-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../vendor/ThirdParty/xivanalysis-LICENSE.txt" Link="LICENSES/xivanalysis-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../vendor/ThirdParty/EdgeTTS-LICENSE.txt" Link="LICENSES/EdgeTTS-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../vendor/BundledActPlugins/**/*"
              Link="BundledActPlugins/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />

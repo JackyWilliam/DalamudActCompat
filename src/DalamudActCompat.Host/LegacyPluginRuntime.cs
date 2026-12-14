@@ -12,6 +12,9 @@ namespace DalamudActCompat.Host;
 
 internal sealed class LegacyPluginRuntime : IDisposable
 {
+    // The plugin side kills the Host three seconds after Shutdown
+    // (CompatibilityHostProcess.GracefulExitWindow); leave the rest of teardown a second.
+    private static readonly TimeSpan ConfigurationSaveTimeout = TimeSpan.FromSeconds(2);
     private static int windowsFormsExceptionHandlingConfigured;
     private readonly string pluginRoot;
     private readonly string configRoot;
@@ -424,6 +427,12 @@ internal sealed class LegacyPluginRuntime : IDisposable
         }
 
         disposed = true;
+        // Before anything is torn down, while every plugin still runs normally.
+        foreach (var plugin in PluginSnapshot)
+        {
+            plugin.SaveConfigurationBeforeShutdown(ConfigurationSaveTimeout);
+        }
+
         diagnosticTimer?.Dispose();
         diagnosticTimer = null;
         HostPluginBridge.ConfigureTtsWriter(null);
@@ -1461,6 +1470,66 @@ internal sealed class LegacyPluginHandle : IDisposable
                 "Instance",
                 BindingFlags.Instance | BindingFlags.NonPublic)
             ?.GetValue(instance);
+
+    // Triggernometry writes its configuration file, persistent variables included (trigger
+    // packs such as 宝宝椅 keep their settings there), only on its autosave timer and as the last
+    // step of DeInitPlugin, after it has stopped its event thread (up to 5 s) and its overlays.
+    // Dispose below waits 250 ms for DeInit and the Host then exits, so with a real-sized
+    // configuration that save never finished and every unload or Host restart dropped the
+    // settings changed since the last autosave. Save first, on the plugin's own UI thread like
+    // its autosave does.
+    public void SaveConfigurationBeforeShutdown(TimeSpan timeout)
+    {
+        if (Id != "triggernometry" || disposed || configurationForm.IsDisposed || !configurationForm.IsHandleCreated)
+        {
+            return;
+        }
+
+        var realPlugin = GetTriggernometryInstance();
+        var realType = realPlugin?.GetType();
+        var save = realType?.GetMethod(
+            "SaveCurrentConfig",
+            BindingFlags.Instance | BindingFlags.Public,
+            binder: null,
+            types: Type.EmptyTypes,
+            modifiers: null);
+        // DeInit skips its save while configBroken is set, so that a file which failed to load
+        // is not overwritten with an empty configuration. Without the flag, do not save either.
+        var configBroken = realType?.GetField("configBroken", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (realPlugin is null || save is null || configBroken?.FieldType != typeof(bool))
+        {
+            Console.Error.WriteLine(
+                "Triggernometry configuration was not saved before shutdown: SaveCurrentConfig or configBroken was not found.");
+            return;
+        }
+
+        try
+        {
+            var pending = configurationForm.BeginInvoke((Action)(() =>
+            {
+                try
+                {
+                    if (configBroken.GetValue(realPlugin) is false)
+                    {
+                        save.Invoke(realPlugin, null);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"Triggernometry configuration save before shutdown failed: {ex}");
+                }
+            }));
+            if (!pending.AsyncWaitHandle.WaitOne(timeout))
+            {
+                Console.Error.WriteLine(
+                    $"Triggernometry configuration save before shutdown did not finish within {timeout.TotalSeconds:0.#} s.");
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            Console.Error.WriteLine($"Triggernometry configuration save before shutdown could not be queued: {ex.Message}");
+        }
+    }
 
     public void Dispose()
     {

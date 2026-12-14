@@ -21,8 +21,10 @@ internal sealed class EncounterDetailTracker
     private readonly Func<string, string, bool>? includeCombatEvent;
     private readonly Func<uint, string?>? resolveStatusName;
     private readonly Dictionary<string, string> ownerIdsByActorId = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> actorNamesById = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ActPlayerIdentity> trackedByActorId = new(StringComparer.OrdinalIgnoreCase);
+    // The observed-player list is a snapshot replaced only when it changes, so the same
+    // reference means there is nothing new to register (see UpdateTrackedIdentitiesUnsafe).
+    private IReadOnlyList<ActPlayerIdentity>? lastRegisteredIdentities;
     private readonly Dictionary<string, ActPlayerIdentity> trackedByName = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<BufferedRawLine> preEncounterRawLines = [];
 
@@ -62,6 +64,11 @@ internal sealed class EncounterDetailTracker
         lock (syncRoot)
         {
             ClearEncounterDataUnsafe();
+            // Start each fight from the players around now; otherwise every player seen
+            // since the parser started (a city full of them) stays registered all session.
+            trackedByActorId.Clear();
+            trackedByName.Clear();
+            lastRegisteredIdentities = null;
             UpdateTrackedIdentitiesUnsafe(identities);
             encounterActive = true;
             foreach (var buffered in preEncounterRawLines)
@@ -91,9 +98,9 @@ internal sealed class EncounterDetailTracker
             ClearEncounterDataUnsafe();
             preEncounterRawLines.Clear();
             ownerIdsByActorId.Clear();
-            actorNamesById.Clear();
             trackedByActorId.Clear();
             trackedByName.Clear();
+            lastRegisteredIdentities = null;
             encounterActive = false;
         }
     }
@@ -109,7 +116,9 @@ internal sealed class EncounterDetailTracker
         }
 
         var fields = rawLine.TrimEnd('\r', '\n').Split('|');
-        if (fields.Length < 2)
+        // Every parsed line passes through here; only these types carry anything the details
+        // use, and the rest must not pay for the lock and the identity refresh.
+        if (fields.Length < 2 || fields[0] is not ("03" or "21" or "22" or "24" or "25" or "37"))
         {
             return;
         }
@@ -515,10 +524,6 @@ internal sealed class EncounterDetailTracker
         }
 
         var actorId = NormalizeActorId(fields[2]);
-        if (!string.IsNullOrWhiteSpace(fields[3]))
-        {
-            actorNamesById[actorId] = fields[3].Trim();
-        }
         if (IsActorId(fields[6]))
         {
             ownerIdsByActorId[actorId] = NormalizeActorId(fields[6]);
@@ -1004,6 +1009,12 @@ internal sealed class EncounterDetailTracker
 
     private void UpdateTrackedIdentitiesUnsafe(IReadOnlyList<ActPlayerIdentity> identities)
     {
+        if (ReferenceEquals(identities, lastRegisteredIdentities))
+        {
+            return;
+        }
+
+        lastRegisteredIdentities = identities;
         foreach (var identity in identities)
         {
             RegisterTrackedIdentityUnsafe(identity);

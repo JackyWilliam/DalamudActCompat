@@ -16,6 +16,7 @@ using System.Text.Json.Serialization;
 using System.Windows.Forms;
 using Newtonsoft.Json.Linq;
 using DalamudActCompat.ActRuntime.Parity;
+using DalamudActCompat.Protocol;
 
 namespace DalamudActCompat.ActRuntime;
 
@@ -76,6 +77,8 @@ public sealed class SelfHostedActRuntime : IDisposable
     private readonly Func<bool> parityDiagnosticsEnabled;
     private readonly Func<ParserScope> getParserScope;
     private readonly Func<EncounterResetOptions> getEncounterResetOptions;
+    private readonly Func<ParserCaptureMode> getParserCaptureMode;
+    private readonly Func<GameUiFusionSettings> getGameUiFusionSettings;
     private readonly EncounterResetTimer statisticsResetTimer = new();
     private readonly StatisticsEncounterSegments statisticsSegments = new();
     private readonly object statisticsLifecycleLock = new();
@@ -113,11 +116,14 @@ public sealed class SelfHostedActRuntime : IDisposable
     private IINACT.FfxivActPluginWrapper? parser;
     private ActPluginData? parserPluginData;
     private IINACT.Network.ZoneDownHookManager? zoneDownHookManager;
+    private volatile ClientHookParserManager? clientHookParserManager;
+    private volatile ParserCaptureStatus captureStatus = ParserCaptureStatus.Inactive();
+    private long lastUnverifiedMarkerLocalDateTicks;
     private RainbowMage.OverlayPlugin.PluginMain? overlay;
-    private HtmlOverlayForm? cactbotOverlay;
+    private volatile IHtmlOverlayHost? cactbotOverlay;
     private volatile bool htmlOverlaysSuppressed;
-    private HtmlOverlayForm? cactbotSettings;
-    private readonly ConcurrentDictionary<string, HtmlOverlayForm> htmlOverlays =
+    private volatile IHtmlOverlayHost? cactbotSettings;
+    private readonly ConcurrentDictionary<string, IHtmlOverlayHost> htmlOverlays =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, OverlayConnectionAttempt>
         overlayConnectionAttempts = new(StringComparer.OrdinalIgnoreCase);
@@ -130,10 +136,12 @@ public sealed class SelfHostedActRuntime : IDisposable
     private FileStream? webViewSessionLock;
     private HttpClient? httpClient;
     private Func<string, bool>? externalTtsDispatcher;
+    private Func<string, int, bool>? externalSoundDispatcher;
     private Func<string, string, bool>? externalPostNamazuDispatcher;
     private PostNamazuEventSource? externalPostNamazuEventSource;
     private RainbowMage.OverlayPlugin.EventSources.CactbotEventSource? cactbotEventSource;
     private System.Threading.Timer? radarOptionsReloadTimer;
+    private string? lastRaidbossOptionsJson;
     private bool actGlobalsInitialized;
     private EncounterData? activeEncounter;
     private Guid activeEncounterId;
@@ -203,9 +211,13 @@ public sealed class SelfHostedActRuntime : IDisposable
         Func<ParserScope>? getParserScope = null,
         Func<IReadOnlyList<ActPlayerIdentity>>? observedPlayerIdentities = null,
         Func<EncounterResetOptions>? getEncounterResetOptions = null,
-        Func<uint?, string, string>? localizeZoneName = null)
+        Func<uint?, string, string>? localizeZoneName = null,
+        Func<ParserCaptureMode>? getParserCaptureMode = null,
+        Func<GameUiFusionSettings>? getGameUiFusionSettings = null)
     {
         this.localizeZoneName = localizeZoneName;
+        this.getParserCaptureMode = getParserCaptureMode ?? (() => ParserCaptureMode.Auto);
+        this.getGameUiFusionSettings = getGameUiFusionSettings ?? (() => new GameUiFusionSettings());
         this.pluginInterface = pluginInterface;
         this.log = log;
         this.dataManager = dataManager;
@@ -283,6 +295,18 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     public bool IsParserRunning => parser is not null;
 
+    public ParserCaptureStatus CaptureStatus
+    {
+        get
+        {
+            var current = captureStatus;
+            var lines = clientHookParserManager?.SynthesizedLineCount ?? 0;
+            return current.SynthesizedLineCount == lines
+                ? current
+                : current with { SynthesizedLineCount = lines };
+        }
+    }
+
     public bool IsOverlayRunning => overlay is not null;
 
     // Null while OverlayPlugin is not running: its config is only loaded with it.
@@ -311,17 +335,116 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     public void ConfigureExternalPluginBridges(
         Func<string, bool> ttsDispatcher,
-        Func<string, string, bool> postNamazuDispatcher)
+        Func<string, string, bool> postNamazuDispatcher,
+        Func<string, int, bool>? soundDispatcher = null)
     {
         ArgumentNullException.ThrowIfNull(ttsDispatcher);
         ArgumentNullException.ThrowIfNull(postNamazuDispatcher);
         Volatile.Write(ref externalTtsDispatcher, ttsDispatcher);
         Volatile.Write(ref externalPostNamazuDispatcher, postNamazuDispatcher);
+        Volatile.Write(ref externalSoundDispatcher, soundDispatcher);
     }
 
     public bool HasVisibleEditingOverlay
         => cactbotOverlay?.IsVisibleEditing == true ||
            htmlOverlays.Values.Any(static window => window.IsVisibleEditing);
+
+    public bool HasVisibleLegacyEditingOverlay
+        => (cactbotOverlay is { IsNativeInGame: false, IsVisibleEditing: true }) ||
+           htmlOverlays.Values.Any(static window => !window.IsNativeInGame && window.IsVisibleEditing);
+
+    public OverlayRenderMode ActiveOverlayRenderMode
+        => getGameUiFusionSettings().RenderMode;
+
+    public IReadOnlyList<IHtmlOverlayHost> GetActiveNativeOverlays()
+    {
+        var result = new List<IHtmlOverlayHost>();
+        var cactbot = cactbotOverlay;
+        if (cactbot is { IsNativeInGame: true, IsShown: true })
+        {
+            result.Add(cactbot);
+        }
+
+        foreach (var (_, window) in htmlOverlays)
+        {
+            if (window.IsNativeInGame && window.IsShown)
+            {
+                result.Add(window);
+            }
+        }
+
+        var settingsHost = cactbotSettings;
+        if (settingsHost is { IsNativeInGame: true, IsShown: true })
+        {
+            result.Add(settingsHost);
+        }
+
+        return result;
+    }
+
+    public void ApplyGameUiFusionSettings()
+    {
+        var fusion = getGameUiFusionSettings();
+        ApplyCapturePolicy(cactbotOverlay, fusion);
+        ApplyCapturePolicy(cactbotSettings, fusion);
+        foreach (var (_, window) in htmlOverlays)
+        {
+            ApplyCapturePolicy(window, fusion);
+        }
+    }
+
+    private static void ApplyCapturePolicy(IHtmlOverlayHost? host, GameUiFusionSettings fusion)
+    {
+        if (host is null || !host.IsNativeInGame)
+        {
+            return;
+        }
+
+        // When Native ImGui Cactbot Raidboss is enabled, the headless WebView2 runs JS logic only
+        // and skips visual screencast frames completely for zero capture overhead.
+        var captureVisuals = !(fusion.NativeCactbotRaidboss && host.IsCactbotRaidboss && host.IsOverlayMode);
+        host.SetCapturePolicy(captureVisuals, fusion.OffscreenOverlayTargetFps);
+    }
+
+    private IHtmlOverlayHost CreateOverlayHost(
+        Uri pageUri,
+        string userDataDirectory,
+        string loaderPath,
+        string title,
+        bool overlayMode,
+        HtmlOverlayWindowSettings? settings,
+        Size clientSize,
+        Action<Uri>? webSocketConnected = null)
+    {
+        var fusion = getGameUiFusionSettings();
+        IHtmlOverlayHost host = fusion.RenderMode == OverlayRenderMode.NativeInGame
+            ? new OffscreenHtmlOverlayHost(
+                pageUri,
+                userDataDirectory,
+                loaderPath,
+                title,
+                overlayMode,
+                settings,
+                clientSize,
+                debugMode(),
+                log,
+                NotifyOverlayBrowserFailure,
+                webSocketConnected)
+            : new HtmlOverlayForm(
+                pageUri,
+                userDataDirectory,
+                loaderPath,
+                title,
+                overlayMode,
+                settings,
+                clientSize,
+                debugMode(),
+                log,
+                NotifyOverlayBrowserFailure,
+                webSocketConnected);
+        ApplyCapturePolicy(host, fusion);
+        return host;
+    }
 
     public void SetHtmlOverlaysSuppressed(bool suppressed)
     {
@@ -344,8 +467,61 @@ public sealed class SelfHostedActRuntime : IDisposable
             return false;
         }
 
+        lastRaidbossOptionsJson = CaptureRaidbossOptionsJson();
         cactbotSettings.Show();
         return true;
+    }
+
+    private string? CaptureRaidbossOptionsJson()
+    {
+        try
+        {
+            var data = cactbotEventSource?.Config?.OverlayData;
+            if (data is not null && data.TryGetValue("options", out var options))
+            {
+                return options?["raidboss"]?.ToString(Newtonsoft.Json.Formatting.None);
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    private void OnCactbotSettingsClosed()
+    {
+        var next = CaptureRaidbossOptionsJson();
+        if (string.Equals(lastRaidbossOptionsJson, next, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        lastRaidbossOptionsJson = next;
+        ReloadOpenCactbotRaidbossOverlays();
+    }
+
+    private void ReloadOpenCactbotRaidbossOverlays()
+    {
+        var reloaded = false;
+        var cactbot = cactbotOverlay;
+        if (cactbot is { IsShown: true } && cactbot.Reload())
+        {
+            reloaded = true;
+        }
+
+        foreach (var splitName in new[] { CactbotAlertsOverlayName, CactbotTimelineOverlayName })
+        {
+            if (htmlOverlays.TryGetValue(splitName, out var splitWindow) && splitWindow.IsShown && splitWindow.Reload())
+            {
+                reloaded = true;
+            }
+        }
+
+        if (reloaded)
+        {
+            log.Information("Reloaded active Cactbot Raidboss overlay(s) after Cactbot Settings changed.");
+        }
     }
 
     public bool DispatchTts(string text)
@@ -529,7 +705,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         if (!htmlOverlays.TryGetValue(windowName, out var window))
         {
             created = true;
-            window = new HtmlOverlayForm(
+            window = CreateOverlayHost(
                 pageUri,
                 userDataDirectory,
                 Path.Combine(
@@ -539,9 +715,6 @@ public sealed class SelfHostedActRuntime : IDisposable
                 true,
                 settings,
                 clientSize,
-                debugMode(),
-                log,
-                NotifyOverlayBrowserFailure,
                 customOverlay
                     ? uri => OnCustomOverlayWebSocketConnected(windowName, uri)
                     : null);
@@ -642,7 +815,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
 
         var settings = getOverlayWindowSettings(name);
-        HtmlOverlayForm? window;
+        IHtmlOverlayHost? window;
         if (string.Equals(name, CactbotOverlayName, StringComparison.OrdinalIgnoreCase))
         {
             window = cactbotOverlay;
@@ -793,6 +966,8 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     public event Action<string, long, byte[]>? NetworkSent;
 
+    public event Action<ParserCaptureStatus>? CaptureStatusChanged;
+
     public void SetNetworkSentCaptureEnabled(bool enabled)
     {
         lock (networkCaptureSync)
@@ -851,8 +1026,25 @@ public sealed class SelfHostedActRuntime : IDisposable
             var dispatcher = Volatile.Read(ref externalTtsDispatcher);
             if (dispatcher?.Invoke(text) != true)
             {
-                log.Warning("External ACT Host rejected a game-side TTS request.");
+                log.Warning("Audio/TTS dispatcher rejected a game-side TTS request.");
             }
+        };
+        ActGlobals.oFormActMain.PlaySoundMethod = (fileName, volume) =>
+        {
+            var dispatcher = Volatile.Read(ref externalSoundDispatcher);
+            if (dispatcher is not null)
+            {
+                if (!dispatcher(fileName, volume))
+                {
+                    // The WASAPI player only takes existing local files; URLs and file:/// paths
+                    // that SoundPlayer used to play still go through it.
+                    log.Warning($"Native audio router could not play sound '{fileName}'; using SoundPlayer.");
+                    ActGlobals.oFormActMain.PlaySound(fileName);
+                }
+                return;
+            }
+
+            ActGlobals.oFormActMain.PlaySound(fileName);
         };
         ActGlobals.oFormActMain.AfterCombatAction += OnAfterCombatAction;
         ActGlobals.oFormActMain.AfterCombatEnd += OnAfterCombatEnd;
@@ -895,9 +1087,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                 chineseRegion);
             // Keep the native hook disabled until every parser dependency has loaded.
             // A failed or stalled wrapper construction must not leave a half-started hook.
-            zoneDownHookManager = new IINACT.Network.ZoneDownHookManager(
-                notificationManager,
-                gameInteropProvider);
+            StartCaptureBackend(chineseRegion);
             // IINACT registers its formatter in the wrapper constructor. Subscribe after it
             // so the external ACT Host receives both the raw pipe line and ACT's legacy line.
             ActGlobals.oFormActMain.BeforeLogLineRead += OnBeforeLogLineRead;
@@ -924,10 +1114,15 @@ public sealed class SelfHostedActRuntime : IDisposable
             }
             RemovePluginData(parserPluginData);
             parserPluginData = null;
-            parser?.Dispose();
-            parser = null;
+            // Dispose hooks before disposing FFXIV_ACT_Plugin so live game-thread detours
+            // never call into a disposed plugin instance.
+            clientHookParserManager?.Dispose();
+            clientHookParserManager = null;
             zoneDownHookManager?.Dispose();
             zoneDownHookManager = null;
+            parser?.Dispose();
+            parser = null;
+            UpdateCaptureStatus(ParserCaptureStatus.Inactive(Day0ParserPolicy.Normalize(getParserCaptureMode())));
             ActGlobals.Dispose();
             actGlobalsInitialized = false;
             throw;
@@ -979,6 +1174,7 @@ public sealed class SelfHostedActRuntime : IDisposable
             overlay.InitPlugin(pluginInterface.ConfigDirectory.FullName);
             RegisterCactbotRadarReload(container);
             RegisterExternalPostNamazuAdapter(container);
+            RegisterNativeSoundAdapter(container);
             var server = container.Resolve<RainbowMage.OverlayPlugin.WebSocket.ServerController>();
             if (!server.Running)
             {
@@ -1036,7 +1232,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         900,
                         320,
                         true));
-                cactbotOverlay = new HtmlOverlayForm(
+                cactbotOverlay = CreateOverlayHost(
                     BuildOverlayUri(new Uri(raidbossHtml), "OVERLAY_WS", webSocketUri),
                     Path.Combine(pluginInterface.ConfigDirectory.FullName, "webview2"),
                     Path.Combine(
@@ -1045,10 +1241,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                     "Cactbot Raidboss",
                     true,
                     getOverlayWindowSettings(CactbotOverlayName),
-                    new Size(900, 320),
-                    debugMode(),
-                    log,
-                    NotifyOverlayBrowserFailure);
+                    new Size(900, 320));
 
                 var configHtml = Path.Combine(
                     pluginInterface.ConfigDirectory.FullName,
@@ -1058,7 +1251,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                     "config.html");
                 if (File.Exists(configHtml))
                 {
-                    cactbotSettings = new HtmlOverlayForm(
+                    cactbotSettings = CreateOverlayHost(
                         BuildOverlayUri(new Uri(configHtml), "OVERLAY_WS", webSocketUri),
                         Path.Combine(pluginInterface.ConfigDirectory.FullName, "webview2"),
                         Path.Combine(
@@ -1067,10 +1260,11 @@ public sealed class SelfHostedActRuntime : IDisposable
                         "Cactbot Settings",
                         false,
                         null,
-                        new Size(1100, 760),
-                        debugMode(),
-                        log,
-                        NotifyOverlayBrowserFailure);
+                        new Size(1100, 760));
+                    if (cactbotSettings is OffscreenHtmlOverlayHost offscreenSettings)
+                    {
+                        offscreenSettings.Hidden += OnCactbotSettingsClosed;
+                    }
                 }
             }
 
@@ -1390,7 +1584,7 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     private void StartCustomOverlayConnectionDetection(
         string name,
-        HtmlOverlayForm window,
+        IHtmlOverlayHost window,
         Uri webSocketUri,
         OverlayConnectionMode initialMode)
     {
@@ -1422,7 +1616,7 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     private async Task DetectCustomOverlayConnectionAsync(
         string name,
-        HtmlOverlayForm window,
+        IHtmlOverlayHost window,
         Uri webSocketUri,
         HtmlOverlayWindowSettings settings,
         OverlayConnectionAttempt attempt)
@@ -1599,7 +1793,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
         overlayConnectionAttempts.Clear();
 
-        var windows = new List<HtmlOverlayForm>();
+        var windows = new List<IHtmlOverlayHost>();
         if (cactbotOverlay is not null)
         {
             windows.Add(cactbotOverlay);
@@ -1636,7 +1830,7 @@ public sealed class SelfHostedActRuntime : IDisposable
     }
 
     private async Task CompleteOverlayWindowShutdownAsync(
-        IReadOnlyList<HtmlOverlayForm> windows,
+        IReadOnlyList<IHtmlOverlayHost> windows,
         HashSet<int> browserProcessIds)
     {
         await Task.WhenAll(windows.Select(static window => window.ShutdownCompletion))
@@ -1787,6 +1981,79 @@ public sealed class SelfHostedActRuntime : IDisposable
             .ConfigureAwait(false);
     }
 
+    private void RegisterNativeSoundAdapter(
+        RainbowMage.OverlayPlugin.TinyIoCContainer container)
+    {
+        try
+        {
+            var dispatcherType = typeof(RainbowMage.OverlayPlugin.PluginMain).Assembly.GetType(
+                "RainbowMage.OverlayPlugin.EventDispatcher");
+            if (dispatcherType is null)
+            {
+                return;
+            }
+
+            var dispatcher = container.Resolve(dispatcherType);
+            var handlersField = dispatcherType.GetField(
+                "handlers",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (handlersField?.GetValue(dispatcher) is not Dictionary<string, Func<Newtonsoft.Json.Linq.JObject, Newtonsoft.Json.Linq.JToken>> handlers)
+            {
+                return;
+            }
+
+            handlers["playSound"] = msg =>
+            {
+                var file = msg["file"]?.ToString();
+                if (string.IsNullOrWhiteSpace(file))
+                {
+                    return null!;
+                }
+
+                var volume = ParseOverlaySoundVolumePercent(msg["volume"]);
+                var soundDispatcher = Volatile.Read(ref externalSoundDispatcher);
+                // Same fallback as PlaySoundMethod: what the native router cannot play (a URL, a
+                // file:/// path) goes to SoundPlayer as before.
+                if (soundDispatcher is null || !soundDispatcher(file, volume))
+                {
+                    ActGlobals.oFormActMain.PlaySound(file);
+                }
+
+                return null!;
+            };
+        }
+        catch (Exception ex)
+        {
+            log.Warning($"Could not attach native sound router to OverlayPlugin playSound handler: {ex.Message}");
+        }
+    }
+
+    internal static int ParseOverlaySoundVolumePercent(Newtonsoft.Json.Linq.JToken? volumeToken)
+    {
+        if (volumeToken is null || volumeToken.Type == Newtonsoft.Json.Linq.JTokenType.Null)
+        {
+            return 100;
+        }
+
+        if (!double.TryParse(
+                volumeToken.ToString(),
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out var raw) ||
+            !double.IsFinite(raw))
+        {
+            return 100;
+        }
+
+        // OverlayPlugin / Cactbot callers pass either normalized 0.0..1.0 floats or 0..100 percentages.
+        if (raw is > 0.0 and <= 1.0)
+        {
+            return Math.Clamp((int)Math.Round(raw * 100.0), 0, 100);
+        }
+
+        return Math.Clamp((int)Math.Round(raw), 0, 100);
+    }
+
     private void RegisterExternalPostNamazuAdapter(
         RainbowMage.OverlayPlugin.TinyIoCContainer container)
     {
@@ -1929,6 +2196,28 @@ public sealed class SelfHostedActRuntime : IDisposable
                     }
                 }
             }
+            // Disable client/network hooks before disposing FFXIV_ACT_Plugin so active game-thread
+            // detours cannot emit into a disposed log output.
+            try
+            {
+                clientHookParserManager?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex, "Failed to stop the Day-0 client hook parser layer.");
+            }
+
+            clientHookParserManager = null;
+            try
+            {
+                zoneDownHookManager?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex, "Failed to stop the Chinese-region packet unscrambler.");
+            }
+
+            zoneDownHookManager = null;
             parser?.Dispose();
         }
         catch (Exception ex)
@@ -1942,16 +2231,8 @@ public sealed class SelfHostedActRuntime : IDisposable
         RainbowMage.OverlayPlugin.OverlayZoneNames.Localizer = null;
         RainbowMage.OverlayPlugin.OverlayPrimaryPlayer.NameProvider = null;
         framework.Update -= OnFrameworkUpdate;
-        try
-        {
-            zoneDownHookManager?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            log.Error(ex, "Failed to stop the Chinese-region packet unscrambler.");
-        }
-
-        zoneDownHookManager = null;
+        Volatile.Write(ref lastUnverifiedMarkerLocalDateTicks, 0);
+        UpdateCaptureStatus(ParserCaptureStatus.Inactive(Day0ParserPolicy.Normalize(getParserCaptureMode())));
         if (actGlobalsInitialized)
         {
             try
@@ -2061,6 +2342,13 @@ public sealed class SelfHostedActRuntime : IDisposable
         if (isImport)
         {
             return;
+        }
+
+        if (clientHookParserManager is null &&
+            captureStatus is { ActiveBackend: not ParserCaptureBackend.Inactive, IsRankingSafe: false } unverifiedStatus &&
+            Volatile.Read(ref lastUnverifiedMarkerLocalDateTicks) != logInfo.detectedTime.Date.Ticks)
+        {
+            WriteUnverifiedOpcodeMarker(unverifiedStatus, logInfo.detectedTime);
         }
 
         if (EncounterEventClock.IsNetworkEvent(logInfo.originalLogLine))
@@ -2646,7 +2934,9 @@ public sealed class SelfHostedActRuntime : IDisposable
                 encounterDurationTracker.StartEncounter(
                     actionTime,
                     identities,
-                    confirmActionDamage: encounterModeSnapshot().Mode == EncounterMode.OpenWorld);
+                    confirmActionDamage: Day0ParserPolicy.ShouldConfirmActionDamageDirectly(
+                        encounterModeSnapshot().Mode,
+                        CaptureStatus.IsClientHookActive));
                 effectiveDamageEncounter = encounter;
             }
         }
@@ -2807,8 +3097,145 @@ public sealed class SelfHostedActRuntime : IDisposable
 
     private void OnZoneChangedForHost(uint territoryId, string zoneName)
     {
+        clientHookParserManager?.ResetZoneState();
+        if (clientHookParserManager is null &&
+            captureStatus is { ActiveBackend: not ParserCaptureBackend.Inactive, IsRankingSafe: false })
+        {
+            WriteUnverifiedOpcodeMarker(captureStatus, DateTime.Now);
+        }
+
         RememberOverlayZoneName(territoryId, zoneName);
         ZoneChanged?.Invoke(territoryId, zoneName);
+    }
+
+    private void UpdateCaptureStatus(ParserCaptureStatus nextStatus)
+    {
+        captureStatus = nextStatus;
+        CaptureStatusChanged?.Invoke(nextStatus);
+    }
+
+    private void WriteUnverifiedOpcodeMarker(ParserCaptureStatus status, DateTime timestamp)
+    {
+        try
+        {
+            if (parser?.ActPluginInstance is FFXIV_ACT_Plugin.FFXIV_ACT_Plugin ffxivPlugin &&
+                ffxivPlugin._dataCollection?._logOutput is { } logOutput)
+            {
+                var truncated = new DateTime(timestamp.Ticks - (timestamp.Ticks % TimeSpan.TicksPerMillisecond), timestamp.Kind);
+                logOutput.WriteLine(
+                    FFXIV_ACT_Plugin.Logfile.LogMessageType.Debug,
+                    truncated,
+                    FflogsCaptureGuard.FormatLogMarkerMessage(
+                        "OpcodeUnverified",
+                        status.GameVersion,
+                        status.OpcodeProfileVerified));
+                Volatile.Write(ref lastUnverifiedMarkerLocalDateTicks, truncated.Date.Ticks);
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "Failed to write unverified opcode capture marker to log output.");
+        }
+    }
+
+    private void StartCaptureBackend(bool chineseRegion)
+    {
+        var configuredMode = Day0ParserPolicy.Normalize(getParserCaptureMode());
+        var gameVersion = Day0ParserPolicy.ReadRunningGameVersion();
+        var region = chineseRegion ? Machina.FFXIV.GameRegion.Chinese : Machina.FFXIV.GameRegion.Global;
+        var verified = Day0ParserPolicy.IsOpcodeProfileVerified(region, gameVersion);
+        var (useClientHooks, plannedBackend) = Day0ParserPolicy.ResolveBackend(configuredMode, verified);
+
+        if (!useClientHooks)
+        {
+            try
+            {
+                zoneDownHookManager = new IINACT.Network.ZoneDownHookManager(
+                    notificationManager,
+                    gameInteropProvider);
+                var status = new ParserCaptureStatus(
+                    configuredMode,
+                    ParserCaptureBackend.OpcodePacket,
+                    gameVersion,
+                    verified,
+                    ["ZoneDown"],
+                    [],
+                    verified
+                        ? $"Using verified opcode/unscrambler pipeline for {gameVersion} ({region})."
+                        : $"Using forced legacy ZoneDown opcode pipeline for {gameVersion} ({region}).");
+                if (!verified)
+                {
+                    WriteUnverifiedOpcodeMarker(status, DateTime.Now);
+                }
+
+                UpdateCaptureStatus(status);
+                return;
+            }
+            catch (Exception ex) when (configuredMode == ParserCaptureMode.Auto)
+            {
+                log.Warning(
+                    ex,
+                    $"ZoneDown opcode hook failed for {gameVersion} ({region}); automatically falling back to Day-0 client hook parser.");
+                zoneDownHookManager?.Dispose();
+                zoneDownHookManager = null;
+                StartClientHookBackend(
+                    configuredMode,
+                    ParserCaptureBackend.ClientHookAutoFallback,
+                    gameVersion,
+                    opcodeProfileVerified: false,
+                    fallbackReason: $"ZoneDown hook failed ({ex.Message})");
+                return;
+            }
+        }
+
+        StartClientHookBackend(
+            configuredMode,
+            plannedBackend,
+            gameVersion,
+            verified,
+            fallbackReason: plannedBackend == ParserCaptureBackend.ClientHookAutoFallback
+                ? $"No verified opcode/unscrambler profile for {gameVersion} ({region})"
+                : "ClientHook mode explicitly selected");
+    }
+
+    private void StartClientHookBackend(
+        ParserCaptureMode configuredMode,
+        ParserCaptureBackend backend,
+        string gameVersion,
+        bool opcodeProfileVerified,
+        string fallbackReason)
+    {
+        if (parser?.ActPluginInstance is not FFXIV_ACT_Plugin.FFXIV_ACT_Plugin ffxivPlugin)
+        {
+            throw new InvalidOperationException("FFXIV_ACT_Plugin instance is unavailable for Day-0 client hooks.");
+        }
+
+        clientHookParserManager = new ClientHookParserManager(
+            ffxivPlugin,
+            dataManager,
+            gameInteropProvider,
+            log,
+            backend.ToString(),
+            gameVersion,
+            opcodeProfileVerified);
+
+        var detail = $"{fallbackReason}; active hooks: {string.Join(", ", clientHookParserManager.ActiveHooks)}.";
+        var status = new ParserCaptureStatus(
+            configuredMode,
+            backend,
+            gameVersion,
+            opcodeProfileVerified,
+            clientHookParserManager.ActiveHooks.ToArray(),
+            clientHookParserManager.UnavailableHooks.ToArray(),
+            detail);
+        UpdateCaptureStatus(status);
+
+        if (backend == ParserCaptureBackend.ClientHookAutoFallback)
+        {
+            log.Warning(
+                $"[Day0ClientHook] Automatic fallback active for game version {gameVersion}: {fallbackReason}. " +
+                "FFLogs uploads are blocked for logs created under non-opcode capture.");
+        }
     }
 
     // Overlay data carries a zone by name only, and a name can only be translated through its
@@ -2982,9 +3409,12 @@ public sealed class SelfHostedActRuntime : IDisposable
                                                      out effectiveDamage);
                         // The ledger only counts hits the server confirms with an EffectResult,
                         // matching FFLogs in duties. Striking dummies keep their HP, so most
-                        // open-world hits never get one; FFLogs ranks none of that content and
-                        // ACT's own total is the number players compare there.
-                        var totalDamage = hasEffectiveDamage && activeEncounterMode != EncounterMode.OpenWorld
+                        // open-world hits never get one; Day-0 client hooks also do not synthesize
+                        // line 37, so both paths fall back to ACT's 21/22/24 totals.
+                        var useEffectResultDamage = Day0ParserPolicy.ShouldUseEffectResultConfirmedDamage(
+                            activeEncounterMode,
+                            CaptureStatus.IsClientHookActive);
+                        var totalDamage = hasEffectiveDamage && useEffectResultDamage
                             ? effectiveDamage
                             : item.Combatant.Damage;
                         var rawHealing = 0L;

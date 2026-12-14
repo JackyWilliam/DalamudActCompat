@@ -66,14 +66,29 @@ internal static class FflogsPhases
 
     // The phase to be in after seeing a boss for which `isBoss` holds, starting from `current`.
     // A boss of the current phase never moves it on, so Usurper of Frost during P2 stays P2 even
-    // though it also starts P4; any other boss moves to the first later phase it starts.
+    // though it also starts P4. A returning boss (one that already appeared in an earlier phase)
+    // can only advance into the next non-refilled phase, so Nidhogg appearing during Dragonsong's
+    // Reprise P4 enrage cannot skip P5 King Thordan to P6.
     internal static int Next(uint territory, int current, Func<uint, bool> isBoss)
     {
         if (!Fights.TryGetValue(territory, out var phases) || current < 1 || current > phases.Length) return current;
         if (phases[current - 1].Bosses.Any(isBoss)) return current;
+        var skippedPhase = false;
         for (var index = current; index < phases.Length; index++)
-            if (!phases[index].Refilled && phases[index].Bosses.Any(isBoss)) return index + 1;
+        {
+            if (phases[index].Refilled) continue;
+            if (phases[index].Bosses.Any(id => isBoss(id) && (!skippedPhase || !SeenBefore(phases, index, id))))
+                return index + 1;
+            skippedPhase = true;
+        }
         return current;
+    }
+
+    private static bool SeenBefore(Phase[] phases, int beforeIndex, uint id)
+    {
+        for (var index = 0; index < beforeIndex; index++)
+            if (phases[index].Bosses.Contains(id)) return true;
+        return false;
     }
 
     // Next for a live pull, which also knows the boss's HP and so can tell a Refilled phase.

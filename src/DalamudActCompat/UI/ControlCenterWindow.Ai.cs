@@ -516,8 +516,9 @@ public sealed partial class ControlCenterWindow
             case "extensions": selectedPage = Page.Extensions; break;
             case "friends": if (Friends is not null) OpenFriends(); break;
             case "cloud": selectedPage = Page.Cloud; break;
-            case "settings": selectedPage = Page.Diagnostics; scenesPage = false; break;
-            case "scenes": selectedPage = Page.Diagnostics; scenesPage = true; break;
+            case "settings": selectedPage = Page.Diagnostics; scenesPage = false; audioPage = false; break;
+            case "scenes": selectedPage = Page.Diagnostics; scenesPage = true; audioPage = false; break;
+            case "audio": selectedPage = Page.Diagnostics; scenesPage = false; audioPage = true; break;
             case "ai_settings": OpenAi(true); break;
         }
     }

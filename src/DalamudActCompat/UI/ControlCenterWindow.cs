@@ -108,6 +108,10 @@ public sealed partial class ControlCenterWindow : Window
     private readonly Func<int, bool> applyHistoryLimit;
     private readonly Action applyPermissionChanges;
     private readonly Func<GameRegionSelection> getGameRegionSelection;
+    internal Func<ParserCaptureStatus>? GetParserCaptureStatus { get; set; }
+
+    internal Action<ParserCaptureMode>? SetParserCaptureMode { get; set; }
+
     private readonly Action<GameRegionMode> setGameRegionMode;
     private readonly Action<bool> setSimplifiedMode;
     private readonly Action<bool> setHideHtmlOverlaysWhenUnfocused;
@@ -501,7 +505,11 @@ public sealed partial class ControlCenterWindow : Window
             if (selectedPage == Page.Friends && (Friends is null || !cloudSnapshot.CanUseDact)) selectedPage = Page.Overview;
             if (selectedPage != Page.Friends) friendNotificationsPage = false;
             if (selectedPage != Page.Fflogs) fflogsUploadSettingsPage = false;
-            if (selectedPage != Page.Diagnostics) scenesPage = false;
+            if (selectedPage != Page.Diagnostics)
+            {
+                scenesPage = false;
+                audioPage = false;
+            }
             DrawShell(cloudSnapshot, () =>
             {
                 var hostConfigurationChanged = false;
@@ -743,6 +751,12 @@ public sealed partial class ControlCenterWindow : Window
             var parsing = configuration.EnableParsing;
             if (DactUi.ToggleRow(text.Get("启用解析", "Enable parsing"), ref parsing)) { configuration.EnableParsing = parsing; changed = true; }
             GameRegionSelector.DrawField(text, getGameRegionSelection(), setGameRegionMode);
+            // Auto is right for everyone: verified builds keep the packet parser, patch day falls
+            // back to hooks. Forcing either side costs data (hooks synthesize fewer line types)
+            // or the parser itself, so the choice is shown only in debug mode, or while a
+            // non-Auto value is set so it can be switched back.
+            if (configuration.DebugMode || Day0ParserPolicy.Normalize(configuration.ParserCaptureMode) != ParserCaptureMode.Auto)
+                ParserCaptureModeSelector.DrawField(text, configuration, GetParserCaptureStatus?.Invoke(), SetParserCaptureMode);
             var simplifiedMode = configuration.SimplifiedModeEnabled;
             if (DactUi.ToggleRow(text.Get("精简模式", "Simplified mode"), ref simplifiedMode)) setSimplifiedMode(simplifiedMode);
             if (ImGui.IsItemHovered())
@@ -2488,6 +2502,7 @@ public sealed partial class ControlCenterWindow : Window
     private bool DrawDiagnostics()
     {
         if (scenesPage) return DrawScenesPage();
+        if (audioPage) return DrawAudioPage();
         var changed = false;
         DactUi.PageHeader(text.Get("设置", "Settings"),
             text.Get("外观、语言、提醒、日志与恢复选项。", "Appearance, language, notifications, logs and recovery options."));
@@ -2513,6 +2528,7 @@ public sealed partial class ControlCenterWindow : Window
             DactUi.EndGrid();
         }
         DrawParserDiagnosticsCard();
+        changed |= DrawAudioRoutingCard();
         changed |= DrawScenePresetCard();
         DrawFactoryResetZone();
         return changed;

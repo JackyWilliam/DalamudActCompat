@@ -167,6 +167,17 @@ try
         await OverlayLocalOnlyHandlerSmokeTests.RunAsync();
         return 0;
     }
+    if (args.Contains("--native-overlay-fusion-only", StringComparer.Ordinal))
+    {
+        NativeOverlayFusionSmokeTests.Run();
+        var debugLoader = Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Debug",
+            "net10.0-windows", "win-x64", "WebView2Loader.dll");
+        var releaseLoader = Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Release",
+            "net10.0-windows", "win-x64", "WebView2Loader.dll");
+        var loader = File.Exists(debugLoader) ? debugLoader : releaseLoader;
+        await NativeOverlayFusionSmokeTests.RunLiveAsync(testRoot, loader);
+        return 0;
+    }
     if (args.Contains("--overlay-dialog-live-only", StringComparer.Ordinal))
     {
         await OverlayCompatibilitySmokeTests.RunLiveAsync(testRoot,
@@ -194,6 +205,11 @@ try
     if (args.Contains("--diagnostic-report-only", StringComparer.Ordinal))
     {
         ValidateDiagnosticReport(testRoot);
+        return 0;
+    }
+    if (args.Contains("--native-audio-only", StringComparer.Ordinal))
+    {
+        await NativeAudioSmokeTests.RunAsync();
         return 0;
     }
     if (args.Contains("--horizontal-meter-native-only", StringComparer.Ordinal))
@@ -466,6 +482,8 @@ try
     Patch757HotfixSmokeTests.Run();
     Patch758SmokeTests.Run();
     Patch758HotfixSmokeTests.Run();
+    Day0ClientHookSmokeTests.Run();
+    await NativeAudioSmokeTests.RunAsync();
     ValidatePluginRepositoryMetadata();
     Validate758Opcodes();
     ValidateMeterRows();
@@ -505,6 +523,7 @@ try
     CombatDrilldownSmokeTests.Run();
     await LogReplayAndExportSmokeTests.RunAsync(testRoot);
     await OverlayCompatibilitySmokeTests.RunAsync(FindProjectRoot());
+    NativeOverlayFusionSmokeTests.Run();
     await ValidateAtomicEncounterStateUpdatesAsync();
     await ValidateFactoryResetRollbackAsync(testRoot);
     await ValidatePortableConfigurationArchiveAsync(testRoot);

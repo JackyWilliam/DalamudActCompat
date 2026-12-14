@@ -1,3 +1,4 @@
+using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Infrastructure.Logging;
 using DalamudActCompat.Protocol;
 
@@ -15,6 +16,7 @@ public sealed class FflogsUploadService : IDisposable
     private readonly FflogsUploadCredentialStore credentialStore;
     private readonly FflogsUploadHelper helper;
     private readonly Func<CancellationToken, Action<int>, Task<FflogsUploadEngine>> resolveEngine;
+    private readonly Func<ParserCaptureStatus>? getCaptureStatus;
 
     // Cancelled on unload and deliberately never disposed: an operation that is just starting
     // may still link to its token.
@@ -30,6 +32,10 @@ public sealed class FflogsUploadService : IDisposable
     private FflogsLatestLog? latestLog;
     private Task? latestLogScan;
     private long latestLogScannedAt;
+    private readonly object markerScanLock = new();
+    private string? markerScanPath;
+    private long markerScanOffset;
+    private bool markerScanFound;
 
     // resolveEngine fetches the verified V8 runtime and reports download progress in percent.
     public FflogsUploadService(
@@ -38,11 +44,13 @@ public sealed class FflogsUploadService : IDisposable
         string credentialPath,
         string parserCacheDirectory,
         Func<CancellationToken, Action<int>, Task<FflogsUploadEngine>> resolveEngine,
-        string? loopbackSite = null)
+        string? loopbackSite = null,
+        Func<ParserCaptureStatus>? getCaptureStatus = null)
     {
         credentialStore = new FflogsUploadCredentialStore(credentialPath);
         helper = new FflogsUploadHelper(hostExecutable, parserCacheDirectory, logger, loopbackSite);
         this.resolveEngine = resolveEngine;
+        this.getCaptureStatus = getCaptureStatus;
     }
 
     public FflogsUploadStatus Status
@@ -141,6 +149,7 @@ public sealed class FflogsUploadService : IDisposable
     public Task<IReadOnlyList<FflogsUploadFight>> PrepareAsync(string logDirectory, CancellationToken cancellationToken = default)
         => RunAsync(async token =>
         {
+            EnsureActiveCaptureAllowsUpload();
             var answer = await SendAsync(new FflogsUploadRequest
             {
                 Operation = FflogsUploadProtocol.Prepare,
@@ -159,13 +168,17 @@ public sealed class FflogsUploadService : IDisposable
         }, token).ConfigureAwait(false), options), cancellationToken);
 
     public Task<FflogsUploadResult> UploadLatestAsync(string logDirectory, FflogsUploadOptions options, CancellationToken cancellationToken = default)
-        => RunAsync(async token => Result(await SendAsync(new FflogsUploadRequest
+        => RunAsync(async token =>
         {
-            Operation = FflogsUploadProtocol.UploadLatest,
-            LogDirectory = logDirectory,
-            Options = options,
-            Engine = await EnsureEngineAsync(token).ConfigureAwait(false),
-        }, token).ConfigureAwait(false), options), cancellationToken);
+            EnsureActiveCaptureAllowsUpload();
+            return Result(await SendAsync(new FflogsUploadRequest
+            {
+                Operation = FflogsUploadProtocol.UploadLatest,
+                LogDirectory = logDirectory,
+                Options = options,
+                Engine = await EnsureEngineAsync(token).ConfigureAwait(false),
+            }, token).ConfigureAwait(false), options);
+        }, cancellationToken);
 
     public Task<FflogsUploadResult> UploadEncounterAsync(
         string logDirectory,
@@ -204,7 +217,11 @@ public sealed class FflogsUploadService : IDisposable
                     var newest = new DirectoryInfo(directory).EnumerateFiles("*.log")
                         .OrderByDescending(static file => file.LastWriteTimeUtc)
                         .FirstOrDefault();
-                    if (newest is not null) found = new FflogsLatestLog(newest.Name, newest.LastWriteTime);
+                    if (newest is not null)
+                    {
+                        var hasNonOpcodeCapture = ScanNewestLogForMarker(newest.FullName);
+                        found = new FflogsLatestLog(newest.Name, newest.LastWriteTime, hasNonOpcodeCapture);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
                 {
@@ -220,12 +237,36 @@ public sealed class FflogsUploadService : IDisposable
         }
     }
 
+    // The newest log is polled every few seconds while the FFLogs page is open and keeps growing
+    // all evening (hundreds of MB after a long night). Remember how far it was read and scan only
+    // the lines added since; a marker, once seen, stays, because the log is only appended to.
+    private bool ScanNewestLogForMarker(string path)
+    {
+        lock (markerScanLock)
+        {
+            if (!string.Equals(markerScanPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                markerScanPath = path;
+                markerScanOffset = 0;
+                markerScanFound = false;
+            }
+
+            if (!markerScanFound)
+            {
+                markerScanFound = FflogsCaptureGuard.ContainsNonOpcodeCaptureMarkerSince(path, ref markerScanOffset);
+            }
+
+            return markerScanFound;
+        }
+    }
+
     public static string ReportUrl(bool chineseSite, string reportCode)
         => $"https://{(chineseSite ? "cn" : "www")}.fflogs.com/reports/{reportCode}";
 
     public Task StartLiveAsync(string logDirectory, FflogsUploadOptions options, CancellationToken cancellationToken = default)
         => RunAsync(async token =>
         {
+            EnsureActiveCaptureAllowsUpload();
             await SendAsync(new FflogsUploadRequest
             {
                 Operation = FflogsUploadProtocol.LiveStart,
@@ -235,6 +276,16 @@ public sealed class FflogsUploadService : IDisposable
             }, token).ConfigureAwait(false);
             return true;
         }, cancellationToken);
+
+    private void EnsureActiveCaptureAllowsUpload()
+    {
+        if (getCaptureStatus?.Invoke() is { ActiveBackend: not ParserCaptureBackend.Inactive, IsRankingSafe: false })
+        {
+            throw new FflogsUploadException(
+                FflogsUploadProtocol.UnsupportedCapture,
+                FflogsCaptureGuard.UnsupportedCaptureReason);
+        }
+    }
 
     public Task StopLiveAsync()
         => RunAsync(async token =>
@@ -337,4 +388,4 @@ public sealed record FflogsUploadResult(string ReportCode, int FightCount, bool 
     public string Url => FflogsUploadService.ReportUrl(ChineseSite, ReportCode);
 }
 
-public sealed record FflogsLatestLog(string Name, DateTime WrittenAt);
+public sealed record FflogsLatestLog(string Name, DateTime WrittenAt, bool HasNonOpcodeCapture = false);

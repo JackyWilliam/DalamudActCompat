@@ -71,6 +71,8 @@ internal static class ProgressionPhaseSmokeTests
             "A saved Weapon's Refrain pull that reached Titan did not read P3.");
         Check(FflogsPhases.Restore(reported with { Bosses = ["迦楼罗", "妙翅", "迦楼罗"] }, id => uwuNames.GetValueOrDefault(id)).Phase == 1,
             "A saved P1 wipe kept the phases its adds were counted as.");
+        Check(FflogsPhases.Restore(reported with { Bosses = ["迦楼罗", "伊弗利特", "泰坦", "究极神兵"] }, id => uwuNames.GetValueOrDefault(id)).Phase == 5,
+            "A saved Weapon's Refrain pull that missed Lahabrea did not reach P5 on Ultima Weapon.");
 
         // The Epic of Alexander: a player reported "最远 P8" where FFLogs has four phases. Brute
         // Justice and Cruise Chaser share the arena, take turns as the largest target, and come
@@ -113,7 +115,8 @@ internal static class ProgressionPhaseSmokeTests
         ]);
 
         // Dragonsong's Reprise: King Thordan and Nidhogg each come back for a later phase, and
-        // Charibert in the intermission after the Eyes is nobody's phase.
+        // Charibert in the intermission after the Eyes is nobody's phase. Nidhogg also appears
+        // during P4 Eyes enrage and must not skip P5 King Thordan to P6.
         Replay("Dragonsong's Reprise", Dsr,
         [
             ([Adelphel, Grinnaux], 1),
@@ -121,12 +124,25 @@ internal static class ProgressionPhaseSmokeTests
             ([KingThordan], 2),
             ([Nidhogg], 3),
             ([LeftEye, RightEye], 4),
+            ([Nidhogg], 4),
             ([Charibert], 4),
             ([KingThordan], 5),
             ([Nidhogg, Hraesvelgr], 6),
             ([Hraesvelgr], 6),
             ([DragonKing], 7),
         ]);
+        var dsrNames = new Dictionary<uint, string>
+        {
+            [Adelphel] = "圣骑士阿代尔斐尔", [KingThordan] = "骑神托尔丹", [Nidhogg] = "尼德霍格",
+            [LeftEye] = "邪龙之左眼", [RightEye] = "邪龙之右眼", [Hraesvelgr] = "赫拉斯瓦尔格",
+        };
+        var dsrP4Enrage = new ProgressionPull(Dsr, "幻想龙诗绝境战", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(8), false,
+            ["圣骑士阿代尔斐尔", "骑神托尔丹", "尼德霍格", "邪龙之右眼", "尼德霍格"], .1, null, 420);
+        Check(FflogsPhases.Restore(dsrP4Enrage, id => dsrNames.GetValueOrDefault(id)).Phase == 4,
+            "A Dragonsong's Reprise P4 enrage with Nidhogg skipped P5 to P6.");
+        var dsrP6NidhoggOnly = dsrP4Enrage with { Bosses = ["圣骑士阿代尔斐尔", "骑神托尔丹", "尼德霍格", "邪龙之右眼", "骑神托尔丹", "尼德霍格"] };
+        Check(FflogsPhases.Restore(dsrP6NidhoggOnly, id => dsrNames.GetValueOrDefault(id)).Phase == 6,
+            "A Dragonsong's Reprise pull reaching Nidhogg after P5 King Thordan did not read P6.");
 
         // The Omega Protocol: P4 is P3's Omega rebooted, so only its HP bar starting over shows it.
         ReplayWithHp("The Omega Protocol", Top,

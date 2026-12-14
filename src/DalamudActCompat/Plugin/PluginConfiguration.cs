@@ -1,5 +1,6 @@
 using Dalamud.Configuration;
 using DalamudActCompat.ActRuntime;
+using DalamudActCompat.Audio;
 using DalamudActCompat.Meter;
 using DalamudActCompat.Compatibility.PluginHost;
 using DalamudActCompat.Encounters;
@@ -46,6 +47,14 @@ public sealed class PluginConfiguration : IPluginConfiguration
     // open and time the encounter, so it is an explicit choice rather than the default.
     public ParserScope ParserScope { get; set; } = ParserScope.Auto;
 
+    // Auto keeps the verified opcode/unscrambler pipeline on supported builds and falls back
+    // to opcode-free client hooks on Day-0 patches or hook initialization failures.
+    public ParserCaptureMode ParserCaptureMode { get; set; } = ParserCaptureMode.Auto;
+
+    // Tracks the game version for which the Day-0 automatic client-hook fallback notice popup
+    // has already been acknowledged, preventing repeated popups until a newer unverified patch.
+    public string LastDay0HookNoticeGameVersion { get; set; } = string.Empty;
+
     public EncounterResetMode EncounterResetMode { get; set; } = EncounterResetMode.DactDefault;
     public int EncounterResetSeconds { get; set; } = 5;
 
@@ -66,6 +75,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
     public int FriendNotificationBackgroundTransparency { get; set; } = 25;
 
     public bool HideHtmlOverlaysWhenGameUnfocused { get; set; } = true;
+
+    public GameUiFusionSettings OverlayFusion { get; set; } = new();
 
     public bool SimplifiedModeEnabled { get; set; }
 
@@ -104,6 +115,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
     // AI 助手: off by default. The API key never lives here (see AiKeyStore), so it stays out of
     // the configuration file and cloud sync.
     public DalamudActCompat.Ai.AiSettings Ai { get; set; } = new();
+
+    // Native audio / TTS management and independent WASAPI device routing (EdgeTTS.Dalamud compatible).
+    public AudioSettings Audio { get; set; } = new();
 
     public UiSkinSettings Appearance { get; set; } = new();
 
@@ -144,11 +158,33 @@ public sealed class PluginConfiguration : IPluginConfiguration
             ParserScope = ParserScope.Auto;
             changed = true;
         }
+        if (!Enum.IsDefined(ParserCaptureMode))
+        {
+            ParserCaptureMode = ParserCaptureMode.Auto;
+            changed = true;
+        }
+        if (LastDay0HookNoticeGameVersion is null)
+        {
+            LastDay0HookNoticeGameVersion = string.Empty;
+            changed = true;
+        }
+        if (OverlayFusion is null)
+        {
+            OverlayFusion = new();
+            changed = true;
+        }
+        changed |= OverlayFusion.Normalize();
         if (Appearance is null)
         {
             Appearance = new();
             changed = true;
         }
+        if (Audio is null)
+        {
+            Audio = new AudioSettings();
+            changed = true;
+        }
+        changed |= Audio.Normalize();
         changed |= Appearance.Normalize();
         DisabledActPluginIds = new HashSet<string>(
             DisabledActPluginIds ?? [],
@@ -306,6 +342,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
             // Existing users keep the classic meter while the new visibility policy starts
             // enabled exactly like a fresh install; simplified mode remains opt-in.
             HideHtmlOverlaysWhenGameUnfocused = true;
+            OverlayFusion = new GameUiFusionSettings();
             SimplifiedModeEnabled = false;
             Version = 10;
             changed = true;
@@ -408,11 +445,15 @@ public sealed class PluginConfiguration : IPluginConfiguration
         UiLanguage = "zh-CN";
         GameRegionMode = GameRegionMode.Auto;
         ParserScope = ParserScope.Auto;
+        ParserCaptureMode = ParserCaptureMode.Auto;
+        LastDay0HookNoticeGameVersion = string.Empty;
         EncounterResetMode = EncounterResetMode.DactDefault;
         EncounterResetSeconds = 5;
         ShowLauncherButton = true;
         SplashAnimation = SplashAnimationMode.FirstOpenPerLaunch;
         HideHtmlOverlaysWhenGameUnfocused = true;
+        OverlayFusion = new GameUiFusionSettings();
+        Audio = new AudioSettings();
         SimplifiedModeEnabled = false;
         LauncherButtonSize = 80;
         LauncherPositionX = 80;
@@ -455,11 +496,17 @@ public sealed class PluginConfiguration : IPluginConfiguration
         UiLanguage = snapshot.UiLanguage;
         GameRegionMode = snapshot.GameRegionMode;
         ParserScope = snapshot.ParserScope;
+        ParserCaptureMode = Day0ParserPolicy.Normalize(snapshot.ParserCaptureMode);
+        LastDay0HookNoticeGameVersion = snapshot.LastDay0HookNoticeGameVersion ?? string.Empty;
         EncounterResetMode = snapshot.EncounterResetMode;
         EncounterResetSeconds = snapshot.EncounterResetSeconds;
         ShowLauncherButton = snapshot.ShowLauncherButton;
         SplashAnimation = snapshot.SplashAnimation;
         HideHtmlOverlaysWhenGameUnfocused = snapshot.HideHtmlOverlaysWhenGameUnfocused;
+        OverlayFusion = (snapshot.OverlayFusion ?? new GameUiFusionSettings()).Clone();
+        OverlayFusion.Normalize();
+        Audio = (snapshot.Audio ?? new AudioSettings()).Clone();
+        Audio.Normalize();
         SimplifiedModeEnabled = snapshot.SimplifiedModeEnabled;
         LauncherButtonSize = snapshot.LauncherButtonSize;
         LauncherPositionX = snapshot.LauncherPositionX;

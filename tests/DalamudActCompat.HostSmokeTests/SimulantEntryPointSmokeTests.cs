@@ -81,7 +81,8 @@ internal static class SimulantEntryPointSmokeTests
     {
         // Execute only a synthetic function in this test process. The old 15-byte patch
         // corrupts the +10 continuation; the near jump must preserve a real call/return.
-        var memory = SimulantNearMemory.Allocate(new IntPtr(-1), new IntPtr(0x140000000), 4096);
+        // Also exercise the v0.5.0.0 multi-page cave size (4496 bytes -> 8192 bytes).
+        var memory = SimulantNearMemory.Allocate(new IntPtr(-1), new IntPtr(0x140000000), 4496);
         var slot = IntPtr.Zero;
         try
         {

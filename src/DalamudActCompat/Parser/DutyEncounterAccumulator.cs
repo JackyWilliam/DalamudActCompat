@@ -303,13 +303,20 @@ internal sealed class DutyEncounterAccumulator
             return completedSegments.ToArray();
         }
 
-        return completedSegments.Append(activeSegment).ToArray();
+        return completedSegments.Append(WithoutDetails(activeSegment)).ToArray();
     }
+
+    // The pull itself carries the merged skill breakdown and death recap (built from
+    // completedActionSummaries / completedDeathEvents, not from these records). The ACT
+    // fragments kept as SegmentRecords would only store the same details a second time, and
+    // every pull is written to the history file.
+    private static Encounter WithoutDetails(Encounter segment)
+        => segment with { ActionSummaries = [], DeathEvents = [] };
 
     private static Encounter CompleteSegmentRecord(
         Encounter segment,
         DateTimeOffset fallbackEndTime)
-        => segment with
+        => WithoutDetails(segment) with
         {
             EndTime = segment.EndTime ?? fallbackEndTime,
             SegmentRecords = [],

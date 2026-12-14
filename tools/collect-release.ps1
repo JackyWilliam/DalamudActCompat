@@ -6,7 +6,7 @@ param(
     [string] $OutputDirectory = "artifacts/release",
 
     [Parameter(Mandatory = $false)]
-    [string] $ExpectedAssemblyVersion = "1.0.2.0",
+    [string] $ExpectedAssemblyVersion = "1.0.2.2",
 
     [Parameter(Mandatory = $false)]
     [int] $ExpectedDalamudApiLevel = 15,
@@ -380,6 +380,7 @@ $requiredRuntimeFiles = @(
     "LICENSES/ACTLogsUploader-MIT.txt",
     "LICENSES/dotnet-MIT.txt",
     "LICENSES/xivanalysis-MIT.txt",
+    "LICENSES/EdgeTTS-MIT.txt",
     "THIRD_PARTY_NOTICES.md",
     "BundledActPlugins/bundled-plugins.lock.json",
     "BundledActPlugins/triggernometry/zh-CN.triglations.xml",

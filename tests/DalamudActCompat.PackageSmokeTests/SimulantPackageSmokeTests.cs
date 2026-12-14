@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Compatibility.PluginHost;
 using DalamudActCompat.Infrastructure.Storage;
@@ -36,8 +37,8 @@ internal static class SimulantPackageSmokeTests
             var installed = await installer.InstallAsync(original, CancellationToken.None, userInitiated: true);
             Assert(installed.Manifest.Id == "simulant" && installed.Manifest.EntryType == "Simulant.PluginMain",
                 "The original DLL did not produce the specialized Simulant manifest.");
-            Assert(installed.Manifest.SourceSha256.Equals(
-                "12F31A446D6F137A7D0B39939F9E0361240D9209AC3677624FF95431C2578467", StringComparison.OrdinalIgnoreCase),
+            var expectedSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(original)));
+            Assert(installed.Manifest.SourceSha256.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase),
                 "Installation modified the author's original fixture DLL.");
             Assert(ActPluginPackageInstaller.GetRequestedCapabilities(installed.Manifest).Contains(ActCapability.NativeGameMemory),
                 "The installed manifest omits Simulant's native permission.");
@@ -51,7 +52,7 @@ internal static class SimulantPackageSmokeTests
             Assert(!manager.IsAllowedToLoad(installed), "Revoking manual consent left the DLL enabled.");
             var backup = await installer.UninstallAsync("simulant", CancellationToken.None);
             Assert(installer.Discover(config.DisabledActPluginIds).Count == 0 &&
-                   File.Exists(Path.Combine(backup!, "Simulant.dll")), "Specialized removal did not preserve a recoverable backup.");
+                   File.Exists(Path.Combine(backup!, installed.Manifest.EntryAssembly)), "Specialized removal did not preserve a recoverable backup.");
         }
         Console.WriteLine("PASS: Simulant manual import, specialized routing, original DLL preservation, and default permissions.");
     }

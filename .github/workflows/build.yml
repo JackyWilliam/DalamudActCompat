@@ -121,6 +121,15 @@ jobs:
             "vendor/BundledActPlugins" (Join-Path $env:RUNNER_TEMP "triggernometry-timing-smoke")
           if ($LASTEXITCODE -ne 0) { throw "Triggernometry event timing regression." }
 
+      - name: Run Triggernometry shutdown save regression
+        shell: pwsh
+        run: |
+          & "tests/DalamudActCompat.HostSmokeTests/bin/Release/net10.0-windows/DalamudActCompat.HostSmokeTests.exe" `
+            --probe-triggernometry-shutdown-save `
+            "tests/DalamudActCompat.HostSmokeTests/bin/Release/net10.0-windows/DalamudActCompat.Host.exe" `
+            "vendor/BundledActPlugins" (Join-Path $env:RUNNER_TEMP "triggernometry-shutdown-save-smoke")
+          if ($LASTEXITCODE -ne 0) { throw "Triggernometry shutdown save regression." }
+
       - name: Run encounter drawing diagnostics regression
         shell: pwsh
         run: |

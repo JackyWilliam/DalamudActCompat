@@ -8,8 +8,9 @@ namespace DalamudActCompat.Protocol;
 public static class HostProtocol
 {
     // 8: an entity delta may send an upsert without its statuses and name it in KeepStatusIds.
-    // A version 7 Host would read that as "no statuses", so the two must not be paired.
-    public const int CurrentVersion = 8;
+    // 9: CommandResult.Detail="handled-by-game" tells the Host not to speak Triggernometry TTS
+    //    locally because the game side routed it; a v8 Host ignores Detail and would double-speak.
+    public const int CurrentVersion = 9;
     public const int MaximumFrameBytes = 1024 * 1024;
     public const int ControlQueueCapacity = 256;
     public const int DataQueueCapacity = 8192;
@@ -65,6 +66,7 @@ public static class HostMessageTypes
     public const string MatchaNotification = "matcha.notification";
     public const string MatchaLogLine = "matcha.log-line";
     public const string MatchaTtsRequest = "matcha.tts.request";
+    public const string TtsHandledByGameDetail = "handled-by-game";
 }
 
 public sealed record HostEnvelope(

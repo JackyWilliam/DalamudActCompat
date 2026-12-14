@@ -321,12 +321,14 @@ public sealed class EncounterWindow : Window
     private void Load(string file)
     {
         selectedFile = file;
-        rawJson = File.ReadAllText(file);
+        var json = File.ReadAllText(file);
+        // Only the start of the file is kept for the raw view (see RawJsonPreview).
+        rawJson = RawJsonPreview.Limit(json);
         loadError = string.Empty;
         try
         {
             selectedFileEncounter = JsonSerializer.Deserialize<Encounter>(
-                rawJson,
+                json,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             if (selectedFileEncounter is null)
             {
