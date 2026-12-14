@@ -209,6 +209,12 @@ public sealed class MeterSettings
     // Retained for old configuration JSON. The one-line meter now exposes explicit columns.
     public bool ShowHealing { get; set; } = true;
 
+    public bool AutoReturnToLiveOnCombat { get; set; } = true;
+
+    public string ExportCustomTemplate { get; set; } = EncounterTextExporter.DefaultCustomTemplate;
+
+    public string ExportCustomRowTemplate { get; set; } = EncounterTextExporter.DefaultCustomRowTemplate;
+
     public Vector4 LocalPlayerColor { get; set; } = DefaultLocalPlayerColor;
 
     internal bool MigrateLegacyLocalPlayerColor()
