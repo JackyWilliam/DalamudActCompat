@@ -22,7 +22,8 @@ internal sealed record DiagnosticReportSnapshot(
     IReadOnlyList<InstalledActPlugin> InstalledPlugins,
     string? PluginDiscoveryError = null,
     ParserCaptureStatus? CaptureStatus = null,
-    string? OverlayFusionSummary = null);
+    string? OverlayFusionSummary = null,
+    string? AudioRoutingSummary = null);
 
 internal static class DiagnosticReportBuilder
 {
@@ -90,6 +91,10 @@ internal static class DiagnosticReportBuilder
         if (!string.IsNullOrWhiteSpace(snapshot.OverlayFusionSummary))
         {
             report.AppendLine($"Overlay fusion: {snapshot.OverlayFusionSummary}");
+        }
+        if (!string.IsNullOrWhiteSpace(snapshot.AudioRoutingSummary))
+        {
+            report.AppendLine($"Audio routing: {snapshot.AudioRoutingSummary}");
         }
 
         report.AppendLine(

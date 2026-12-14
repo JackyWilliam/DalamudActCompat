@@ -1,5 +1,6 @@
 using Dalamud.Configuration;
 using DalamudActCompat.ActRuntime;
+using DalamudActCompat.Audio;
 using DalamudActCompat.Meter;
 using DalamudActCompat.Compatibility.PluginHost;
 using DalamudActCompat.Encounters;
@@ -115,6 +116,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
     // the configuration file and cloud sync.
     public DalamudActCompat.Ai.AiSettings Ai { get; set; } = new();
 
+    // Native audio / TTS management and independent WASAPI device routing (EdgeTTS.Dalamud compatible).
+    public AudioSettings Audio { get; set; } = new();
+
     public UiSkinSettings Appearance { get; set; } = new();
 
     public FflogsSettings Fflogs { get; set; } = new();
@@ -175,6 +179,12 @@ public sealed class PluginConfiguration : IPluginConfiguration
             Appearance = new();
             changed = true;
         }
+        if (Audio is null)
+        {
+            Audio = new AudioSettings();
+            changed = true;
+        }
+        changed |= Audio.Normalize();
         changed |= Appearance.Normalize();
         DisabledActPluginIds = new HashSet<string>(
             DisabledActPluginIds ?? [],
@@ -443,6 +453,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         SplashAnimation = SplashAnimationMode.FirstOpenPerLaunch;
         HideHtmlOverlaysWhenGameUnfocused = true;
         OverlayFusion = new GameUiFusionSettings();
+        Audio = new AudioSettings();
         SimplifiedModeEnabled = false;
         LauncherButtonSize = 80;
         LauncherPositionX = 80;
@@ -494,6 +505,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
         HideHtmlOverlaysWhenGameUnfocused = snapshot.HideHtmlOverlaysWhenGameUnfocused;
         OverlayFusion = (snapshot.OverlayFusion ?? new GameUiFusionSettings()).Clone();
         OverlayFusion.Normalize();
+        Audio = (snapshot.Audio ?? new AudioSettings()).Clone();
+        Audio.Normalize();
         SimplifiedModeEnabled = snapshot.SimplifiedModeEnabled;
         LauncherButtonSize = snapshot.LauncherButtonSize;
         LauncherPositionX = snapshot.LauncherPositionX;

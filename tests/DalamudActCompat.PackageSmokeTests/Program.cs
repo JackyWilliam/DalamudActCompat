@@ -202,6 +202,11 @@ try
         ValidateDiagnosticReport(testRoot);
         return 0;
     }
+    if (args.Contains("--native-audio-only", StringComparer.Ordinal))
+    {
+        await NativeAudioSmokeTests.RunAsync();
+        return 0;
+    }
     if (args.Contains("--horizontal-meter-native-only", StringComparer.Ordinal))
     {
         HorizontalMeterLayoutSmokeTests.Run();
@@ -473,6 +478,7 @@ try
     Patch758SmokeTests.Run();
     Patch758HotfixSmokeTests.Run();
     Day0ClientHookSmokeTests.Run();
+    await NativeAudioSmokeTests.RunAsync();
     ValidatePluginRepositoryMetadata();
     Validate758Opcodes();
     ValidateMeterRows();
