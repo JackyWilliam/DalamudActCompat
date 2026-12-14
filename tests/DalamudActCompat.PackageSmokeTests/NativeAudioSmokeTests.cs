@@ -43,7 +43,14 @@ internal static class NativeAudioSmokeTests
 
         var changed = settings.Normalize();
         Assert(changed, "Out-of-range AudioSettings should report changed on Normalize().");
-        Assert(settings.TtsBackend == TtsBackendMode.Auto, "Invalid backend should normalize to Auto.");
+        Assert(settings.TtsBackend == TtsBackendMode.ExternalFoxTts, "Invalid backend should normalize to ACT.FoxTTS.");
+        // A user who never opens the audio page keeps the old routing: FoxTTS only, nothing
+        // online, silent when FoxTTS is off.
+        var fresh = new AudioSettings();
+        var freshOrder = NativeAudioManager.BuildBackendOrder(fresh);
+        Assert(fresh.TtsBackend == TtsBackendMode.ExternalFoxTts && !fresh.AllowFallback &&
+               freshOrder.Count == 1 && freshOrder[0] == ResolvedTtsBackend.ExternalFoxTts,
+            "Default audio settings must route callouts to ACT.FoxTTS only.");
         Assert(settings.QueuePolicy == TtsQueuePolicy.Queue, "Invalid queue policy should normalize to Queue.");
         Assert(settings.MasterVolume == 100, "MasterVolume should clamp to 100.");
         Assert(settings.TtsVolume == 0, "TtsVolume should clamp to 0.");

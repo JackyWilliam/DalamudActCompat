@@ -986,7 +986,10 @@ public sealed class SelfHostedActRuntime : IDisposable
             {
                 if (!dispatcher(fileName, volume))
                 {
-                    log.Warning($"Native audio router could not play sound '{fileName}'.");
+                    // The WASAPI player only takes existing local files; URLs and file:/// paths
+                    // that SoundPlayer used to play still go through it.
+                    log.Warning($"Native audio router could not play sound '{fileName}'; using SoundPlayer.");
+                    ActGlobals.oFormActMain.PlaySound(fileName);
                 }
                 return;
             }
@@ -1959,11 +1962,9 @@ public sealed class SelfHostedActRuntime : IDisposable
 
                 var volume = ParseOverlaySoundVolumePercent(msg["volume"]);
                 var soundDispatcher = Volatile.Read(ref externalSoundDispatcher);
-                if (soundDispatcher is not null)
-                {
-                    soundDispatcher(file, volume);
-                }
-                else
+                // Same fallback as PlaySoundMethod: what the native router cannot play (a URL, a
+                // file:/// path) goes to SoundPlayer as before.
+                if (soundDispatcher is null || !soundDispatcher(file, volume))
                 {
                     ActGlobals.oFormActMain.PlaySound(file);
                 }

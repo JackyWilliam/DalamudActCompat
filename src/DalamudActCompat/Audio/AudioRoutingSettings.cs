@@ -29,9 +29,13 @@ public sealed class AudioSettings
 {
     public const int DefaultMaxQueueLength = 16;
 
-    public TtsBackendMode TtsBackend { get; set; } = TtsBackendMode.Auto;
+    // Until now every callout went to ACT.FoxTTS in the Host and stayed silent when FoxTTS was
+    // off. Defaulting to FoxTTS with no fallback keeps exactly that: the other engines (the
+    // built-in Edge voice sends the callout text to Microsoft) are used only once a user
+    // picks one, or picks Auto, on the audio page.
+    public TtsBackendMode TtsBackend { get; set; } = TtsBackendMode.ExternalFoxTts;
 
-    public bool AllowFallback { get; set; } = true;
+    public bool AllowFallback { get; set; }
 
     public bool MuteAllTts { get; set; }
 
@@ -115,7 +119,7 @@ public sealed class AudioSettings
 
         if (!Enum.IsDefined(TtsBackend))
         {
-            TtsBackend = TtsBackendMode.Auto;
+            TtsBackend = TtsBackendMode.ExternalFoxTts;
             changed = true;
         }
 
