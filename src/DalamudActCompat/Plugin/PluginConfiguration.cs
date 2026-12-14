@@ -75,6 +75,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
 
     public bool HideHtmlOverlaysWhenGameUnfocused { get; set; } = true;
 
+    public GameUiFusionSettings OverlayFusion { get; set; } = new();
+
     public bool SimplifiedModeEnabled { get; set; }
 
     public int LauncherButtonSize { get; set; } = 80;
@@ -162,6 +164,12 @@ public sealed class PluginConfiguration : IPluginConfiguration
             LastDay0HookNoticeGameVersion = string.Empty;
             changed = true;
         }
+        if (OverlayFusion is null)
+        {
+            OverlayFusion = new();
+            changed = true;
+        }
+        changed |= OverlayFusion.Normalize();
         if (Appearance is null)
         {
             Appearance = new();
@@ -324,6 +332,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
             // Existing users keep the classic meter while the new visibility policy starts
             // enabled exactly like a fresh install; simplified mode remains opt-in.
             HideHtmlOverlaysWhenGameUnfocused = true;
+            OverlayFusion = new GameUiFusionSettings();
             SimplifiedModeEnabled = false;
             Version = 10;
             changed = true;
@@ -433,6 +442,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         ShowLauncherButton = true;
         SplashAnimation = SplashAnimationMode.FirstOpenPerLaunch;
         HideHtmlOverlaysWhenGameUnfocused = true;
+        OverlayFusion = new GameUiFusionSettings();
         SimplifiedModeEnabled = false;
         LauncherButtonSize = 80;
         LauncherPositionX = 80;
@@ -482,6 +492,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
         ShowLauncherButton = snapshot.ShowLauncherButton;
         SplashAnimation = snapshot.SplashAnimation;
         HideHtmlOverlaysWhenGameUnfocused = snapshot.HideHtmlOverlaysWhenGameUnfocused;
+        OverlayFusion = (snapshot.OverlayFusion ?? new GameUiFusionSettings()).Clone();
+        OverlayFusion.Normalize();
         SimplifiedModeEnabled = snapshot.SimplifiedModeEnabled;
         LauncherButtonSize = snapshot.LauncherButtonSize;
         LauncherPositionX = snapshot.LauncherPositionX;

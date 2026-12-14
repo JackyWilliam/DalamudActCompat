@@ -21,7 +21,8 @@ internal sealed record DiagnosticReportSnapshot(
     bool MeterCompactMode,
     IReadOnlyList<InstalledActPlugin> InstalledPlugins,
     string? PluginDiscoveryError = null,
-    ParserCaptureStatus? CaptureStatus = null);
+    ParserCaptureStatus? CaptureStatus = null,
+    string? OverlayFusionSummary = null);
 
 internal static class DiagnosticReportBuilder
 {
@@ -85,6 +86,10 @@ internal static class DiagnosticReportBuilder
                 $"gameVersion={capture.GameVersion}; opcodeVerified={capture.OpcodeProfileVerified}; " +
                 $"rankingSafe={capture.IsRankingSafe}; hooks=[{string.Join(",", capture.ActiveHooks)}]; " +
                 $"synthesizedLines={capture.SynthesizedLineCount}");
+        }
+        if (!string.IsNullOrWhiteSpace(snapshot.OverlayFusionSummary))
+        {
+            report.AppendLine($"Overlay fusion: {snapshot.OverlayFusionSummary}");
         }
 
         report.AppendLine(
