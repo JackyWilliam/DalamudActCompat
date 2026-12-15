@@ -10250,6 +10250,43 @@ static void ValidateEffectiveDamageLedger()
         delayedSnapshot.SourceTotals["10000001"] == 60 &&
         delayedSnapshot.SourceTotals["40000001"] == 40,
         "Parser-delayed periodic candidates were flushed before complete player/pet attribution or remained under a name-only owner key.");
+
+    var limitBreakIds = new HashSet<uint> { 0xC8, 0xD0 };
+    var limitBreakLedger = new EffectiveDamageLedger(
+        isLimitBreakAction: (actionId, _) => limitBreakIds.Contains(actionId));
+    limitBreakLedger.StartEncounter(identities);
+    var lbTime = first.AddSeconds(20);
+    // Boss starts at 500 HP. Limit Break deals 300 confirmed damage (0x012C), leaving 200 HP.
+    limitBreakLedger.ObserveRawLine(
+        lbTime,
+        "21|2026-08-12T20:10:21+08:00|10000001|Player One|C8|Braver|40000020|Boss|000003|012C0000|0|0|0|0|0|0|0|0|0|0|0|0|0|0|500|500|10000|10000|||0|0|0|0|100000|100000|10000|10000|||0|0|0|0|00000010|0|raw-lb-01");
+    limitBreakLedger.ObserveRawLine(
+        lbTime.AddMilliseconds(200),
+        "37|2026-08-12T20:10:21.200+08:00|40000020|Boss|00000010|200|");
+    // Healer Limit Break heals 36,932 (flags=4, value=90448000); must not inflate personal HPS.
+    limitBreakLedger.ObserveRawLine(
+        lbTime.AddMilliseconds(400),
+        "22|2026-08-12T20:10:21.400+08:00|10000001|Player One|D0|Healing Wind|10000001|Player One|4|90448000|0|0|0|0|0|0|0|0|0|0|0|0|0|0|100000|100000|10000|10000|||0|0|0|0|100000|100000|10000|10000|||0|0|0|0|00000011|0|raw-lb-heal");
+    // Follow-up player hit deals 300 raw damage (0x012C) to kill the 200-HP boss -> 200 effective damage.
+    limitBreakLedger.ObserveRawLine(
+        lbTime.AddSeconds(1),
+        "21|2026-08-12T20:10:22+08:00|10000001|Player One|07|Attack|40000020|Boss|000003|012C0000|0|0|0|0|0|0|0|0|0|0|0|0|0|0|200|500|10000|10000|||0|0|0|0|100000|100000|10000|10000|||0|0|0|0|00000012|0|raw-lb-02");
+    limitBreakLedger.ObserveRawLine(
+        lbTime.AddSeconds(1).AddMilliseconds(200),
+        "37|2026-08-12T20:10:22.200+08:00|40000020|Boss|00000012|0|");
+    var lbSnapshot = limitBreakLedger.GetSnapshot();
+    var lbCommitted = limitBreakLedger.GetCommittedEventsSince(0, out _);
+    Assert(
+        limitBreakLedger.TryResolveDamage(player, out var postLbPlayerDamage) &&
+        postLbPlayerDamage == 200 &&
+        limitBreakLedger.TryResolveLimitBreakDamage(out var effectiveLbDamage) &&
+        effectiveLbDamage == 300 &&
+        lbSnapshot.OwnerDamage == 200 &&
+        lbCommitted.Count == 1 &&
+        lbCommitted[0].AbilityName == "Attack" &&
+        limitBreakLedger.TryResolveHealing(player, out var postLbPlayerHealing) &&
+        postLbPlayerHealing == 0,
+        "Limit Break damage or healing leaked into the casting player's effective totals, failed to track effective LB damage, or failed to update target HP.");
 }
 
 static void ValidateEncounterDurationTracker()
@@ -13229,10 +13266,12 @@ static void ValidateChineseCombatChatParsing()
     Assert(
         SelfHostedActRuntime.IsDamageDealingLimitBreakAction(9, canTargetHostile: true) &&
         SelfHostedActRuntime.IsDamageDealingLimitBreakAction(15, canTargetHostile: true) &&
+        SelfHostedActRuntime.IsDamageDealingLimitBreakAction(9, canTargetHostile: false, targetArea: true) &&
+        SelfHostedActRuntime.IsDamageDealingLimitBreakAction(15, canTargetHostile: false, targetArea: true) &&
         !SelfHostedActRuntime.IsDamageDealingLimitBreakAction(9, canTargetHostile: false) &&
         !SelfHostedActRuntime.IsDamageDealingLimitBreakAction(15, canTargetHostile: false) &&
         !SelfHostedActRuntime.IsDamageDealingLimitBreakAction(2, canTargetHostile: true),
-        "Defensive Limit Break actions can still claim an unrelated damage line.");
+        "Defensive Limit Break actions can still claim an unrelated damage line or ground-targeted caster LBs were missed.");
 
     var limitBreakContext = new ChineseCombatChatContext(
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "终结时刻" });
@@ -13260,6 +13299,7 @@ static void ValidateChineseCombatChatParsing()
         chineseNetworkDamage.SourceId == 0x10028D6F &&
         chineseNetworkDamage.SourceName == "埃斯蒂尼安丿" &&
         chineseNetworkDamage.TargetName == "木人" &&
+        chineseNetworkDamage.ActionId == 0x5EF8 &&
         chineseNetworkDamage.ActionName == "注药III" &&
         chineseNetworkDamage.Damage == 40803 &&
         chineseNetworkDamage.IsCritical &&

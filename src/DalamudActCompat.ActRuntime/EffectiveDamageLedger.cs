@@ -13,6 +13,7 @@ internal sealed class EffectiveDamageLedger
     private static readonly TimeSpan PreEncounterRawLineLifetime = TimeSpan.FromSeconds(2);
     private readonly object syncRoot = new();
     private readonly Func<string, string, bool>? includeCombatEvent;
+    private readonly Func<uint, string, bool>? isLimitBreakAction;
     private readonly HashSet<string> partyActorIds = new(StringComparer.OrdinalIgnoreCase);
     // The same players as partyActorIds, by number. Every combat action passes the whole list
     // of nearby players again; this tells which of them still need their ID formatted.
@@ -32,10 +33,16 @@ internal sealed class EffectiveDamageLedger
     private readonly Dictionary<string, long> ownerHealing =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly List<EffectiveDamageEvent> committedEvents = [];
+    private long limitBreakDamage;
     private bool encounterActive;
 
-    public EffectiveDamageLedger(Func<string, string, bool>? includeCombatEvent = null)
-        => this.includeCombatEvent = includeCombatEvent;
+    public EffectiveDamageLedger(
+        Func<string, string, bool>? includeCombatEvent = null,
+        Func<uint, string, bool>? isLimitBreakAction = null)
+    {
+        this.includeCombatEvent = includeCombatEvent;
+        this.isLimitBreakAction = isLimitBreakAction;
+    }
 
     public void StartEncounter(IReadOnlyList<ActPlayerIdentity> identities)
     {
@@ -50,6 +57,7 @@ internal sealed class EffectiveDamageLedger
             ownerDamage.Clear();
             ownerHealing.Clear();
             committedEvents.Clear();
+            limitBreakDamage = 0;
             partyActorIds.Clear();
             partyEntityIds.Clear();
             UpdatePartyActorsUnsafe(identities);
@@ -103,6 +111,7 @@ internal sealed class EffectiveDamageLedger
             ownerDamage.Clear();
             ownerHealing.Clear();
             committedEvents.Clear();
+            limitBreakDamage = 0;
         }
     }
 
@@ -223,6 +232,15 @@ internal sealed class EffectiveDamageLedger
         }
     }
 
+    public bool TryResolveLimitBreakDamage(out long damage)
+    {
+        lock (syncRoot)
+        {
+            damage = limitBreakDamage;
+            return encounterActive;
+        }
+    }
+
     internal EffectiveDamageLedgerSnapshot GetSnapshot()
     {
         lock (syncRoot)
@@ -296,6 +314,15 @@ internal sealed class EffectiveDamageLedger
             return false;
         }
 
+        var actionId = uint.TryParse(
+            fields[4],
+            NumberStyles.HexNumber,
+            CultureInfo.InvariantCulture,
+            out var parsedActionId)
+            ? parsedActionId
+            : 0u;
+        var isLimitBreak = isLimitBreakAction?.Invoke(actionId, fields[5]) == true;
+
         var packetId = NormalizePacketId(fields[44]);
         var key = new ActionTargetKey(packetId, targetId);
         if (!pendingActions.TryGetValue(key, out var queue))
@@ -313,8 +340,11 @@ internal sealed class EffectiveDamageLedger
                     out var healing,
                     out _) && healing > 0)
             {
-                AddHealingUnsafe(sourceId, fields[3], ownerId, targetId, healing);
-                healingChanged = true;
+                if (!isLimitBreak)
+                {
+                    AddHealingUnsafe(sourceId, fields[3], ownerId, targetId, healing);
+                    healingChanged = true;
+                }
                 continue;
             }
 
@@ -339,7 +369,8 @@ internal sealed class EffectiveDamageLedger
                 amount,
                 ParseDecimalLong(fields[24]),
                 critical,
-                directHit);
+                directHit,
+                isLimitBreak);
             queue.Enqueue(pending);
             RemoveMatchingNormalizedCandidateUnsafe(pending);
         }
@@ -382,6 +413,16 @@ internal sealed class EffectiveDamageLedger
         targetEffectiveHp[item.TargetId] = resultHp <= 1
             ? Math.Max(0, currentHp - effectiveDamage)
             : resultHp;
+        // Limit Break reduces target HP like any other hit, but its damage belongs to
+        // the synthetic Limit Break row rather than the casting player's personal DPS/rDPS.
+        if (item.IsLimitBreak)
+        {
+            if (effectiveDamage > 0 && IncludesEventUnsafe(item.SourceId, item.OwnerId, item.TargetId))
+            {
+                limitBreakDamage += effectiveDamage;
+            }
+            return effectiveDamage > 0;
+        }
         AddDamageUnsafe(new EffectiveDamageEvent(
             item.Timestamp,
             item.SourceId,
@@ -695,7 +736,8 @@ internal sealed class EffectiveDamageLedger
         long Amount,
         long? TargetCurrentHp,
         bool Critical,
-        bool DirectHit);
+        bool DirectHit,
+        bool IsLimitBreak);
 
     private sealed record PendingPeriodicDamage(
         DateTimeOffset Timestamp,
