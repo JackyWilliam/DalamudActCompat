@@ -2127,6 +2127,57 @@ static void ValidatePictoActOverlayCommands()
     Assert(
         rejectedTargetAndAngle,
         "PictoACT accepted mutually exclusive Target and Angle fields.");
+
+    // M8S P2 roulette safe zones batch 10 shapes and 4 Change commands ending with
+    // "Color: 0, 10, 100, 0.1" for dim m0559donut_o0v; rejecting HDR channels > 32
+    // aborted the entire transaction and hid all five platforms' safe-zone drawings.
+    overlay.Apply("Action: Remove");
+    overlay.Apply(
+        "Omen: Rect\nTag: M8s_转盘_0L_侧\nt: 7.9\nθ: dir2rad(0, -5) + 0 * π/5\nPos: 7, -8\nScale: 1, 16\n---\n" +
+        "Omen: Rect\nTag: M8s_转盘_0R_侧\nt: 7.9\nθ: dir2rad(0, -5) + 0 * π/5\nPos: -7, -8\nScale: 1, 16\n---\n" +
+        "Omen: Fan180\nTag: M8s_转盘_1L_中\nt: 7.9\nθ: dir2rad(0, -5) + 2 * π/5\nPos: 0, -17.5\nAngle: π/2\nScale: 4\n---\n" +
+        "Omen: Fan180\nTag: M8s_转盘_1R_中\nt: 7.9\nθ: dir2rad(0, -5) + 2 * π/5\nPos: 0, -17.5\nAngle: -π/2\nScale: 4\n---\n" +
+        "Omen: Fan30\nTag: M8s_转盘_2L_前\nt: 7.9\nθ: dir2rad(0, -5) + 4 * π/5\nAngle: π - 15°\nScale: 16\n---\n" +
+        "Omen: Fan30\nTag: M8s_转盘_2R_前\nt: 7.9\nθ: dir2rad(0, -5) + 4 * π/5\nAngle: π + 15°\nScale: 16\n---\n" +
+        "Omen: m0559donut_o0v\nTag: M8s_转盘_3L_后\nt: 7.9\nθ: dir2rad(0, -5) + 6 * π/5\nAngle: π - 20°\nScale: 22 / 0.75\n---\n" +
+        "Omen: m0559donut_o0v\nTag: M8s_转盘_3R_后\nt: 7.9\nθ: dir2rad(0, -5) + 6 * π/5\nAngle: π + 20°\nScale: 22 / 0.75\n---\n" +
+        "Omen: Fan30\nTag: M8s_转盘_4L_前\nt: 7.9\nθ: dir2rad(0, -5) + 8 * π/5\nAngle: π - 15°\nScale: 16\n---\n" +
+        "Omen: Fan30\nTag: M8s_转盘_4R_前\nt: 7.9\nθ: dir2rad(0, -5) + 8 * π/5\nAngle: π + 15°\nScale: 16\n---\n" +
+        "Action: Change\nRegex: ^M8s_转盘_[0-4][LR]\nO: 100, 100, -150\n---\n" +
+        "Action: Change\nRegex: ^M8s_转盘_[0-4][LR]_(?!后|侧)\nColor: 0, 1.5, 15, 1\n---\n" +
+        "Action: Change\nRegex: ^M8s_转盘_[0-4][LR]_(?=侧)\nColor: 0, 1.5, 15, 3\n---\n" +
+        "Action: Change\nRegex: ^M8s_转盘_[0-4][LR]_(?=后)\nColor:  0, 10, 100, 0.1");
+    var m8sRoulette = overlay.ShapeSnapshot;
+    Assert(
+        m8sRoulette.Count == 10 &&
+        m8sRoulette.All(shape => MathF.Abs(shape.Position.Y - -150f) < 0.001f) &&
+        m8sRoulette.Count(shape =>
+            shape.VfxPath == "vfx/omen/eff/m0559donut_o0v.avfx" &&
+            shape.Color == new Vector4(0f, 10f, 100f, 0.1f)) == 2 &&
+        m8sRoulette.Count(shape => shape.Color == new Vector4(0f, 1.5f, 15f, 3f)) == 2 &&
+        m8sRoulette.Count(shape => shape.Color == new Vector4(0f, 1.5f, 15f, 1f)) == 6,
+        "PictoACT did not preserve all M8S P2 roulette safe zones and HDR blue colors.");
+
+    overlay.Apply("Action: Change\nRegex: ^M8s_转盘_3L\nO: 100, 100, -1000");
+    var afterLaser = overlay.ShapeSnapshot;
+    Assert(
+        afterLaser.Count(shape => MathF.Abs(shape.Position.Y - -1000f) < 0.001f) == 1 &&
+        afterLaser.Count(shape => MathF.Abs(shape.Position.Y - -150f) < 0.001f) == 9,
+        "PictoACT laser Change did not hide only the unsafe half of the M8S platform.");
+
+    var rejectedOutOfRangeColor = false;
+    try
+    {
+        _ = PictoActOverlayService.Parse("Omen: Circle\nScale: 1\nColor: 0, 0, 1001, 1");
+    }
+    catch (InvalidDataException)
+    {
+        rejectedOutOfRangeColor = true;
+    }
+
+    Assert(
+        rejectedOutOfRangeColor,
+        "PictoACT accepted a Color channel exceeding the safe 1000 limit.");
 }
 
 static void ValidatePluginRepositoryMetadata()

@@ -2830,12 +2830,14 @@ internal sealed partial class PictoActOverlayService : IDisposable
             colorValues[1],
             colorValues[2],
             colorValues.Length > 3 ? colorValues[3] : 1f);
+        // Upstream PictoACT writes finite HDR RGBA multipliers directly to VfxObject.Color
+        // without a 0-32 cap (e.g. dim omens like M8S m0559donut_o0v use "0, 10, 100, 0.1").
         if (!float.IsFinite(color.X) || !float.IsFinite(color.Y) ||
             !float.IsFinite(color.Z) || !float.IsFinite(color.W) ||
-            color.X is < 0 or > 32 || color.Y is < 0 or > 32 ||
-            color.Z is < 0 or > 32 || color.W is < 0 or > 32)
+            MathF.Abs(color.X) > 1000f || MathF.Abs(color.Y) > 1000f ||
+            MathF.Abs(color.Z) > 1000f || MathF.Abs(color.W) > 1000f)
         {
-            throw new InvalidDataException("PictoACT Color is outside 0-32.");
+            throw new InvalidDataException("PictoACT Color is outside -1000 to 1000.");
         }
 
         // Values above one encode relative VFX intensity. Preserve their hue here and
