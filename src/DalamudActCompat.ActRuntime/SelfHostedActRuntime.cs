@@ -173,6 +173,7 @@ public sealed class SelfHostedActRuntime : IDisposable
     private bool chatEncounterPublished;
     private bool chatEncounterObservedInCombat;
     private readonly ChineseCombatChatContext chatParser;
+    private readonly IReadOnlySet<uint> limitBreakActionIds;
     private readonly IReadOnlySet<string> limitBreakActionNames;
     private string chatEnemy = string.Empty;
     private string chatZone = string.Empty;
@@ -241,7 +242,24 @@ public sealed class SelfHostedActRuntime : IDisposable
         this.getParserScope = getParserScope ?? (() => ParserScope.All);
         this.getEncounterResetOptions = getEncounterResetOptions ?? (() => default);
         this.observedPlayerIdentities = observedPlayerIdentities ?? playerIdentities;
-        effectiveDamageLedger = new EffectiveDamageLedger(IncludesParserEvent);
+        HashSet<uint> limitBreakActionIds;
+        HashSet<string> limitBreakActionNames;
+        try
+        {
+            (limitBreakActionIds, limitBreakActionNames) = LoadLimitBreakActions(dataManager);
+        }
+        catch (Exception ex)
+        {
+            limitBreakActionIds = [];
+            limitBreakActionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            log.Warning(ex, "Limit Break action metadata could not be loaded.");
+        }
+        this.limitBreakActionIds = limitBreakActionIds;
+        this.limitBreakActionNames = limitBreakActionNames;
+        chatParser = new ChineseCombatChatContext(limitBreakActionNames);
+        log.Information(
+            $"Loaded {limitBreakActionIds.Count} Limit Break action IDs and {limitBreakActionNames.Count} localized names for combat attribution.");
+        effectiveDamageLedger = new EffectiveDamageLedger(IncludesParserEvent, IsLimitBreakAction);
         Dictionary<uint, string> statusNames;
         try
         {
@@ -267,20 +285,6 @@ public sealed class SelfHostedActRuntime : IDisposable
             log.Warning(ex, "Weaponskill action metadata could not be loaded; contextual guarantees will fail closed.");
         }
         raidDpsEstimator = new RaidDpsEstimator(weaponskillActionIds.Contains);
-        HashSet<string> limitBreakActionNames;
-        try
-        {
-            limitBreakActionNames = LoadLimitBreakActionNames(dataManager);
-        }
-        catch (Exception ex)
-        {
-            limitBreakActionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            log.Warning(ex, "Localized Limit Break action names could not be loaded.");
-        }
-        this.limitBreakActionNames = limitBreakActionNames;
-        chatParser = new ChineseCombatChatContext(limitBreakActionNames);
-        log.Information(
-            $"Loaded {limitBreakActionNames.Count} localized Limit Break action names for combat attribution.");
         NativePostNamazuBridge.Configure(
             framework,
             log,
@@ -2501,7 +2505,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         if (NetworkDamageFallbackParser.TryParse(
                 logInfo.originalLogLine,
                 out var networkDamage) &&
-            !limitBreakActionNames.Contains(networkDamage.ActionName) &&
+            !IsLimitBreakAction(networkDamage.ActionId, networkDamage.ActionName) &&
             ResolveNetworkDamageActor(identities, networkDamage) is { } networkActor)
         {
             lock (encounterSync)
@@ -3505,10 +3509,18 @@ public sealed class SelfHostedActRuntime : IDisposable
                         var actorName = item.Identity?.Name ?? item.Combatant.Name;
                         var detailTotals = detailSnapshot.TotalsByCombatant.GetValueOrDefault(displayName);
                         var effectiveDamage = 0L;
+                        var isLimitBreakRow = item.Identity is null &&
+                                              string.Equals(
+                                                  item.Combatant.Name,
+                                                  ChineseCombatChatContext.LimitBreakActorName,
+                                                  StringComparison.OrdinalIgnoreCase);
                         var hasEffectiveDamage = item.Identity is { EntityId: not 0 } &&
                                                  effectiveDamageLedger.TryResolveDamage(
                                                      item.Identity,
                                                      out effectiveDamage);
+                        var hasEffectiveLimitBreakDamage = isLimitBreakRow &&
+                                                           effectiveDamageLedger.TryResolveLimitBreakDamage(
+                                                               out effectiveDamage);
                         // The ledger only counts hits the server confirms with an EffectResult,
                         // matching FFLogs in duties. Striking dummies keep their HP, so most
                         // open-world hits never get one; Day-0 client hooks also do not synthesize
@@ -3516,7 +3528,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         var useEffectResultDamage = Day0ParserPolicy.ShouldUseEffectResultConfirmedDamage(
                             activeEncounterMode,
                             CaptureStatus.IsClientHookActive);
-                        var totalDamage = hasEffectiveDamage && useEffectResultDamage
+                        var totalDamage = (hasEffectiveDamage || hasEffectiveLimitBreakDamage) && useEffectResultDamage
                             ? effectiveDamage
                             : item.Combatant.Damage;
                         var rawHealing = 0L;
@@ -3882,14 +3894,27 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
     }
 
-    private static HashSet<string> LoadLimitBreakActionNames(IDataManager dataManager)
+    private bool IsLimitBreakAction(uint actionId, string actionName)
+        => actionId != 0 && limitBreakActionIds.Contains(actionId) ||
+           !string.IsNullOrWhiteSpace(actionName) && limitBreakActionNames.Contains(actionName);
+
+    private static (HashSet<uint> Ids, HashSet<string> Names) LoadLimitBreakActions(IDataManager dataManager)
     {
+        var ids = new HashSet<uint>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var action in dataManager.GetExcelSheet<Lumina.Excel.Sheets.Action>())
         {
+            var categoryId = action.ActionCategory.RowId;
+            if (action.IsPvP || categoryId is not (9 or 15))
+            {
+                continue;
+            }
+
+            ids.Add(action.RowId);
             if (!IsDamageDealingLimitBreakAction(
-                    action.ActionCategory.RowId,
-                    action.CanTargetHostile))
+                    categoryId,
+                    action.CanTargetHostile,
+                    action.TargetArea))
             {
                 continue;
             }
@@ -3900,17 +3925,19 @@ public sealed class SelfHostedActRuntime : IDisposable
                 names.Add(name);
             }
         }
-        return names;
+        return (ids, names);
     }
 
     internal static bool IsDamageDealingLimitBreakAction(
         uint actionCategoryId,
-        bool canTargetHostile)
+        bool canTargetHostile,
+        bool targetArea = false)
     {
         // Tank and healer limit breaks share the LB action categories but emit no damage.
         // Treating them as damage context lets the next unrelated split combat line leak into
-        // the synthetic LB row, so only hostile-targeting LB actions may own damage output.
-        return actionCategoryId is 9 or 15 && canTargetHostile;
+        // the synthetic LB row, so only hostile-targeting or ground-targeted LB actions may
+        // own damage output.
+        return actionCategoryId is 9 or 15 && (canTargetHostile || targetArea);
     }
 
     private static HashSet<uint> LoadWeaponskillActionIds(IDataManager dataManager)
