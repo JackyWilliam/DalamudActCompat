@@ -91,11 +91,11 @@ is enabled after installation and starts last in its own dedicated Host process.
     release, and the build keeps the version number the source declares.
   - Redistribution is authorized by the author; the upstream repository does
     not declare an SPDX license.
-- SilverDasher 0.6.0.4
+- SilverDasher 0.7.0.1
   - Author/copyright: The Players / SilverDasher
   - Support: QQ group `582145824`
   - Project: <https://www.ffcafe.cn/act/>
-  - Complete package SHA-256: `8D73B14AF27CC4781DDF09B7926C5D99A11CD5B8A02B94FD90430ACF38371866`
+  - Complete package SHA-256: `B51C8D09789D30AB38A44137B476B08413A9761CE21C728A2B92F03961D5C553`
   - Entry DLL SHA-256: `A3F356743A438B49CC0796858CA3B127E79DE90E4D7E960177EBDA50A8568CF8`
   - The supplied package contains no license file. Redistribution of this
     bundled version was authorized by the upstream maintainer through direct

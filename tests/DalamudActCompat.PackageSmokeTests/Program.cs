@@ -664,17 +664,18 @@ try
         var silverDasher = await installer.InstallAsync(
             silverDasherPackage,
             CancellationToken.None);
+        var expectedCoreVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(corePath).FileVersion;
         Assert(
             silverDasher.Manifest is
             {
                 Id: "silverdasher",
-                Version: "0.6.0.4",
                 EntryType: "SilverDasher.Loader.Loader",
             } &&
+            silverDasher.Manifest.Version == expectedCoreVersion &&
             silverDasher.Manifest.EntryAssembly.EndsWith(
                 "SilverDasher.dll",
                 StringComparison.OrdinalIgnoreCase),
-            "The original SilverDasher 0.6.0.4 package did not produce the required compatibility manifest.");
+            $"The original SilverDasher {expectedCoreVersion} package did not produce the required compatibility manifest.");
         Assert(
             File.Exists(Path.Combine(
                 silverDasher.InstallDirectory,
@@ -2127,6 +2128,57 @@ static void ValidatePictoActOverlayCommands()
     Assert(
         rejectedTargetAndAngle,
         "PictoACT accepted mutually exclusive Target and Angle fields.");
+
+    // M8S P2 roulette safe zones batch 10 shapes and 4 Change commands ending with
+    // "Color: 0, 10, 100, 0.1" for dim m0559donut_o0v; rejecting HDR channels > 32
+    // aborted the entire transaction and hid all five platforms' safe-zone drawings.
+    overlay.Apply("Action: Remove");
+    overlay.Apply(
+        "Omen: Rect\nTag: M8s_转盘_0L_侧\nt: 7.9\nθ: dir2rad(0, -5) + 0 * π/5\nPos: 7, -8\nScale: 1, 16\n---\n" +
+        "Omen: Rect\nTag: M8s_转盘_0R_侧\nt: 7.9\nθ: dir2rad(0, -5) + 0 * π/5\nPos: -7, -8\nScale: 1, 16\n---\n" +
+        "Omen: Fan180\nTag: M8s_转盘_1L_中\nt: 7.9\nθ: dir2rad(0, -5) + 2 * π/5\nPos: 0, -17.5\nAngle: π/2\nScale: 4\n---\n" +
+        "Omen: Fan180\nTag: M8s_转盘_1R_中\nt: 7.9\nθ: dir2rad(0, -5) + 2 * π/5\nPos: 0, -17.5\nAngle: -π/2\nScale: 4\n---\n" +
+        "Omen: Fan30\nTag: M8s_转盘_2L_前\nt: 7.9\nθ: dir2rad(0, -5) + 4 * π/5\nAngle: π - 15°\nScale: 16\n---\n" +
+        "Omen: Fan30\nTag: M8s_转盘_2R_前\nt: 7.9\nθ: dir2rad(0, -5) + 4 * π/5\nAngle: π + 15°\nScale: 16\n---\n" +
+        "Omen: m0559donut_o0v\nTag: M8s_转盘_3L_后\nt: 7.9\nθ: dir2rad(0, -5) + 6 * π/5\nAngle: π - 20°\nScale: 22 / 0.75\n---\n" +
+        "Omen: m0559donut_o0v\nTag: M8s_转盘_3R_后\nt: 7.9\nθ: dir2rad(0, -5) + 6 * π/5\nAngle: π + 20°\nScale: 22 / 0.75\n---\n" +
+        "Omen: Fan30\nTag: M8s_转盘_4L_前\nt: 7.9\nθ: dir2rad(0, -5) + 8 * π/5\nAngle: π - 15°\nScale: 16\n---\n" +
+        "Omen: Fan30\nTag: M8s_转盘_4R_前\nt: 7.9\nθ: dir2rad(0, -5) + 8 * π/5\nAngle: π + 15°\nScale: 16\n---\n" +
+        "Action: Change\nRegex: ^M8s_转盘_[0-4][LR]\nO: 100, 100, -150\n---\n" +
+        "Action: Change\nRegex: ^M8s_转盘_[0-4][LR]_(?!后|侧)\nColor: 0, 1.5, 15, 1\n---\n" +
+        "Action: Change\nRegex: ^M8s_转盘_[0-4][LR]_(?=侧)\nColor: 0, 1.5, 15, 3\n---\n" +
+        "Action: Change\nRegex: ^M8s_转盘_[0-4][LR]_(?=后)\nColor:  0, 10, 100, 0.1");
+    var m8sRoulette = overlay.ShapeSnapshot;
+    Assert(
+        m8sRoulette.Count == 10 &&
+        m8sRoulette.All(shape => MathF.Abs(shape.Position.Y - -150f) < 0.001f) &&
+        m8sRoulette.Count(shape =>
+            shape.VfxPath == "vfx/omen/eff/m0559donut_o0v.avfx" &&
+            shape.Color == new Vector4(0f, 10f, 100f, 0.1f)) == 2 &&
+        m8sRoulette.Count(shape => shape.Color == new Vector4(0f, 1.5f, 15f, 3f)) == 2 &&
+        m8sRoulette.Count(shape => shape.Color == new Vector4(0f, 1.5f, 15f, 1f)) == 6,
+        "PictoACT did not preserve all M8S P2 roulette safe zones and HDR blue colors.");
+
+    overlay.Apply("Action: Change\nRegex: ^M8s_转盘_3L\nO: 100, 100, -1000");
+    var afterLaser = overlay.ShapeSnapshot;
+    Assert(
+        afterLaser.Count(shape => MathF.Abs(shape.Position.Y - -1000f) < 0.001f) == 1 &&
+        afterLaser.Count(shape => MathF.Abs(shape.Position.Y - -150f) < 0.001f) == 9,
+        "PictoACT laser Change did not hide only the unsafe half of the M8S platform.");
+
+    var rejectedOutOfRangeColor = false;
+    try
+    {
+        _ = PictoActOverlayService.Parse("Omen: Circle\nScale: 1\nColor: 0, 0, 1001, 1");
+    }
+    catch (InvalidDataException)
+    {
+        rejectedOutOfRangeColor = true;
+    }
+
+    Assert(
+        rejectedOutOfRangeColor,
+        "PictoACT accepted a Color channel exceeding the safe 1000 limit.");
 }
 
 static void ValidatePluginRepositoryMetadata()
@@ -6350,11 +6402,11 @@ static async Task ValidateBundledPluginDisclosureAsync(string testRoot)
     Assert(
         pending.Any(plugin =>
             plugin.Id == "silverdasher" &&
-            plugin.Version == "0.6.0.4" &&
+            plugin.Version == "0.7.0.1" &&
             plugin.Maintainer.Contains("582145824", StringComparison.Ordinal) &&
             plugin.DisableOnlineUpdates &&
             !plugin.EnableAfterInstall &&
-            plugin.PackageSha256 == "0999e18e103d0c9e8e7db3dfde12b23f1ff2df9565472d2aa832ebeaa3f7341d" &&
+            plugin.PackageSha256 == "b51c8d09789d30ab38a44137b476b08413a9761ce21c728a2b92f03961d5c553" &&
             File.Exists(plugin.PackagePath)),
         "SilverDasher complete-package version, support group, fixed hash, or bundled artifact is missing.");
     Assert(
@@ -6396,7 +6448,7 @@ static async Task ValidateBundledPluginDisclosureAsync(string testRoot)
         plugin.Manifest.Id == "silverdasher");
     Assert(
         !installedSilverDasher.Enabled &&
-        installedSilverDasher.DisplayVersion == "0.6.0.4" &&
+        installedSilverDasher.DisplayVersion == "0.7.0.1" &&
         !installedSilverDasher.HasVersionMismatch,
         "The bundled SilverDasher install did not preserve its disabled default or Core version.");
     Assert(
@@ -10250,6 +10302,50 @@ static void ValidateEffectiveDamageLedger()
         delayedSnapshot.SourceTotals["10000001"] == 60 &&
         delayedSnapshot.SourceTotals["40000001"] == 40,
         "Parser-delayed periodic candidates were flushed before complete player/pet attribution or remained under a name-only owner key.");
+
+    var limitBreakIds = new HashSet<uint> { 0xC8, 0xD0 };
+    var limitBreakLedger = new EffectiveDamageLedger(
+        isLimitBreakAction: (actionId, _) => limitBreakIds.Contains(actionId));
+    limitBreakLedger.StartEncounter(identities);
+    var lbTime = first.AddSeconds(20);
+    // Boss starts at 500 HP. Limit Break deals 300 confirmed damage (0x012C), leaving 200 HP.
+    limitBreakLedger.ObserveRawLine(
+        lbTime,
+        "21|2026-08-12T20:10:21+08:00|10000001|Player One|C8|Braver|40000020|Boss|000003|012C0000|0|0|0|0|0|0|0|0|0|0|0|0|0|0|500|500|10000|10000|||0|0|0|0|100000|100000|10000|10000|||0|0|0|0|00000010|0|raw-lb-01");
+    limitBreakLedger.ObserveRawLine(
+        lbTime.AddMilliseconds(200),
+        "37|2026-08-12T20:10:21.200+08:00|40000020|Boss|00000010|200|");
+    // Healer Limit Break heals 36,932 (flags=4, value=90448000); must not inflate personal HPS.
+    limitBreakLedger.ObserveRawLine(
+        lbTime.AddMilliseconds(400),
+        "22|2026-08-12T20:10:21.400+08:00|10000001|Player One|D0|Healing Wind|10000001|Player One|4|90448000|0|0|0|0|0|0|0|0|0|0|0|0|0|0|100000|100000|10000|10000|||0|0|0|0|100000|100000|10000|10000|||0|0|0|0|00000011|0|raw-lb-heal");
+    // Follow-up player hit deals 300 raw damage (0x012C) to kill the 200-HP boss -> 200 effective damage.
+    limitBreakLedger.ObserveRawLine(
+        lbTime.AddSeconds(1),
+        "21|2026-08-12T20:10:22+08:00|10000001|Player One|07|Attack|40000020|Boss|000003|012C0000|0|0|0|0|0|0|0|0|0|0|0|0|0|0|200|500|10000|10000|||0|0|0|0|100000|100000|10000|10000|||0|0|0|0|00000012|0|raw-lb-02");
+    limitBreakLedger.ObserveRawLine(
+        lbTime.AddSeconds(1).AddMilliseconds(200),
+        "37|2026-08-12T20:10:22.200+08:00|40000020|Boss|00000012|0|");
+    var lbSnapshot = limitBreakLedger.GetSnapshot();
+    var lbCommitted = limitBreakLedger.GetCommittedEventsSince(0, out _);
+    Assert(
+        limitBreakLedger.TryResolveDamage(player, out var postLbPlayerDamage) &&
+        postLbPlayerDamage == 200 &&
+        limitBreakLedger.TryResolveLimitBreakDamage(out var effectiveLbDamage) &&
+        effectiveLbDamage == 300 &&
+        lbSnapshot.OwnerDamage == 200 &&
+        lbCommitted.Count == 1 &&
+        lbCommitted[0].AbilityName == "Attack" &&
+        limitBreakLedger.TryResolveHealing(player, out var postLbPlayerHealing) &&
+        postLbPlayerHealing == 0,
+        "Limit Break damage or healing leaked into the casting player's effective totals, failed to track effective LB damage, or failed to update target HP.");
+
+    // Without Limit Break metadata the LB row must fall back to ACT's total, not show 0.
+    var noMetadataLedger = new EffectiveDamageLedger();
+    noMetadataLedger.StartEncounter(identities);
+    Assert(
+        !noMetadataLedger.TryResolveLimitBreakDamage(out _),
+        "The Limit Break row claimed an effective total although no Limit Break metadata was loaded.");
 }
 
 static void ValidateEncounterDurationTracker()
@@ -12774,7 +12870,7 @@ static void ValidateLegacyResourceRuntimeDependencies()
         "BundledActPlugins/act.foxtts/ACT.FoxTTS.dll",
         "BundledActPlugins/act.foxtts/LICENSE.txt",
         "BundledActPlugins/postnamazu/PostNamazu.dll",
-        "BundledActPlugins/silverdasher/SilverDasher-0.6.0.4-cafe.zip",
+        "BundledActPlugins/silverdasher/SilverDasher-0.7.0.1-cafe.zip",
         "BundledActPlugins/matcha/Cafe.Matcha-26.9.26.1753-dact5.zip",
         "BundledActPlugins/matcha/LICENSE.txt",
         "BundledActPlugins/matcha/BUILD.md",
@@ -13229,10 +13325,12 @@ static void ValidateChineseCombatChatParsing()
     Assert(
         SelfHostedActRuntime.IsDamageDealingLimitBreakAction(9, canTargetHostile: true) &&
         SelfHostedActRuntime.IsDamageDealingLimitBreakAction(15, canTargetHostile: true) &&
+        SelfHostedActRuntime.IsDamageDealingLimitBreakAction(9, canTargetHostile: false, targetArea: true) &&
+        SelfHostedActRuntime.IsDamageDealingLimitBreakAction(15, canTargetHostile: false, targetArea: true) &&
         !SelfHostedActRuntime.IsDamageDealingLimitBreakAction(9, canTargetHostile: false) &&
         !SelfHostedActRuntime.IsDamageDealingLimitBreakAction(15, canTargetHostile: false) &&
         !SelfHostedActRuntime.IsDamageDealingLimitBreakAction(2, canTargetHostile: true),
-        "Defensive Limit Break actions can still claim an unrelated damage line.");
+        "Defensive Limit Break actions can still claim an unrelated damage line or ground-targeted caster LBs were missed.");
 
     var limitBreakContext = new ChineseCombatChatContext(
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "终结时刻" });
@@ -13260,6 +13358,7 @@ static void ValidateChineseCombatChatParsing()
         chineseNetworkDamage.SourceId == 0x10028D6F &&
         chineseNetworkDamage.SourceName == "埃斯蒂尼安丿" &&
         chineseNetworkDamage.TargetName == "木人" &&
+        chineseNetworkDamage.ActionId == 0x5EF8 &&
         chineseNetworkDamage.ActionName == "注药III" &&
         chineseNetworkDamage.Damage == 40803 &&
         chineseNetworkDamage.IsCritical &&

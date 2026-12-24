@@ -651,7 +651,7 @@ internal sealed class LegacyPluginRuntime : IDisposable
                     id,
                     "Native game memory",
                     "brokered",
-                    "The single process-access call is rewritten to the SilverDasher-only NativeGameMemory bridge.");
+                    "Both process-access calls (Init and EnsureGame) are rewritten to the SilverDasher-only NativeGameMemory bridge.");
                 SetStage(
                     id,
                     "Windows notifications",

@@ -198,6 +198,8 @@ ValidateTriggernometryWebAddressLaunchUsesShell();
 ValidateTriggernometryPlaceholderProcessTestIsSkipped();
 ValidateTriggernometryU6bCompatibilityPatch();
 ValidateTriggernometryAndPostNamazuPermissionGates();
+ValidateSilverDasherReplaySkipsProcessChanged();
+ValidateSilverDasherOpcodeNormalization();
 if (triggernometryAssembly is not null)
 {
     ValidateTriggernometryAssemblyRewrite(triggernometryAssembly);
@@ -5243,25 +5245,6 @@ void ValidateSilverDasherAssemblyRewrite(string sourceRoot)
         normalizedPayload["c"]?["x"]?.Type == JTokenType.Integer &&
         normalizedPayload["c"]?["y"]?.Type == JTokenType.Integer,
         "SilverDasher MQTT integer-string compatibility did not normalize the exact known fields.");
-    var normalizedOpcodePayload = JObject.Parse(
-        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
-            "{\"version\":\"1\",\"data\":[" +
-            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
-            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
-            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}]}"));
-    var normalizedOpcodes = normalizedOpcodePayload["data"]!
-        .Children<JObject>()
-        .ToDictionary(item => item.Value<string>("name")!, StringComparer.Ordinal);
-    // SilverDasher's FateInfo is the same packet as Matcha's FateInfo in both regions.
-    Assert(
-        normalizedOpcodePayload.Value<string>("version") == "20261125" &&
-        normalizedOpcodes["InitZone"].Value<string>("cn") == "0x00CA" &&
-        normalizedOpcodes["InitZone"].Value<string>("global") == "0x00CA" &&
-        normalizedOpcodes["FateInfo"].Value<string>("cn") == "0x031D" &&
-        normalizedOpcodes["FateInfo"].Value<string>("global") == "0x031D" &&
-        normalizedOpcodes["ActorControlSelf"].Value<string>("cn") == "0x034E" &&
-        normalizedOpcodes["ActorControlSelf"].Value<string>("global") == "0x034E",
-        "SilverDasher opcode data was not normalized to 2026.11.25.");
     var judge = rewrittenCore
                        .GetType("SilverDasher.ACT.Doppelgangers.Tailor", throwOnError: true)!
                        .GetMethod(
@@ -5283,7 +5266,11 @@ void ValidateSilverDasherAssemblyRewrite(string sourceRoot)
     var patchedCore = new DirectoryInfo(cacheRoot)
         .EnumerateFiles("SilverDasher.Core-*.dll")
         .OrderByDescending(file => file.LastWriteTimeUtc)
-        .FirstOrDefault()
+        .FirstOrDefault(file =>
+        {
+            using var candidate = AssemblyDefinition.ReadAssembly(file.FullName);
+            return candidate.Name.Version == rewrittenCore.GetName().Version;
+        })
         ?? throw new FileNotFoundException("No patched SilverDasher core was produced.", cacheRoot);
     var patchedZodiark = new DirectoryInfo(cacheRoot)
         .EnumerateFiles("SilverDasher.ManagedZodiark-*.dll")
@@ -5292,7 +5279,7 @@ void ValidateSilverDasherAssemblyRewrite(string sourceRoot)
         ?? throw new FileNotFoundException("No patched SilverDasher Zodiark was produced.", cacheRoot);
     var patchedWeaver = new FileInfo(Path.Combine(
         cacheRoot,
-        "SilverDasher.Weaver-CD77EC62F7802C50BE02EC99AA83DFD5DE6CED7A41A4A866F80FB8A7509E26E1.dll"));
+        "SilverDasher.Weaver-9959074A7D3821714820CCE5E40BDCE8E6DEABF6F5599AAAAD641361157C43BF.dll"));
     if (!patchedWeaver.Exists)
     {
         throw new FileNotFoundException(
@@ -5311,12 +5298,12 @@ void ValidateSilverDasherAssemblyRewrite(string sourceRoot)
         .Select(pair => pair.index)
         .ToArray();
     Assert(
-        changedWeaverOffsets.SequenceEqual([0x3254]) &&
-        originalWeaverImage[0x3254] == 0x0B &&
-        patchedWeaverImage[0x3254] == 0x05 &&
+        changedWeaverOffsets.SequenceEqual([0x3044]) &&
+        originalWeaverImage[0x3044] == 0x0B &&
+        patchedWeaverImage[0x3044] == 0x05 &&
         Convert.ToHexString(
             System.Security.Cryptography.SHA256.HashData(patchedWeaverImage)) ==
-        "CD77EC62F7802C50BE02EC99AA83DFD5DE6CED7A41A4A866F80FB8A7509E26E1",
+        "9959074A7D3821714820CCE5E40BDCE8E6DEABF6F5599AAAAD641361157C43BF",
         "SilverDasher Weaver compatibility changed more than its exact process-attach branch.");
 
     using (var loader = AssemblyDefinition.ReadAssembly(patchedLoader.FullName))
@@ -5400,17 +5387,27 @@ void ValidateSilverDasherAssemblyRewrite(string sourceRoot)
         var networkReceive = core.MainModule
             .GetType("SilverDasher.ACT.Doppelgangers.Overseer")
             .Methods.Single(method => method.Name == "OnNetworkReceive");
+        var opcodeVar = networkReceive.Body.Variables.Single(variable =>
+            variable.VariableType.FullName == "SilverDasher.ACT.Enums.OpcodeType");
         var opcodeStoreIndex = networkReceive.Body.Instructions
             .Select((instruction, index) => (instruction, index))
-            .Single(pair => pair.instruction.OpCode.Code == Code.Stloc_0)
+            .Single(pair => pair.instruction.OpCode.Code switch
+            {
+                Code.Stloc_0 => opcodeVar.Index == 0,
+                Code.Stloc_1 => opcodeVar.Index == 1,
+                Code.Stloc_2 => opcodeVar.Index == 2,
+                Code.Stloc_3 => opcodeVar.Index == 3,
+                Code.Stloc_S or Code.Stloc => pair.instruction.Operand is VariableDefinition v && v.Index == opcodeVar.Index,
+                _ => false,
+            })
             .index;
         var unknownOpcodeGuard =
-            networkReceive.Body.Instructions[opcodeStoreIndex + 1].OpCode.Code == Code.Ldloc &&
+            networkReceive.Body.Instructions[opcodeStoreIndex + 1].OpCode.Code is Code.Ldloc or Code.Ldloc_S or Code.Ldloc_0 or Code.Ldloc_1 &&
             networkReceive.Body.Instructions[opcodeStoreIndex + 2].OpCode.FlowControl == FlowControl.Cond_Branch &&
             networkReceive.Body.Instructions[opcodeStoreIndex + 3].OpCode.Code == Code.Ret;
         Assert(
-            processBridgeCalls == 1 && legacyProcessCalls == 0 &&
-            ttsBridgeCalls == 2 && legacyTtsCalls == 0 &&
+            processBridgeCalls == 2 && legacyProcessCalls == 0 &&
+            ttsBridgeCalls == 3 && legacyTtsCalls == 0 &&
             notificationBridgeCalls == 1 && nativeNotificationCalls == 0 &&
             combatantRepositoryCalls == 1 && dynamicCombatantNames == 0 &&
             mqttNormalizationCalls == 1 && opcodeDataBridgeCalls == 1 &&
@@ -5556,6 +5553,180 @@ void ValidateSilverDasherNotificationRouting()
     {
         configureWindowsWriter.Invoke(null, [null]);
         configureSender.Invoke(null, [null]);
+    }
+}
+
+void ValidateSilverDasherOpcodeNormalization()
+{
+    var normalizedOpcodePayload = JObject.Parse(
+        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
+            "{\"version\":\"1\",\"data\":[" +
+            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
+            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
+            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}]}"));
+    var normalizedOpcodes = normalizedOpcodePayload["data"]!
+        .Children<JObject>()
+        .ToDictionary(item => item.Value<string>("name")!, StringComparer.Ordinal);
+    // SilverDasher's FateInfo is the same packet as Matcha's FateInfo in both regions.
+    Assert(
+        normalizedOpcodePayload.Value<string>("version") == "20261125" &&
+        normalizedOpcodes["InitZone"].Value<string>("cn") == "0x00CA" &&
+        normalizedOpcodes["InitZone"].Value<string>("global") == "0x00CA" &&
+        normalizedOpcodes["FateInfo"].Value<string>("cn") == "0x031D" &&
+        normalizedOpcodes["FateInfo"].Value<string>("global") == "0x031D" &&
+        normalizedOpcodes["ActorControlSelf"].Value<string>("cn") == "0x034E" &&
+        normalizedOpcodes["ActorControlSelf"].Value<string>("global") == "0x034E",
+        "SilverDasher opcode data was not normalized to 2026.11.25.");
+    var normalizedCeOpcodePayload = JObject.Parse(
+        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
+            "{\"version\":\"1\",\"data\":[" +
+            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
+            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
+            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}," +
+            "{\"name\":\"CEDirector\",\"cn\":\"0x7\",\"cnl\":48,\"global\":\"0xFFFF\",\"globall\":-1}]}"));
+    var normalizedCeOpcodes = normalizedCeOpcodePayload["data"]!
+        .Children<JObject>()
+        .ToDictionary(item => item.Value<string>("name")!, StringComparer.Ordinal);
+    Assert(
+        normalizedCeOpcodePayload.Value<string>("version") == "20261206" &&
+        normalizedCeOpcodes["InitZone"].Value<string>("cn") == "0x00CA" &&
+        normalizedCeOpcodes["InitZone"].Value<string>("global") == "0x00CA" &&
+        normalizedCeOpcodes["FateInfo"].Value<string>("cn") == "0x031D" &&
+        normalizedCeOpcodes["FateInfo"].Value<string>("global") == "0x031D" &&
+        normalizedCeOpcodes["ActorControlSelf"].Value<string>("cn") == "0x034E" &&
+        normalizedCeOpcodes["ActorControlSelf"].Value<string>("global") == "0x034E" &&
+        normalizedCeOpcodes["CEDirector"].Value<string>("cn") == "0x0304" &&
+        normalizedCeOpcodes["CEDirector"].Value<string>("global") == "0x0304" &&
+        normalizedCeOpcodes["CEDirector"].Value<int>("globall") == 48,
+        "SilverDasher 0.7 opcode data was not normalized with CEDirector.");
+    // A null globall (upstream table shape drift) must fall back instead of throwing.
+    var nullGloballPayload = JObject.Parse(
+        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
+            "{\"version\":\"1\",\"data\":[" +
+            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
+            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
+            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}," +
+            "{\"name\":\"CEDirector\",\"cn\":\"0x7\",\"cnl\":48,\"global\":\"0xFFFF\",\"globall\":null}]}"));
+    Assert(
+        nullGloballPayload["data"]!.Children<JObject>()
+            .Single(item => item.Value<string>("name") == "CEDirector")
+            .Value<int>("globall") == 48,
+        "SilverDasher CEDirector with a null globall was not normalized to 48 bytes.");
+}
+
+void ValidateSilverDasherReplaySkipsProcessChanged()
+{
+    var hostAssembly = typeof(HostPluginBridge).Assembly;
+    var subscriptionType = hostAssembly.GetType(
+                               "DalamudActCompat.Host.SilverDasherDataSubscription",
+                               throwOnError: true)!;
+    var configurePermissions = typeof(HostPluginBridge).GetMethod(
+                                   "ConfigurePermissions",
+                                   BindingFlags.Static | BindingFlags.NonPublic)
+                               ?? throw new MissingMethodException(
+                                   typeof(HostPluginBridge).FullName,
+                                   "ConfigurePermissions");
+    var configureGameProcess = typeof(HostPluginBridge).GetMethod(
+                                   "ConfigureGameProcess",
+                                   BindingFlags.Static | BindingFlags.NonPublic)
+                               ?? throw new MissingMethodException(
+                                   typeof(HostPluginBridge).FullName,
+                                   "ConfigureGameProcess");
+    var configureSubscription = typeof(HostPluginBridge).GetMethod(
+                                    "ConfigureSilverDasherSubscription",
+                                    BindingFlags.Static | BindingFlags.NonPublic)
+                                ?? throw new MissingMethodException(
+                                    typeof(HostPluginBridge).FullName,
+                                    "ConfigureSilverDasherSubscription");
+    var publishZone = typeof(HostPluginBridge).GetMethod(
+                          "PublishSilverDasherZone",
+                          BindingFlags.Static | BindingFlags.NonPublic)
+                      ?? throw new MissingMethodException(
+                          typeof(HostPluginBridge).FullName,
+                          "PublishSilverDasherZone");
+    var replayState = typeof(HostPluginBridge).GetMethod(
+                          "ReplaySilverDasherState",
+                          BindingFlags.Static | BindingFlags.NonPublic)
+                      ?? throw new MissingMethodException(
+                          typeof(HostPluginBridge).FullName,
+                          "ReplaySilverDasherState");
+    var permissionsField = typeof(HostPluginBridge).GetField(
+                               "permissions",
+                               BindingFlags.Static | BindingFlags.NonPublic)
+                           ?? throw new MissingFieldException(
+                               typeof(HostPluginBridge).FullName,
+                               "permissions");
+    var previousPermissions = permissionsField.GetValue(null);
+    var subscription = (IDisposable)Activator.CreateInstance(subscriptionType)!;
+    var zoneField = subscriptionType.GetField(
+                        "zoneChanged",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new MissingFieldException(subscriptionType.FullName, "zoneChanged");
+    var processField = subscriptionType.GetField(
+                           "processChanged",
+                           BindingFlags.Instance | BindingFlags.NonPublic)
+                       ?? throw new MissingFieldException(subscriptionType.FullName, "processChanged");
+    var subscriptionPublishZone = subscriptionType.GetMethod(
+                                      "PublishZone",
+                                      BindingFlags.Instance | BindingFlags.Public)
+                                  ?? throw new MissingMethodException(
+                                      subscriptionType.FullName,
+                                      "PublishZone");
+    var replayedZones = new List<(uint TerritoryId, string ZoneName)>();
+    var processChangedCalls = 0;
+    using var sentinelObserved = new ManualResetEventSlim();
+    zoneField.SetValue(
+        subscription,
+        (FFXIV_ACT_Plugin.Common.ZoneChangedDelegate)((territoryId, zoneName) =>
+        {
+            if (territoryId == uint.MaxValue)
+            {
+                sentinelObserved.Set();
+                return;
+            }
+
+            replayedZones.Add((territoryId, zoneName));
+        }));
+    processField.SetValue(
+        subscription,
+        (FFXIV_ACT_Plugin.Common.ProcessChangedDelegate)(_ =>
+            Interlocked.Increment(ref processChangedCalls)));
+
+    try
+    {
+        configurePermissions.Invoke(
+            null,
+            [
+                new HostPermissionSnapshot(
+                    new Dictionary<string, IReadOnlyList<string>>
+                    {
+                        ["silverdasher"] = ["ReadCombatLogs", "NativeGameMemory"],
+                    },
+                    ["silverdasher"]),
+            ]);
+        configureGameProcess.Invoke(null, [Environment.ProcessId]);
+        configureSubscription.Invoke(null, [null]);
+        publishZone.Invoke(null, [new HostZoneEvent(129, "Limsa", DateTimeOffset.UtcNow)]);
+        configureSubscription.Invoke(null, [subscription]);
+        replayState.Invoke(null, null);
+        // The dispatcher is single-threaded FIFO, so observing a sentinel zone guarantees
+        // every event enqueued by ReplaySilverDasherState has already been dispatched.
+        subscriptionPublishZone.Invoke(subscription, [uint.MaxValue, "sentinel"]);
+        Assert(
+            sentinelObserved.Wait(TimeSpan.FromSeconds(2)),
+            "SilverDasher isolated dispatcher did not flush replayed startup events.");
+        Assert(
+            replayedZones.Count == 1 &&
+            replayedZones[0] == (129u, "Limsa") &&
+            Volatile.Read(ref processChangedCalls) == 0,
+            "ReplaySilverDasherState must replay the latest zone without firing a duplicate ProcessChanged event: " +
+            $"zones={replayedZones.Count}, processChanged={Volatile.Read(ref processChangedCalls)}.");
+    }
+    finally
+    {
+        configureSubscription.Invoke(null, [null]);
+        subscription.Dispose();
+        permissionsField.SetValue(null, previousPermissions);
     }
 }
 

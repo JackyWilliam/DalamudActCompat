@@ -33,10 +33,10 @@ public static partial class LegacyAssemblyRewriter
         "D8D134DDBBE60E82C6C3C28C8058446380F5C6BABD73A2666E9575E1E0C44200";
     private const string SilverDasherWeaverFileName = "SilverDasher.Weaver.dll";
     private const string SilverDasherWeaverSha256 =
-        "20FE1491A9B35BB5096F25D1115A3E51F2C8BBAE2B741C204C2069ADDA507ECC";
+        "6DDE51EAF00369F9419F928216CFDCF4F7B055AB647F9A2987FAE614E0B6E074";
     private const string SilverDasherCompatibleWeaverSha256 =
-        "CD77EC62F7802C50BE02EC99AA83DFD5DE6CED7A41A4A866F80FB8A7509E26E1";
-    private const int SilverDasherWeaverProcessAttachJumpOffset = 0x3254;
+        "9959074A7D3821714820CCE5E40BDCE8E6DEABF6F5599AAAAD641361157C43BF";
+    private const int SilverDasherWeaverProcessAttachJumpOffset = 0x3044;
 
     public static Assembly LoadMatcha(
         string assemblyPath,
@@ -417,19 +417,13 @@ public static partial class LegacyAssemblyRewriter
             .SelectMany(EnumerateTypes)
             .SelectMany(type => type.Methods)
             .Where(method => method.HasBody)
-            .SelectMany(method => method.Body.Instructions)
-            .Where(instruction =>
-                instruction.Operand is MethodReference called &&
+            .SelectMany(method => method.Body.Instructions.Select(instruction => (method, instruction)))
+            .Where(pair =>
+                pair.instruction.Operand is MethodReference called &&
                 called.DeclaringType.FullName == "FFXIV_ACT_Plugin.Common.IDataRepository" &&
                 called.Name == "GetCurrentFFXIVProcess" &&
                 called.Parameters.Count == 0)
             .ToArray();
-        if (processCalls.Length != 1)
-        {
-            throw new InvalidOperationException(
-                $"SilverDasher process-access surface changed; expected 1 call, found {processCalls.Length}.");
-        }
-
         var primal = module.GetType("SilverDasher.ACT.Doppelgangers.Primal")
                      ?? throw new TypeLoadException(
                          "SilverDasher Primal compatibility target is missing.");
@@ -439,10 +433,19 @@ public static partial class LegacyAssemblyRewriter
             method.Parameters.Count == 0 &&
             method.ReturnType.MetadataType == MetadataType.Void)
                    ?? throw new MissingMethodException(primal.FullName, "Init()");
-        if (!init.Body.Instructions.Contains(processCalls[0]))
+        var ensureGame = primal.Methods.SingleOrDefault(method =>
+            method.Name == "EnsureGame" &&
+            !method.IsStatic &&
+            method.Parameters.Count == 0 &&
+            method.ReturnType.MetadataType == MetadataType.Boolean)
+                         ?? throw new MissingMethodException(primal.FullName, "EnsureGame()");
+        MethodDefinition[] expectedProcessMethods = [init, ensureGame];
+        if (processCalls.Length != expectedProcessMethods.Length ||
+            !expectedProcessMethods.All(expected =>
+                processCalls.Count(pair => pair.method == expected) == 1))
         {
             throw new InvalidOperationException(
-                "SilverDasher process access moved outside Primal.Init; refusing a broad rewrite.");
+                $"SilverDasher process-access surface changed; expected {expectedProcessMethods.Length} exact calls in Primal, found {processCalls.Length}.");
         }
 
         var changeProcess = primal.Methods.SingleOrDefault(method =>
@@ -458,21 +461,23 @@ public static partial class LegacyAssemblyRewriter
             typeof(HostPluginBridge).GetMethod(
                 nameof(HostPluginBridge.GetSilverDasherGameProcess),
                 BindingFlags.Public | BindingFlags.Static)!);
-        var changeProcessCalls = init.Body.Instructions.Count(instruction =>
-            instruction.Operand is MethodReference called &&
-            called.FullName == changeProcess.FullName);
-        if (changeProcessCalls != 1)
+        foreach (var (method, processCall) in processCalls)
         {
-            throw new InvalidOperationException(
-                $"SilverDasher process-change surface changed; expected 1 call, found {changeProcessCalls}.");
-        }
+            var changeProcessCalls = method.Body.Instructions.Count(instruction =>
+                instruction.Operand is MethodReference called &&
+                called.FullName == changeProcess.FullName);
+            if (changeProcessCalls != 1)
+            {
+                throw new InvalidOperationException(
+                    $"SilverDasher process-change surface in {method.FullName} changed; expected 1 call, found {changeProcessCalls}.");
+            }
 
-        var processCall = processCalls[0];
-        processCall.OpCode = OpCodes.Pop;
-        processCall.Operand = null;
-        init.Body.GetILProcessor().InsertAfter(
-            processCall,
-            Instruction.Create(OpCodes.Call, getProcess));
+            processCall.OpCode = OpCodes.Pop;
+            processCall.Operand = null;
+            method.Body.GetILProcessor().InsertAfter(
+                processCall,
+                Instruction.Create(OpCodes.Call, getProcess));
+        }
 
         var ttsCalls = module.Types
             .SelectMany(EnumerateTypes)
@@ -486,11 +491,12 @@ public static partial class LegacyAssemblyRewriter
                 called.Parameters.Count == 1 &&
                 called.Parameters[0].ParameterType.MetadataType == MetadataType.String)
             .ToArray();
-        if (ttsCalls.Length != 2 ||
-            ttsCalls.Select(pair => pair.method.FullName).ToHashSet(StringComparer.Ordinal).Count != 2)
+        if (ttsCalls.Length != 3 ||
+            ttsCalls.Select(pair => pair.method.FullName).ToHashSet(StringComparer.Ordinal).Count != 3 ||
+            ttsCalls.Any(pair => pair.method.DeclaringType.FullName != "SilverDasher.ACT.Doppelgangers.Notifier"))
         {
             throw new InvalidOperationException(
-                $"SilverDasher TTS surface changed; expected 2 exact calls, found {ttsCalls.Length}.");
+                $"SilverDasher TTS surface changed; expected 3 exact Notifier calls, found {ttsCalls.Length}.");
         }
 
         var sendTts = module.ImportReference(
@@ -586,7 +592,7 @@ public static partial class LegacyAssemblyRewriter
         [
             0x83, 0xEA, 0x01, 0x74, 0x0B, 0x83, 0xFA, 0x01,
             0x74, 0x06, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3,
-            0xE9, 0x4B, 0xED, 0xFF, 0xFF,
+            0xE9, 0x8B, 0xEE, 0xFF, 0xFF,
         ];
         const int codeStart = SilverDasherWeaverProcessAttachJumpOffset - 4;
         if (image.Length < codeStart + expectedCode.Length ||
@@ -764,16 +770,17 @@ public static partial class LegacyAssemblyRewriter
         var sendToast = notifier.Methods.SingleOrDefault(method =>
             method.Name == "SendToast" &&
             !method.IsStatic &&
-            method.Parameters.Count == 4 &&
+            method.Parameters.Count == 5 &&
             method.Parameters[0].ParameterType.MetadataType == MetadataType.String &&
             method.Parameters[1].ParameterType.FullName == "SilverDasher.ACT.Models.HuntState" &&
             method.Parameters[2].ParameterType.MetadataType == MetadataType.String &&
             method.Parameters[3].ParameterType.MetadataType == MetadataType.Boolean &&
+            method.Parameters[4].ParameterType.MetadataType == MetadataType.String &&
             method.ReturnType.MetadataType == MetadataType.Boolean &&
             method.HasBody)
                         ?? throw new MissingMethodException(
                             notifier.FullName,
-                            "SendToast(string,HuntState,string,bool)");
+                            "SendToast(string,HuntState,string,bool,string)");
         var calls = sendToast.Body.Instructions
             .Select(instruction => instruction.Operand)
             .OfType<MethodReference>()
@@ -811,7 +818,7 @@ public static partial class LegacyAssemblyRewriter
         var statusPushable = uniqueCalls.SingleOrDefault(called =>
                                  called.DeclaringType.FullName == "SilverDasher.ACT.Models.Config" &&
                                  called.Name == "StatusPushable" &&
-                                 called.Parameters.Count == 2)
+                                 called.Parameters.Count == 3)
                              ?? throw new MissingMethodException(
                                  "SilverDasher.ACT.Models.Config",
                                  "StatusPushable");
@@ -868,6 +875,7 @@ public static partial class LegacyAssemblyRewriter
         il.Append(checkStatus);
         il.Append(il.Create(OpCodes.Ldstr, "Toast"));
         il.Append(il.Create(OpCodes.Ldarg_2));
+        il.Append(il.Create(OpCodes.Ldarg, sendToast.Parameters[4]));
         il.Append(il.Create(OpCodes.Callvirt, statusPushable));
         il.Append(il.Create(OpCodes.Brtrue_S, dispatch));
         il.Append(il.Create(OpCodes.Ldc_I4_0));
@@ -904,13 +912,29 @@ public static partial class LegacyAssemblyRewriter
             .Select(instruction => instruction.Operand as string)
             .Where(name => name is "DataRepository" or "GetCombatantList")
             .ToArray();
-        var storeCombatants = scanMobs.Body.Instructions.SingleOrDefault(instruction =>
-            instruction.Offset == 0x00F4 && instruction.OpCode.Code == Code.Stloc_3);
-        var dynamicStart = scanMobs.Body.Instructions.SingleOrDefault(instruction =>
-            instruction.Offset == 0x001F &&
-            instruction.OpCode.Code == Code.Ldsfld &&
-            instruction.Operand is FieldReference field &&
-            field.DeclaringType.FullName == "SilverDasher.ACT.Doppelgangers.Negotiator/<>o__9");
+        const string combatantCollectionType =
+            "System.Collections.ObjectModel.ReadOnlyCollection`1<FFXIV_ACT_Plugin.Common.Models.Combatant>";
+        var combatantLocal = scanMobs.Body.Variables.SingleOrDefault(variable =>
+            variable.VariableType.FullName == combatantCollectionType);
+        var storeCombatants = combatantLocal is null
+            ? null
+            : scanMobs.Body.Instructions.SingleOrDefault(instruction =>
+                TryGetStoredLocalIndex(instruction, out var index) &&
+                index == combatantLocal.Index &&
+                instruction.Previous?.Operand is MethodReference invoked &&
+                invoked.Name == "Invoke" &&
+                invoked.DeclaringType.FullName.Contains(combatantCollectionType, StringComparison.Ordinal));
+        var dynamicStart = storeCombatants is null
+            ? null
+            : scanMobs.Body.Instructions
+                .TakeWhile(instruction => instruction != storeCombatants)
+                .FirstOrDefault(instruction =>
+                    instruction.OpCode.Code == Code.Ldsfld &&
+                    instruction.Operand is FieldReference field &&
+                    field.DeclaringType.FullName.StartsWith(
+                        "SilverDasher.ACT.Doppelgangers.Negotiator/<>o__",
+                        StringComparison.Ordinal) &&
+                    field.FieldType.FullName.Contains(combatantCollectionType, StringComparison.Ordinal));
         if (dynamicNames.Length != 2 ||
             !dynamicNames.Contains("DataRepository", StringComparer.Ordinal) ||
             !dynamicNames.Contains("GetCombatantList", StringComparer.Ordinal) ||
@@ -925,7 +949,18 @@ public static partial class LegacyAssemblyRewriter
             .SkipWhile(instruction => instruction != dynamicStart)
             .TakeWhile(instruction => instruction != storeCombatants)
             .ToArray();
-        if (block.Length < 3 || scanMobs.Body.ExceptionHandlers.Any(handler =>
+        var blockSet = block.ToHashSet();
+        var externalBranchIntoBlock = scanMobs.Body.Instructions
+            .Where(instruction => !blockSet.Contains(instruction))
+            .Any(instruction => instruction.Operand switch
+            {
+                Instruction target => target != dynamicStart && blockSet.Contains(target),
+                Instruction[] targets => targets.Any(target => target != dynamicStart && blockSet.Contains(target)),
+                _ => false,
+            });
+        if (block.Length < 3 ||
+            externalBranchIntoBlock ||
+            scanMobs.Body.ExceptionHandlers.Any(handler =>
                 block.Contains(handler.TryStart) ||
                 block.Contains(handler.TryEnd) ||
                 block.Contains(handler.HandlerStart) ||
@@ -954,6 +989,31 @@ public static partial class LegacyAssemblyRewriter
         block[1].Operand = ffdata;
         block[2].OpCode = OpCodes.Callvirt;
         block[2].Operand = getCombatants;
+    }
+
+    private static bool TryGetStoredLocalIndex(Instruction instruction, out int localIndex)
+    {
+        switch (instruction.OpCode.Code)
+        {
+            case Code.Stloc_0:
+                localIndex = 0;
+                return true;
+            case Code.Stloc_1:
+                localIndex = 1;
+                return true;
+            case Code.Stloc_2:
+                localIndex = 2;
+                return true;
+            case Code.Stloc_3:
+                localIndex = 3;
+                return true;
+            case Code.Stloc_S or Code.Stloc when instruction.Operand is VariableDefinition variable:
+                localIndex = variable.Index;
+                return true;
+            default:
+                localIndex = -1;
+                return false;
+        }
     }
 
     private static void RewriteSilverDasherMqttPayload(ModuleDefinition module)
@@ -1066,22 +1126,31 @@ public static partial class LegacyAssemblyRewriter
                 called.Name == "GetOpcode" &&
                 called.Parameters.Count == 1)
             .ToArray();
-        var storeOpcodeType = receive.Body.Instructions.FirstOrDefault(instruction =>
-            instruction.OpCode.Code == Code.Stloc_0);
+        var opcodeVariables = receive.Body.Variables
+            .Where(variable => variable.VariableType.FullName == opcodeType.FullName)
+            .ToArray();
+        var opcodeVariable = opcodeVariables.Length == 1 ? opcodeVariables[0] : null;
+        var opcodeStores = opcodeVariable is null
+            ? []
+            : receive.Body.Instructions
+                .Where(instruction =>
+                    TryGetStoredLocalIndex(instruction, out var index) &&
+                    index == opcodeVariable.Index)
+                .ToArray();
         if (getOpcodeCalls.Length != 1 ||
-            storeOpcodeType is null ||
-            receive.Body.Variables.Count == 0 ||
-            receive.Body.Variables[0].VariableType.FullName != opcodeType.FullName)
+            opcodeVariable is null ||
+            opcodeStores.Length != 1)
         {
             throw new InvalidOperationException(
                 "SilverDasher network opcode surface changed; refusing a broad callback rewrite.");
         }
 
+        var storeOpcodeType = opcodeStores[0];
         var continueInstruction = storeOpcodeType.Next
                                   ?? throw new InvalidOperationException(
                                       "SilverDasher network callback has no opcode continuation.");
         var il = receive.Body.GetILProcessor();
-        var loadOpcodeType = il.Create(OpCodes.Ldloc, receive.Body.Variables[0]);
+        var loadOpcodeType = il.Create(OpCodes.Ldloc, opcodeVariable);
         var continueWhenKnown = il.Create(OpCodes.Brtrue_S, continueInstruction);
         var returnUnknown = il.Create(OpCodes.Ret);
         il.InsertAfter(storeOpcodeType, loadOpcodeType);

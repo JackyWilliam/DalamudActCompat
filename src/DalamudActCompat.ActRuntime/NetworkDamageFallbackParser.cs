@@ -9,7 +9,8 @@ internal readonly record struct NetworkDamageFallbackEvent(
     string ActionName,
     long Damage,
     bool IsCritical,
-    bool IsDirectHit);
+    bool IsDirectHit,
+    uint ActionId = 0);
 
 internal static class NetworkDamageFallbackParser
 {
@@ -59,6 +60,13 @@ internal static class NetworkDamageFallbackParser
             return false;
         }
 
+        var actionId = uint.TryParse(
+            fields[4],
+            NumberStyles.HexNumber,
+            CultureInfo.InvariantCulture,
+            out var parsedActionId)
+            ? parsedActionId
+            : 0u;
         damageEvent = new NetworkDamageFallbackEvent(
             sourceId,
             fields[3],
@@ -66,7 +74,8 @@ internal static class NetworkDamageFallbackParser
             fields[5],
             damage,
             isCritical,
-            isDirectHit);
+            isDirectHit,
+            actionId);
         return true;
     }
 
