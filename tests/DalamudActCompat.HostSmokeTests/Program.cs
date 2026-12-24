@@ -199,6 +199,7 @@ ValidateTriggernometryPlaceholderProcessTestIsSkipped();
 ValidateTriggernometryU6bCompatibilityPatch();
 ValidateTriggernometryAndPostNamazuPermissionGates();
 ValidateSilverDasherReplaySkipsProcessChanged();
+ValidateSilverDasherOpcodeNormalization();
 if (triggernometryAssembly is not null)
 {
     ValidateTriggernometryAssemblyRewrite(triggernometryAssembly);
@@ -5244,47 +5245,6 @@ void ValidateSilverDasherAssemblyRewrite(string sourceRoot)
         normalizedPayload["c"]?["x"]?.Type == JTokenType.Integer &&
         normalizedPayload["c"]?["y"]?.Type == JTokenType.Integer,
         "SilverDasher MQTT integer-string compatibility did not normalize the exact known fields.");
-    var normalizedOpcodePayload = JObject.Parse(
-        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
-            "{\"version\":\"1\",\"data\":[" +
-            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
-            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
-            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}]}"));
-    var normalizedOpcodes = normalizedOpcodePayload["data"]!
-        .Children<JObject>()
-        .ToDictionary(item => item.Value<string>("name")!, StringComparer.Ordinal);
-    // SilverDasher's FateInfo is the same packet as Matcha's FateInfo in both regions.
-    Assert(
-        normalizedOpcodePayload.Value<string>("version") == "20261125" &&
-        normalizedOpcodes["InitZone"].Value<string>("cn") == "0x00CA" &&
-        normalizedOpcodes["InitZone"].Value<string>("global") == "0x00CA" &&
-        normalizedOpcodes["FateInfo"].Value<string>("cn") == "0x031D" &&
-        normalizedOpcodes["FateInfo"].Value<string>("global") == "0x031D" &&
-        normalizedOpcodes["ActorControlSelf"].Value<string>("cn") == "0x034E" &&
-        normalizedOpcodes["ActorControlSelf"].Value<string>("global") == "0x034E",
-        "SilverDasher opcode data was not normalized to 2026.11.25.");
-    var normalizedCeOpcodePayload = JObject.Parse(
-        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
-            "{\"version\":\"1\",\"data\":[" +
-            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
-            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
-            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}," +
-            "{\"name\":\"CEDirector\",\"cn\":\"0x7\",\"cnl\":48,\"global\":\"0xFFFF\",\"globall\":-1}]}"));
-    var normalizedCeOpcodes = normalizedCeOpcodePayload["data"]!
-        .Children<JObject>()
-        .ToDictionary(item => item.Value<string>("name")!, StringComparer.Ordinal);
-    Assert(
-        normalizedCeOpcodePayload.Value<string>("version") == "20261206" &&
-        normalizedCeOpcodes["InitZone"].Value<string>("cn") == "0x00CA" &&
-        normalizedCeOpcodes["InitZone"].Value<string>("global") == "0x00CA" &&
-        normalizedCeOpcodes["FateInfo"].Value<string>("cn") == "0x031D" &&
-        normalizedCeOpcodes["FateInfo"].Value<string>("global") == "0x031D" &&
-        normalizedCeOpcodes["ActorControlSelf"].Value<string>("cn") == "0x034E" &&
-        normalizedCeOpcodes["ActorControlSelf"].Value<string>("global") == "0x034E" &&
-        normalizedCeOpcodes["CEDirector"].Value<string>("cn") == "0x0304" &&
-        normalizedCeOpcodes["CEDirector"].Value<string>("global") == "0x0304" &&
-        normalizedCeOpcodes["CEDirector"].Value<int>("globall") == 48,
-        "SilverDasher 0.7 opcode data was not normalized with CEDirector.");
     var judge = rewrittenCore
                        .GetType("SilverDasher.ACT.Doppelgangers.Tailor", throwOnError: true)!
                        .GetMethod(
@@ -5594,6 +5554,64 @@ void ValidateSilverDasherNotificationRouting()
         configureWindowsWriter.Invoke(null, [null]);
         configureSender.Invoke(null, [null]);
     }
+}
+
+void ValidateSilverDasherOpcodeNormalization()
+{
+    var normalizedOpcodePayload = JObject.Parse(
+        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
+            "{\"version\":\"1\",\"data\":[" +
+            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
+            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
+            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}]}"));
+    var normalizedOpcodes = normalizedOpcodePayload["data"]!
+        .Children<JObject>()
+        .ToDictionary(item => item.Value<string>("name")!, StringComparer.Ordinal);
+    // SilverDasher's FateInfo is the same packet as Matcha's FateInfo in both regions.
+    Assert(
+        normalizedOpcodePayload.Value<string>("version") == "20261125" &&
+        normalizedOpcodes["InitZone"].Value<string>("cn") == "0x00CA" &&
+        normalizedOpcodes["InitZone"].Value<string>("global") == "0x00CA" &&
+        normalizedOpcodes["FateInfo"].Value<string>("cn") == "0x031D" &&
+        normalizedOpcodes["FateInfo"].Value<string>("global") == "0x031D" &&
+        normalizedOpcodes["ActorControlSelf"].Value<string>("cn") == "0x034E" &&
+        normalizedOpcodes["ActorControlSelf"].Value<string>("global") == "0x034E",
+        "SilverDasher opcode data was not normalized to 2026.11.25.");
+    var normalizedCeOpcodePayload = JObject.Parse(
+        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
+            "{\"version\":\"1\",\"data\":[" +
+            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
+            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
+            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}," +
+            "{\"name\":\"CEDirector\",\"cn\":\"0x7\",\"cnl\":48,\"global\":\"0xFFFF\",\"globall\":-1}]}"));
+    var normalizedCeOpcodes = normalizedCeOpcodePayload["data"]!
+        .Children<JObject>()
+        .ToDictionary(item => item.Value<string>("name")!, StringComparer.Ordinal);
+    Assert(
+        normalizedCeOpcodePayload.Value<string>("version") == "20261206" &&
+        normalizedCeOpcodes["InitZone"].Value<string>("cn") == "0x00CA" &&
+        normalizedCeOpcodes["InitZone"].Value<string>("global") == "0x00CA" &&
+        normalizedCeOpcodes["FateInfo"].Value<string>("cn") == "0x031D" &&
+        normalizedCeOpcodes["FateInfo"].Value<string>("global") == "0x031D" &&
+        normalizedCeOpcodes["ActorControlSelf"].Value<string>("cn") == "0x034E" &&
+        normalizedCeOpcodes["ActorControlSelf"].Value<string>("global") == "0x034E" &&
+        normalizedCeOpcodes["CEDirector"].Value<string>("cn") == "0x0304" &&
+        normalizedCeOpcodes["CEDirector"].Value<string>("global") == "0x0304" &&
+        normalizedCeOpcodes["CEDirector"].Value<int>("globall") == 48,
+        "SilverDasher 0.7 opcode data was not normalized with CEDirector.");
+    // A null globall (upstream table shape drift) must fall back instead of throwing.
+    var nullGloballPayload = JObject.Parse(
+        HostPluginBridge.NormalizeSilverDasherOpcodePayload(
+            "{\"version\":\"1\",\"data\":[" +
+            "{\"name\":\"InitZone\",\"cn\":\"0x1\",\"global\":\"0x2\"}," +
+            "{\"name\":\"FateInfo\",\"cn\":\"0x3\",\"global\":\"0x4\"}," +
+            "{\"name\":\"ActorControlSelf\",\"cn\":\"0x5\",\"global\":\"0x6\"}," +
+            "{\"name\":\"CEDirector\",\"cn\":\"0x7\",\"cnl\":48,\"global\":\"0xFFFF\",\"globall\":null}]}"));
+    Assert(
+        nullGloballPayload["data"]!.Children<JObject>()
+            .Single(item => item.Value<string>("name") == "CEDirector")
+            .Value<int>("globall") == 48,
+        "SilverDasher CEDirector with a null globall was not normalized to 48 bytes.");
 }
 
 void ValidateSilverDasherReplaySkipsProcessChanged()

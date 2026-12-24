@@ -289,7 +289,8 @@ public static partial class HostPluginBridge
                 // SilverDasher 0.7+ adds CEDirector (same 0x0304 / 48-byte packet as Matcha on 2026.11.25).
                 item["cn"] = "0x0304";
                 item["global"] = "0x0304";
-                if (item["globall"] is null || item.Value<int>("globall") <= 0)
+                // Same type guard as cnl: a null or string globall would make Value<int> throw.
+                if (item["globall"]?.Type != JTokenType.Integer || item.Value<int>("globall") <= 0)
                 {
                     item["globall"] = item["cnl"]?.Type == JTokenType.Integer && item.Value<int>("cnl") > 0
                         ? item.Value<int>("cnl")
