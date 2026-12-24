@@ -188,7 +188,7 @@ internal static class HelpScreenshotGenerator
             ("triggernometry", "Triggernometry CN Maintained Edition", "2.4.3.0", true),
             ("postnamazu", "PostNamazu", "1.3.6.6", true),
             ("act.foxtts", "ACT.FoxTTS", "3.3.1.189", true),
-            ("silverdasher", "银山雀儿 / SilverDasher", "0.6.0.4", false),
+            ("silverdasher", "银山雀儿 / SilverDasher", "0.7.0.1", false),
             ("matcha", "抹茶 / Cafe.Matcha", "26.9.26.1753", true),
         }.Select(plugin => new InstalledActPlugin(
             new ActPluginManifest { Id = plugin.Id, Name = plugin.Name, Version = plugin.Version },
