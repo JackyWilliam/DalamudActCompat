@@ -763,11 +763,12 @@ public static partial class HostPluginBridge
             subscription.PublishZone(zone.TerritoryId, zone.ZoneName);
         }
 
-        if (IsAllowed("silverdasher", "NativeGameMemory") &&
-            FfxivRepositoryInstance.GetGameProcessForAuthorizedBridge() is { } process)
-        {
-            subscription.PublishProcess(process);
-        }
+        // Do not replay ProcessChanged here: SilverDasher.InitPlugin already obtains the
+        // registered game process via Primal.Init -> GetSilverDasherGameProcess and starts
+        // StartLoop(false). Firing ProcessChanged immediately afterward triggers
+        // Negotiator.ProcessChanged -> RestartLoop(false), which toggles Keeper.RUNNING and
+        // spawns a second delayed StartLoop task that duplicates startup requests and can
+        // race with in-flight StartLoop/Auth/Messager tasks.
     }
 
     public static bool IsPostNamazuNativeRuntimeAllowed()

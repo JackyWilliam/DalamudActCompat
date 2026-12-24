@@ -198,6 +198,7 @@ ValidateTriggernometryWebAddressLaunchUsesShell();
 ValidateTriggernometryPlaceholderProcessTestIsSkipped();
 ValidateTriggernometryU6bCompatibilityPatch();
 ValidateTriggernometryAndPostNamazuPermissionGates();
+ValidateSilverDasherReplaySkipsProcessChanged();
 if (triggernometryAssembly is not null)
 {
     ValidateTriggernometryAssemblyRewrite(triggernometryAssembly);
@@ -5592,6 +5593,122 @@ void ValidateSilverDasherNotificationRouting()
     {
         configureWindowsWriter.Invoke(null, [null]);
         configureSender.Invoke(null, [null]);
+    }
+}
+
+void ValidateSilverDasherReplaySkipsProcessChanged()
+{
+    var hostAssembly = typeof(HostPluginBridge).Assembly;
+    var subscriptionType = hostAssembly.GetType(
+                               "DalamudActCompat.Host.SilverDasherDataSubscription",
+                               throwOnError: true)!;
+    var configurePermissions = typeof(HostPluginBridge).GetMethod(
+                                   "ConfigurePermissions",
+                                   BindingFlags.Static | BindingFlags.NonPublic)
+                               ?? throw new MissingMethodException(
+                                   typeof(HostPluginBridge).FullName,
+                                   "ConfigurePermissions");
+    var configureGameProcess = typeof(HostPluginBridge).GetMethod(
+                                   "ConfigureGameProcess",
+                                   BindingFlags.Static | BindingFlags.NonPublic)
+                               ?? throw new MissingMethodException(
+                                   typeof(HostPluginBridge).FullName,
+                                   "ConfigureGameProcess");
+    var configureSubscription = typeof(HostPluginBridge).GetMethod(
+                                    "ConfigureSilverDasherSubscription",
+                                    BindingFlags.Static | BindingFlags.NonPublic)
+                                ?? throw new MissingMethodException(
+                                    typeof(HostPluginBridge).FullName,
+                                    "ConfigureSilverDasherSubscription");
+    var publishZone = typeof(HostPluginBridge).GetMethod(
+                          "PublishSilverDasherZone",
+                          BindingFlags.Static | BindingFlags.NonPublic)
+                      ?? throw new MissingMethodException(
+                          typeof(HostPluginBridge).FullName,
+                          "PublishSilverDasherZone");
+    var replayState = typeof(HostPluginBridge).GetMethod(
+                          "ReplaySilverDasherState",
+                          BindingFlags.Static | BindingFlags.NonPublic)
+                      ?? throw new MissingMethodException(
+                          typeof(HostPluginBridge).FullName,
+                          "ReplaySilverDasherState");
+    var permissionsField = typeof(HostPluginBridge).GetField(
+                               "permissions",
+                               BindingFlags.Static | BindingFlags.NonPublic)
+                           ?? throw new MissingFieldException(
+                               typeof(HostPluginBridge).FullName,
+                               "permissions");
+    var previousPermissions = permissionsField.GetValue(null);
+    var subscription = (IDisposable)Activator.CreateInstance(subscriptionType)!;
+    var zoneField = subscriptionType.GetField(
+                        "zoneChanged",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new MissingFieldException(subscriptionType.FullName, "zoneChanged");
+    var processField = subscriptionType.GetField(
+                           "processChanged",
+                           BindingFlags.Instance | BindingFlags.NonPublic)
+                       ?? throw new MissingFieldException(subscriptionType.FullName, "processChanged");
+    var subscriptionPublishZone = subscriptionType.GetMethod(
+                                      "PublishZone",
+                                      BindingFlags.Instance | BindingFlags.Public)
+                                  ?? throw new MissingMethodException(
+                                      subscriptionType.FullName,
+                                      "PublishZone");
+    var replayedZones = new List<(uint TerritoryId, string ZoneName)>();
+    var processChangedCalls = 0;
+    using var sentinelObserved = new ManualResetEventSlim();
+    zoneField.SetValue(
+        subscription,
+        (FFXIV_ACT_Plugin.Common.ZoneChangedDelegate)((territoryId, zoneName) =>
+        {
+            if (territoryId == uint.MaxValue)
+            {
+                sentinelObserved.Set();
+                return;
+            }
+
+            replayedZones.Add((territoryId, zoneName));
+        }));
+    processField.SetValue(
+        subscription,
+        (FFXIV_ACT_Plugin.Common.ProcessChangedDelegate)(_ =>
+            Interlocked.Increment(ref processChangedCalls)));
+
+    try
+    {
+        configurePermissions.Invoke(
+            null,
+            [
+                new HostPermissionSnapshot(
+                    new Dictionary<string, IReadOnlyList<string>>
+                    {
+                        ["silverdasher"] = ["ReadCombatLogs", "NativeGameMemory"],
+                    },
+                    ["silverdasher"]),
+            ]);
+        configureGameProcess.Invoke(null, [Environment.ProcessId]);
+        configureSubscription.Invoke(null, [null]);
+        publishZone.Invoke(null, [new HostZoneEvent(129, "Limsa", DateTimeOffset.UtcNow)]);
+        configureSubscription.Invoke(null, [subscription]);
+        replayState.Invoke(null, null);
+        // The dispatcher is single-threaded FIFO, so observing a sentinel zone guarantees
+        // every event enqueued by ReplaySilverDasherState has already been dispatched.
+        subscriptionPublishZone.Invoke(subscription, [uint.MaxValue, "sentinel"]);
+        Assert(
+            sentinelObserved.Wait(TimeSpan.FromSeconds(2)),
+            "SilverDasher isolated dispatcher did not flush replayed startup events.");
+        Assert(
+            replayedZones.Count == 1 &&
+            replayedZones[0] == (129u, "Limsa") &&
+            Volatile.Read(ref processChangedCalls) == 0,
+            "ReplaySilverDasherState must replay the latest zone without firing a duplicate ProcessChanged event: " +
+            $"zones={replayedZones.Count}, processChanged={Volatile.Read(ref processChangedCalls)}.");
+    }
+    finally
+    {
+        configureSubscription.Invoke(null, [null]);
+        subscription.Dispose();
+        permissionsField.SetValue(null, previousPermissions);
     }
 }
 
