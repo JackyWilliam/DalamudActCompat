@@ -269,17 +269,35 @@ public static partial class HostPluginBridge
             ["ActorControlSelf"] = ("0x034E", "0x034E"),
         };
         var found = new HashSet<string>(StringComparer.Ordinal);
+        var hasCeDirector = false;
         foreach (var item in data.OfType<JObject>())
         {
             var name = item.Value<string>("name");
-            if (name is null || !replacements.TryGetValue(name, out var values))
+            if (name is null)
             {
                 continue;
             }
 
-            item["cn"] = values.Chinese;
-            item["global"] = values.Global;
-            found.Add(name);
+            if (replacements.TryGetValue(name, out var values))
+            {
+                item["cn"] = values.Chinese;
+                item["global"] = values.Global;
+                found.Add(name);
+            }
+            else if (string.Equals(name, "CEDirector", StringComparison.Ordinal))
+            {
+                // SilverDasher 0.7+ adds CEDirector (same 0x0304 / 48-byte packet as Matcha on 2026.11.25).
+                item["cn"] = "0x0304";
+                item["global"] = "0x0304";
+                if (item["globall"] is null || item.Value<int>("globall") <= 0)
+                {
+                    item["globall"] = item["cnl"]?.Type == JTokenType.Integer && item.Value<int>("cnl") > 0
+                        ? item.Value<int>("cnl")
+                        : 48;
+                }
+
+                hasCeDirector = true;
+            }
         }
 
         if (!found.SetEquals(replacements.Keys))
@@ -288,7 +306,16 @@ public static partial class HostPluginBridge
             return payload;
         }
 
-        root["version"] = "20261125";
+        var minVersion = hasCeDirector ? 20261206 : 20261125;
+        if (!int.TryParse(
+                root.Value<string>("version"),
+                CultureInfo.InvariantCulture,
+                out var existingVersion) ||
+            existingVersion < minVersion)
+        {
+            root["version"] = minVersion.ToString(CultureInfo.InvariantCulture);
+        }
+
         return root.ToString(Newtonsoft.Json.Formatting.None);
     }
 

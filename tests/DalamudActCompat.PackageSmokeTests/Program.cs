@@ -664,17 +664,18 @@ try
         var silverDasher = await installer.InstallAsync(
             silverDasherPackage,
             CancellationToken.None);
+        var expectedCoreVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(corePath).FileVersion;
         Assert(
             silverDasher.Manifest is
             {
                 Id: "silverdasher",
-                Version: "0.6.0.4",
                 EntryType: "SilverDasher.Loader.Loader",
             } &&
+            silverDasher.Manifest.Version == expectedCoreVersion &&
             silverDasher.Manifest.EntryAssembly.EndsWith(
                 "SilverDasher.dll",
                 StringComparison.OrdinalIgnoreCase),
-            "The original SilverDasher 0.6.0.4 package did not produce the required compatibility manifest.");
+            $"The original SilverDasher {expectedCoreVersion} package did not produce the required compatibility manifest.");
         Assert(
             File.Exists(Path.Combine(
                 silverDasher.InstallDirectory,
@@ -6350,11 +6351,11 @@ static async Task ValidateBundledPluginDisclosureAsync(string testRoot)
     Assert(
         pending.Any(plugin =>
             plugin.Id == "silverdasher" &&
-            plugin.Version == "0.6.0.4" &&
+            plugin.Version == "0.7.0.1" &&
             plugin.Maintainer.Contains("582145824", StringComparison.Ordinal) &&
             plugin.DisableOnlineUpdates &&
             !plugin.EnableAfterInstall &&
-            plugin.PackageSha256 == "0999e18e103d0c9e8e7db3dfde12b23f1ff2df9565472d2aa832ebeaa3f7341d" &&
+            plugin.PackageSha256 == "b51c8d09789d30ab38a44137b476b08413a9761ce21c728a2b92f03961d5c553" &&
             File.Exists(plugin.PackagePath)),
         "SilverDasher complete-package version, support group, fixed hash, or bundled artifact is missing.");
     Assert(
@@ -6396,7 +6397,7 @@ static async Task ValidateBundledPluginDisclosureAsync(string testRoot)
         plugin.Manifest.Id == "silverdasher");
     Assert(
         !installedSilverDasher.Enabled &&
-        installedSilverDasher.DisplayVersion == "0.6.0.4" &&
+        installedSilverDasher.DisplayVersion == "0.7.0.1" &&
         !installedSilverDasher.HasVersionMismatch,
         "The bundled SilverDasher install did not preserve its disabled default or Core version.");
     Assert(
@@ -12774,7 +12775,7 @@ static void ValidateLegacyResourceRuntimeDependencies()
         "BundledActPlugins/act.foxtts/ACT.FoxTTS.dll",
         "BundledActPlugins/act.foxtts/LICENSE.txt",
         "BundledActPlugins/postnamazu/PostNamazu.dll",
-        "BundledActPlugins/silverdasher/SilverDasher-0.6.0.4-cafe.zip",
+        "BundledActPlugins/silverdasher/SilverDasher-0.7.0.1-cafe.zip",
         "BundledActPlugins/matcha/Cafe.Matcha-26.9.26.1753-dact5.zip",
         "BundledActPlugins/matcha/LICENSE.txt",
         "BundledActPlugins/matcha/BUILD.md",
