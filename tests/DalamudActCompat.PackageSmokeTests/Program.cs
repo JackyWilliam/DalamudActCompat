@@ -10339,6 +10339,13 @@ static void ValidateEffectiveDamageLedger()
         limitBreakLedger.TryResolveHealing(player, out var postLbPlayerHealing) &&
         postLbPlayerHealing == 0,
         "Limit Break damage or healing leaked into the casting player's effective totals, failed to track effective LB damage, or failed to update target HP.");
+
+    // Without Limit Break metadata the LB row must fall back to ACT's total, not show 0.
+    var noMetadataLedger = new EffectiveDamageLedger();
+    noMetadataLedger.StartEncounter(identities);
+    Assert(
+        !noMetadataLedger.TryResolveLimitBreakDamage(out _),
+        "The Limit Break row claimed an effective total although no Limit Break metadata was loaded.");
 }
 
 static void ValidateEncounterDurationTracker()

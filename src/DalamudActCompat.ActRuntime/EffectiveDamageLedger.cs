@@ -237,7 +237,9 @@ internal sealed class EffectiveDamageLedger
         lock (syncRoot)
         {
             damage = limitBreakDamage;
-            return encounterActive;
+            // Without Limit Break metadata no hit is ever routed here; reporting 0 would
+            // replace ACT's own Limit Break total in duties, so let the caller fall back.
+            return encounterActive && isLimitBreakAction is not null;
         }
     }
 

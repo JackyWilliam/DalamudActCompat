@@ -259,7 +259,11 @@ public sealed class SelfHostedActRuntime : IDisposable
         chatParser = new ChineseCombatChatContext(limitBreakActionNames);
         log.Information(
             $"Loaded {limitBreakActionIds.Count} Limit Break action IDs and {limitBreakActionNames.Count} localized names for combat attribution.");
-        effectiveDamageLedger = new EffectiveDamageLedger(IncludesParserEvent, IsLimitBreakAction);
+        // An empty ID set means the Action sheet failed to load: keep main's attribution
+        // (LB stays on the caster and ACT's Limit Break row) instead of a 0-damage LB row.
+        effectiveDamageLedger = new EffectiveDamageLedger(
+            IncludesParserEvent,
+            limitBreakActionIds.Count > 0 ? IsLimitBreakAction : null);
         Dictionary<uint, string> statusNames;
         try
         {
