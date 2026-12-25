@@ -565,7 +565,9 @@ internal static class DactUi
         var highlighted = id == highlightedCard && ImGui.GetTime() - highlightedAt < HighlightSeconds;
         if (highlighted && highlightScrollPending)
         {
-            ImGui.SetScrollHereY(.15f);
+            // From this card's own top: SetScrollHereY aims at the item drawn before it, and after a
+            // tall one (a whole two-column grid) that leaves the card below the visible page.
+            ImGui.SetScrollFromPosY(ImGui.GetCursorScreenPos().Y - ImGui.GetWindowPos().Y, .15f);
             highlightScrollPending = false;
         }
         ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 10 * S);
