@@ -308,7 +308,7 @@ internal static class AccountProgramSmokeTests
             await target.SendAsync(new AccountRequest { Operation = AccountProtocol.Login, Username = "fixture", Password = "secret" }, default);
             throw new Exception("Account program: another process received a login request.");
         }
-        catch (InvalidDataException) { }
+        catch (IOException refused) when (refused.Message.Contains("not served by", StringComparison.Ordinal)) { }
         await waiting;
         var buffer = new byte[1];
         int read;

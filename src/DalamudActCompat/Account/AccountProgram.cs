@@ -1,18 +1,17 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.IO.Pipes;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using DactAccount.Protocol;
 using DalamudActCompat.Infrastructure.Logging;
-using Microsoft.Win32.SafeHandles;
+using DalamudActCompat.Infrastructure.Processes;
 
 namespace DalamudActCompat.Account;
 
 // 一个正在运行的账号程序。登录、好友和云备份都在它里面，插件只通过管道和它说话。
-internal sealed partial class AccountProgram : IDisposable
+internal sealed class AccountProgram : IDisposable
 {
     // 冷启动只要几十毫秒；慢硬盘或杀毒软件扫描时多给一些时间。
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
@@ -162,9 +161,8 @@ internal sealed partial class AccountProgram : IDisposable
             {
                 throw new IOException("账号程序已经退出。");
             }
-            // CurrentUserOnly 挡不住同一用户的其他程序。请求里有密码，发送前必须确认对方就是刚启动的那个进程。
-            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) || server != (uint)ProcessId)
-                throw new InvalidDataException("管道另一端不是账号程序。");
+            // 请求里有密码，发送前必须确认对方就是刚启动的那个进程。
+            PipeServerIdentity.Require(pipe, ProcessId);
             return pipe;
         }
         catch
@@ -183,10 +181,6 @@ internal sealed partial class AccountProgram : IDisposable
         if (marked && line[0] == 'W') logger.Warning(message);
         else logger.Information(message);
     }
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 }
 
 // 随插件发布的账号程序压缩包，以及它应有的校验值。

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net;
 using DalamudActCompat.Infrastructure.Logging;
+using DalamudActCompat.Infrastructure.Processes;
 using DalamudActCompat.Protocol;
 
 namespace DalamudActCompat.Ai;
@@ -81,9 +82,11 @@ internal sealed class AiRelay : IDisposable
     public async Task<Stream?> TryConnectAsync(CancellationToken cancellationToken)
     {
         string? pipe;
+        int processId;
         lock (sync)
         {
             pipe = EnsureStartedLocked();
+            processId = process?.Id ?? 0;
         }
 
         if (pipe is null) return null;
@@ -92,6 +95,7 @@ internal sealed class AiRelay : IDisposable
         try
         {
             await client.ConnectAsync(ConnectTimeout, cancellationToken).ConfigureAwait(false);
+            PipeServerIdentity.Require(client, processId);
             return client;
         }
         catch (Exception ex) when (ex is TimeoutException or IOException)
