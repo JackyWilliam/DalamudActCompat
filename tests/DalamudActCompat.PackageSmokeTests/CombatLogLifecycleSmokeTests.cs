@@ -159,20 +159,19 @@ internal static class CombatLogLifecycleSmokeTests
         using (var fixture = new Fixture(Path.Combine(root, "cloud-path")))
         {
             var service = new PortableConfigurationBackupService();
-            var key = service.GenerateRecoveryKey();
-            var archive = Path.Combine(root, "synthetic-backup.dactbackup.enc");
-            await service.ExportEncryptedAsync(fixture.Paths.ConfigDirectory, archive, key, default);
+            var archive = Path.Combine(root, "synthetic-backup.dactbackup");
+            await service.ExportAsync(fixture.Paths.ConfigDirectory, archive, default);
             fixture.Apply(fixture.NewDirectory);
             await fixture.DrainAsync();
             await fixture.Parser.StopAsync(default);
-            await service.RestoreEncryptedAsync(archive,
-                fixture.Paths.ConfigDirectory, Path.Combine(root, "synthetic-rollback.dactbackup.enc"), key, default);
+            await service.RestoreKeepingAsync(archive,
+                fixture.Paths.ConfigDirectory, Path.Combine(root, "synthetic-rollback.dactbackup"));
             fixture.ApplyRestoredMemory();
             Equal(fixture.Resolve(), fixture.NewDirectory, "cloud restore must retain current local path");
             Equal(fixture.SavedDirectory(), fixture.NewDirectory, "cloud restored file must retain current local path");
             await fixture.Parser.StartAsync(default);
             Equal(Path.GetDirectoryName(fixture.Parser.ActiveFile), fixture.NewDirectory, "post-cloud writer");
-            Console.WriteLine("real offline encrypted backup(old) -> custom path -> restore: local custom path preserved in file/memory/next writer");
+            Console.WriteLine("real offline backup(old) -> custom path -> restore: local custom path preserved in file/memory/next writer");
         }
         ProbeWriterStartingAfterStop(root);
         ProbePendingQueueDrain(root);
@@ -349,7 +348,7 @@ internal static class CombatLogLifecycleSmokeTests
         public PluginPaths Paths { get; }
         public PluginLogger Logger { get; }
         public SyntheticParser Parser { get; }
-        private DalamudActCompat.Infrastructure.Cloud.CloudClientService Account { get; }
+        private DalamudActCompat.Account.AccountClient Account { get; }
         public LogLifecycleConfigSaveProxy SaveProxy { get; }
         public ConcurrentQueue<(bool Success, string Message)> Feedback { get; } = new();
 
@@ -375,8 +374,8 @@ internal static class CombatLogLifecycleSmokeTests
             Set("backgroundOperationLock", new object());
             Set("backgroundOperations", tasks);
             Set("cloudRuntimeAuthorized", 1);
-            Account = DiscordBindingSmokeTests.BoundFixture(Paths);
-            Set("cloudClient", Account);
+            Account = DiscordBindingSmokeTests.BoundFixture();
+            Set("accountClient", Account);
             Parser = new SyntheticParser(Resolve);
             Set("parserEngine", Parser);
             pluginInterface.SavePluginConfig(Configuration);

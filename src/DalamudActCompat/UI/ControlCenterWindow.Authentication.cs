@@ -142,7 +142,9 @@ public sealed partial class ControlCenterWindow
             _ => (text.Get("欢迎回来", "Welcome back"), text.Get("登录后继续使用你的解析器、悬浮窗和配置。", "Sign in to continue with your parsers, overlays and settings.")),
         };
         DrawAuthenticationTitle(title, description);
-        if ((snapshot.IsBusy || snapshot.StatusIsError) && snapshot.StatusMessage != cloudAuthenticationPreviousStatus)
+        // Without the account program nothing on this page works, so that message stays on every page.
+        if ((snapshot.IsBusy || snapshot.StatusIsError) &&
+            (snapshot.StatusMessage != cloudAuthenticationPreviousStatus || cloud.CanRetryAccountProgram()))
             DrawAuthenticationStatus(snapshot);
         ImGui.BeginDisabled(busy);
         switch (cloudAuthenticationPage)
@@ -389,7 +391,9 @@ public sealed partial class ControlCenterWindow
             ? $"{text.SystemMessage(snapshot.StatusMessage)}  {text.Get("处理中…", "Working…")}"
             : text.SystemMessage(snapshot.StatusMessage);
         if (string.IsNullOrWhiteSpace(message)) return;
-        DrawAuthStatusRow(message, snapshot.StatusIsError, snapshot.IsBusy ? "refresh" : snapshot.StatusIsError ? "close" : "check", null);
+        if (DrawAuthStatusRow(message, snapshot.StatusIsError, snapshot.IsBusy ? "refresh" : snapshot.StatusIsError ? "close" : "check",
+                cloud.CanRetryAccountProgram() ? text.Get("重试", "Try again") : null))
+            cloud.RetryAccountProgram();
     }
 
     // Returns true when the optional trailing action was clicked.

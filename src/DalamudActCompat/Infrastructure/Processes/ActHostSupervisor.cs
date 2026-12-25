@@ -681,7 +681,7 @@ public sealed class ActHostSupervisor : IAsyncDisposable
                     ],
                     lifetime.Token)
                 .ConfigureAwait(false);
-            await ipc.ConnectAsync(pipeName, sessionId, cancellationToken).ConfigureAwait(false);
+            await ipc.ConnectAsync(pipeName, sessionId, process.ProcessId, cancellationToken).ConfigureAwait(false);
             state = HostSupervisorState.Running;
             if (ipc.Status == HostConnectionStatus.Faulted)
                 throw new IOException("ACT Host connection failed during startup.");

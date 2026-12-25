@@ -2301,7 +2301,7 @@ public sealed partial class ControlCenterWindow : Window
             cloud.PreviewRestore(selectedCloudBackupId!);
         }
 
-        if (snapshot.RestorePreview is { } preview && cloudPreviewRequestedBackupId == selectedCloudBackupId)
+        if (cloud.GetRestorePreview() is { } preview && cloudPreviewRequestedBackupId == selectedCloudBackupId)
         {
             DactUi.Wrapped(text.Format(
                 $"将新增 {preview.AddedFiles}、修改 {preview.ChangedFiles}、删除 {preview.RemovedFiles} 个文件；" +

@@ -18,8 +18,24 @@ using Newtonsoft.Json;
 
 internal static partial class SkinSmokeTests
 {
+    // Which character's clear is reported decides which account gets the reward.
+    public static void UltimateClears()
+    {
+        var loggedIn = false; ulong character = 1; long clock = 0; var queries = 0;
+        var game = new UltimateClearState(() => loggedIn, () => character, id => { queries++; return character == 1 && id == 30086; }, () => clock);
+        Check(game.CompletedDuty() == 0 && queries == 0, "Title screen queried character progress.");
+        loggedIn = true;
+        Check(game.CompletedDuty() == 30086 && queries == 3, "Any one clear must be observed.");
+        game.CompletedDuty(); Check(queries == 3, "Per-frame calls bypassed the progress cache.");
+        character = 2;
+        Check(game.CompletedDuty() == 0, "A character switch inherited the previous character's cached clear.");
+        character = 1; game.CompletedDuty(); loggedIn = false;
+        Check(game.CompletedDuty() == 0, "Logout retained the cached character clear.");
+    }
+
     public static async Task CloudAsync(string root)
     {
+        UltimateClears();
         var source = Path.Combine(root, "skin-cloud-source");
         var destination = Path.Combine(root, "skin-cloud-destination");
         Directory.CreateDirectory(source);
@@ -30,10 +46,9 @@ internal static partial class SkinSmokeTests
         var destinationPaths = new PluginPaths(Path.Combine(destination, "DalamudActCompat"));
         var config = new PluginConfiguration();
         var backups = new PortableConfigurationBackupService();
-        var key = backups.GenerateRecoveryKey();
         await File.WriteAllTextAsync(sourceFile, JsonConvert.SerializeObject(config));
-        var before = await backups.ExportEncryptedAsync(sourcePaths.ConfigDirectory,
-            Path.Combine(root, "skin-cloud-before.enc"), key, default);
+        var before = await backups.ExportAsync(sourcePaths.ConfigDirectory,
+            Path.Combine(root, "skin-cloud-before.zip"), default);
 
         var discoveries = new SkinDiscoveries();
         for (var i = 0; i < 10; i++) discoveries.ClickLogo(config.Appearance, i * 100);
@@ -44,22 +59,22 @@ internal static partial class SkinSmokeTests
         for (var i = 0; i < 7; i++) discoveries.ClickAppearanceHint(config.Appearance, i * 100);
         for (var i = 0; i < 8; i++) discoveries.ClickCloudStatus(config.Appearance, i * 100);
         await File.WriteAllTextAsync(sourceFile, JsonConvert.SerializeObject(config));
-        var unlocked = await backups.ExportEncryptedAsync(sourcePaths.ConfigDirectory,
-            Path.Combine(root, "skin-cloud-unlocked.enc"), key, default);
-        Check(before.ContentId != unlocked.ContentId && backups.IsIncludedPath(sourcePaths.ConfigDirectory, sourceFile),
+        var unlocked = await backups.ExportAsync(sourcePaths.ConfigDirectory,
+            Path.Combine(root, "skin-cloud-unlocked.zip"), default);
+        Check(before.ContentFingerprint != unlocked.ContentFingerprint && backups.IsIncludedPath(sourcePaths.ConfigDirectory, sourceFile),
             "Unlocking colors without changing the selected skin was invisible to cloud sync.");
         config.Appearance.SelectedSkin = SkinCatalog.LiquidGlass;
         await File.WriteAllTextAsync(sourceFile, JsonConvert.SerializeObject(config));
-        var archive = await backups.ExportEncryptedAsync(sourcePaths.ConfigDirectory,
-            Path.Combine(root, "skin-cloud-selected.enc"), key, default);
-        Check(archive.ContentId != unlocked.ContentId, "Changing the selected skin was invisible to cloud sync.");
+        var archivePath = Path.Combine(root, "skin-cloud-selected.zip");
+        var archive = await backups.ExportAsync(sourcePaths.ConfigDirectory, archivePath, default);
+        Check(archive.ContentFingerprint != unlocked.ContentFingerprint, "Changing the selected skin was invisible to cloud sync.");
 
         var live = new PluginConfiguration();
         await File.WriteAllTextAsync(destinationFile, JsonConvert.SerializeObject(live));
-        var rollback = Path.Combine(root, "skin-cloud-rollback.enc");
-        await backups.RestoreEncryptedAsync(archive.ArchivePath, destinationPaths.ConfigDirectory, rollback, key, default);
+        var rollback = Path.Combine(root, "skin-cloud-rollback.zip");
+        await backups.RestoreKeepingAsync(archivePath, destinationPaths.ConfigDirectory, rollback);
         // Exercise the actual restore-to-memory and subsequent save entry points.
-        // Disk-only checks miss the bug because the encrypted archive was already complete.
+        // Disk-only checks miss the bug because the archive was already complete.
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var plugin = (Plugin)RuntimeHelpers.GetUninitializedObject(typeof(Plugin));
         var pluginInterface = DispatchProxy.Create<IDalamudPluginInterface, LogLifecycleConfigSaveProxy>();
@@ -88,8 +103,8 @@ internal static partial class SkinSmokeTests
               SkinCatalog.Resolve(reloaded.Appearance, true, 3) == SkinCatalog.Eorzea,
             "Restoring discovery data granted paid skin authority without the account entitlement.");
 
-        await backups.RestoreEncryptedAsync(rollback, destinationPaths.ConfigDirectory,
-            Path.Combine(root, "skin-cloud-undo-rollback.enc"), key, default);
+        await backups.RestoreKeepingAsync(rollback, destinationPaths.ConfigDirectory,
+            Path.Combine(root, "skin-cloud-undo-rollback.zip"));
         ApplyAndSave();
         Check(live.Appearance.SelectedSkin == SkinCatalog.Default && live.Appearance.UnlockedEasterEggs.Count == 0,
             "Rollback did not restore the exact previous appearance state.");
@@ -107,14 +122,14 @@ internal static partial class SkinSmokeTests
                 var selected = new PluginConfiguration(); selected.ApplyMigrations();
                 selected.Appearance.SelectedSkin = skin.Id;
                 await File.WriteAllTextAsync(sourceFile, JsonConvert.SerializeObject(selected));
-                var packed = await backups.ExportEncryptedAsync(sourcePaths.ConfigDirectory,
-                    Path.Combine(root, skin.Id + ".enc"), key, default);
-                Check(!packed.IsDefaultConfiguration && contentIds.Add(packed.ContentId), "A skin-only preference was skipped or deduplicated incorrectly.");
-                var same = await backups.ExportEncryptedAsync(sourcePaths.ConfigDirectory,
-                    Path.Combine(root, skin.Id + "-same.enc"), key, default);
-                Check(same.ContentId == packed.ContentId, "Unchanged skin failed content deduplication.");
-                await backups.RestoreEncryptedAsync(packed.ArchivePath, destinationPaths.ConfigDirectory,
-                    Path.Combine(root, skin.Id + "-rollback.enc"), key, default);
+                var packedPath = Path.Combine(root, skin.Id + ".zip");
+                var packed = await backups.ExportAsync(sourcePaths.ConfigDirectory, packedPath, default);
+                Check(!packed.IsDefaultConfiguration && contentIds.Add(packed.ContentFingerprint), "A skin-only preference was skipped or deduplicated incorrectly.");
+                var same = await backups.ExportAsync(sourcePaths.ConfigDirectory,
+                    Path.Combine(root, skin.Id + "-same.zip"), default);
+                Check(same.ContentFingerprint == packed.ContentFingerprint, "Unchanged skin failed content deduplication.");
+                await backups.RestoreKeepingAsync(packedPath, destinationPaths.ConfigDirectory,
+                    Path.Combine(root, skin.Id + "-rollback.zip"));
                 SkinCatalog.UltimateUnlocked = () => false;
                 ApplyAndSave();
                 var cold = JsonConvert.DeserializeObject<PluginConfiguration>(await File.ReadAllTextAsync(destinationFile))!;
@@ -126,63 +141,7 @@ internal static partial class SkinSmokeTests
             }
         }
         finally { SkinCatalog.UltimateUnlocked = previousUnlock; }
-        Console.WriteLine("Skin cloud: six ultimate selections, content IDs, encrypted restore, apply/save/cold reload, rollback, old backups and account authority passed (offline).");
-    }
-
-    public static async Task ApiAsync(string root)
-    {
-        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
-        var old = System.Text.Json.JsonSerializer.Deserialize<CloudAccountStatus>("""{"user":{"username":"legacy"},"administrator":{"isAdmin":true}}""", json)!;
-        Check(old.Sponsor is null, "Legacy/admin response granted sponsorship.");
-        using var data = System.Text.Json.JsonDocument.Parse(Environment.GetEnvironmentVariable("DACT_SPONSOR_FIXTURE")!);
-        var user = data.RootElement.GetProperty("user");
-        var other = data.RootElement.GetProperty("other");
-        var paths = new PluginPaths(Path.Combine(root, "skins-api")); paths.EnsureCreated();
-        var disk = new CloudCredentialStore(paths.CloudCredentialFile);
-        CloudStoredCredentials Credentials(System.Text.Json.JsonElement value) => new(value.GetProperty("username").GetString()!, value.GetProperty("token").GetString()!,
-            DateTimeOffset.UtcNow.AddDays(1), new PortableConfigurationBackupService().GenerateRecoveryKey());
-        var sponsor = Credentials(user);
-        disk.Save(sponsor);
-        using var http = new HttpClient { BaseAddress = new(data.RootElement.GetProperty("baseUrl").GetString()!) };
-        using var api = new CloudApiClient(http);
-        CloudClientService Service() => new(paths, api, disk, new(paths.CloudBanFile), new(paths.CloudDeviceFile), new CloudKeyEnvelopeService(), new PortableConfigurationBackupService());
-        using (var service = Service())
-        {
-            await service.InitializeAsync(default);
-            Check(service.Snapshot is { IsSignedIn: true, Sponsor.Tier: 1 }, "Real login did not fetch sponsorship.");
-            var response = await api.GetAccountStatusAsync(sponsor.Token, default);
-            Check(response.Sponsor?.Tier == 1, "Heartbeat account response lost sponsorship.");
-            var grant = service.Snapshot.Sponsor!.SponsorGrantId!;
-            Check(!string.IsNullOrEmpty(grant) && service.Snapshot.Sponsor.SponsorNoticePending,
-                "First sponsorship did not reach the real client as a persistent notice.");
-            await service.AcknowledgeSponsorAsync("different-account", grant, default);
-            Check(service.Snapshot.Sponsor.SponsorNoticePending, "Another account confirmed this sponsor notice.");
-            var version = (long)typeof(CloudClientService).GetField("administratorStateVersion", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(service)!;
-            await service.AcknowledgeSponsorAsync(sponsor.Username, grant, default);
-            Check(service.Snapshot.Sponsor is { Tier: 1, SponsorNoticePending: false }, "Sponsor acknowledgement failed.");
-            typeof(CloudClientService).GetMethod("ApplyAccountStatus", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(service, [sponsor, new CloudAdministratorStatus(), version, response.Sponsor]);
-            Check(!service.Snapshot.Sponsor.SponsorNoticePending, "A late heartbeat replayed the sponsor celebration.");
-            var friends = await api.ListFriendsAsync(sponsor.Token, default);
-            Check(friends.User?.SponsorTier == 1, "The public account identity lost its permanent sponsor level.");
-        }
-        using (var cold = Service())
-        {
-            await cold.InitializeAsync(default);
-            Check(cold.Snapshot.Sponsor is { Tier: 1, SponsorNoticePending: false }, "Cold login lost the permanent grant or replayed its notice.");
-        }
-        disk.Save(Credentials(other));
-        using (var standard = Service())
-        {
-            await standard.InitializeAsync(default);
-            Check(standard.Snapshot is { IsSignedIn: true, Sponsor.Tier: 0 }, "A different account inherited sponsorship.");
-            var apply = typeof(CloudClientService).GetMethod("ApplyAccountStatus", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            apply.Invoke(standard, [sponsor, new CloudAdministratorStatus(), null, new CloudSponsorStatus(1)]);
-            Check(standard.Snapshot.Sponsor?.Tier == 0, "A late response from the previous account granted a skin.");
-            await standard.LogoutAsync(default);
-            Check(!standard.Snapshot.IsSignedIn && standard.Snapshot.Sponsor is null, "Logout retained sponsor authority.");
-        }
-        Console.WriteLine("Sponsor HTTP: real server/client cold login, heartbeat, account isolation, stale response and logout passed.");
+        Console.WriteLine("Skin cloud: six ultimate selections, content fingerprints, restore, apply/save/cold reload, rollback, old backups and account authority passed (offline).");
     }
 
     private static void Check(bool condition, string message)

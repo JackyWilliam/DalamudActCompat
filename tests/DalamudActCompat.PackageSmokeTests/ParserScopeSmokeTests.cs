@@ -132,7 +132,7 @@ internal static class ParserScopeSmokeTests
         var destinationPaths = new PluginPaths(Path.Combine(destination, "DalamudActCompat"));
         var sourceFile = Path.Combine(source, "DalamudActCompat.json");
         var destinationFile = Path.Combine(destination, "DalamudActCompat.json");
-        var backups = new PortableConfigurationBackupService(); var key = backups.GenerateRecoveryKey();
+        var backups = new PortableConfigurationBackupService();
         var live = new PluginConfiguration();
         var plugin = (Plugin)RuntimeHelpers.GetUninitializedObject(typeof(Plugin));
         Set(plugin, "configuration", live); Set(plugin, "paths", destinationPaths);
@@ -144,17 +144,17 @@ internal static class ParserScopeSmokeTests
             configuration.Meter.DisplayScope = displayScope;
             await File.WriteAllTextAsync(sourceFile, JsonConvert.SerializeObject(configuration));
             await File.WriteAllTextAsync(destinationFile, JsonConvert.SerializeObject(live));
-            var archive = await backups.ExportEncryptedAsync(sourcePaths.ConfigDirectory,
-                Path.Combine(root, $"scope-{scope}-{displayScope}.enc"), key, default);
-            Check(archive.ContentId != previous, "Scope-only changes were invisible to cloud sync.");
-            previous = archive.ContentId;
-            await backups.RestoreEncryptedAsync(archive.ArchivePath, destinationPaths.ConfigDirectory,
-                Path.Combine(root, $"scope-{scope}-{displayScope}-rollback.enc"), key, default);
+            var archivePath = Path.Combine(root, $"scope-{scope}-{displayScope}.zip");
+            var archive = await backups.ExportAsync(sourcePaths.ConfigDirectory, archivePath, default);
+            Check(archive.ContentFingerprint != previous, "Scope-only changes were invisible to cloud sync.");
+            previous = archive.ContentFingerprint;
+            await backups.RestoreKeepingAsync(archivePath, destinationPaths.ConfigDirectory,
+                Path.Combine(root, $"scope-{scope}-{displayScope}-rollback.zip"));
             typeof(Plugin).GetMethod("ApplyRestoredConfigurationToMemory", Fields)!.Invoke(plugin, null);
             Check(live.ParserScope == scope && live.Meter.DisplayScope == displayScope,
-                "Encrypted restore did not update the running parser/meter scope.");
+                "Restore did not update the running parser/meter scope.");
         }
-        Console.WriteLine("Parser scope cloud: content IDs, encrypted restore and live memory application passed (offline).");
+        Console.WriteLine("Parser scope cloud: content fingerprints, restore and live memory application passed (offline).");
     }
 
     private static void ValidateClock()

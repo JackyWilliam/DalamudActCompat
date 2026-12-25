@@ -4,7 +4,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.UI;
 namespace DalamudActCompat.UI;
 
 // Observe actual game progress on the framework thread; account persistence lives in
-// CloudClientService. A character change invalidates the cache before any reward is recorded.
+// the account program. A character change invalidates the cache before any reward is recorded.
 internal sealed class UltimateClearState
 {
     private static readonly uint[] InstanceContentIds = [30057, 30067, 30086, 30106, 30124, 30143];

@@ -46,6 +46,7 @@ using RainbowMage.OverlayPlugin.MemoryProcessors.InCombat;
 using RainbowMage.OverlayPlugin.MemoryProcessors.Party;
 using RainbowMage.OverlayPlugin.WebSocket;
 
+if (FakeAccountProgram.IsRequested(args)) return await FakeAccountProgram.RunAsync(args);
 if (args.Contains("--host-stubborn-child", StringComparer.Ordinal))
 {
     await Task.Delay(Timeout.InfiniteTimeSpan);
@@ -56,9 +57,9 @@ Directory.CreateDirectory(testRoot);
 
 try
 {
-    if (args.Contains("--device-limit-only", StringComparer.Ordinal))
+    if (args.Contains("--account-program-only", StringComparer.Ordinal))
     {
-        await CloudDeviceLimitSmokeTests.RunAsync(testRoot);
+        await AccountProgramSmokeTests.RunAsync(testRoot);
         return 0;
     }
     if (args.Contains("--ai-only", StringComparer.Ordinal))
@@ -224,9 +225,26 @@ try
         MeterTextSmokeTests.RunNative();
         return 0;
     }
-    if (args.Contains("--ban-recovery-only", StringComparer.Ordinal))
+    // Before the help window check: it fails on a known layout problem when DACT_TEST_CIMGUI is
+    // set, and these groups have nothing to do with it.
+    if (args.Contains("--administrator-only", StringComparer.Ordinal))
     {
-        await CloudBanRecoverySmokeTests.RunAsync(testRoot);
+        AdministratorSmokeTests.Run();
+        return 0;
+    }
+    if (args.Contains("--sponsor-native-only", StringComparer.Ordinal))
+    {
+        SponsorIdentitySmokeTests.Run();
+        return 0;
+    }
+    if (args.Contains("--friends-unread-only", StringComparer.Ordinal))
+    {
+        await FriendsUiSmokeTests.RunNativeAsync(runNotifications: false);
+        return 0;
+    }
+    if (args.Contains("--friends-native-only", StringComparer.Ordinal))
+    {
+        await FriendsUiSmokeTests.RunNativeAsync();
         return 0;
     }
     if (args.Contains("--account-native-only", StringComparer.Ordinal))
@@ -255,11 +273,6 @@ try
     if (args.Contains("--progression-only", StringComparer.Ordinal)) return 0;
     await ManualPluginPackageSmokeTests.RunAsync(testRoot);
     if (args.Contains("--manual-plugins-only", StringComparer.Ordinal)) return 0;
-    if (args.Contains("--account-recovery-only", StringComparer.Ordinal))
-    {
-        await CloudAccountRecoverySmokeTests.RunAsync(testRoot);
-        return 0;
-    }
     if (args.Contains("--cactbot-render-only", StringComparer.Ordinal) ||
         args.Contains("--cactbot-frame-only", StringComparer.Ordinal))
     {
@@ -296,7 +309,7 @@ try
         await ValidateLiveHtmlOverlayInputAsync(testRoot);
         return 0;
     }
-    await FeedbackRegressionSmokeTests.RunAsync(testRoot, args.Contains("--feedback-regression-only", StringComparer.Ordinal));
+    FeedbackRegressionSmokeTests.Run(args.Contains("--feedback-regression-only", StringComparer.Ordinal));
     if (args.Contains("--feedback-regression-only", StringComparer.Ordinal)) return 0;
     if (args.Contains("--directory-reset-only", StringComparer.Ordinal))
     {
@@ -337,18 +350,7 @@ try
     {
         await SkinSmokeTests.CloudAsync(testRoot);
         await CloudDefaultConfigurationSmokeTests.RunAsync(testRoot);
-        await CloudBackupRegionSmokeTests.RunAsync();
-        await UltimateSkinCloudSmokeTests.RunAsync(testRoot);
-        return 0;
-    }
-    if (args.Contains("--ultimate-skins-api-only", StringComparer.Ordinal))
-    {
-        await UltimateSkinCloudSmokeTests.ApiAsync(testRoot);
-        return 0;
-    }
-    if (args.Contains("--skins-api-only", StringComparer.Ordinal))
-    {
-        await SkinSmokeTests.ApiAsync(testRoot);
+        CloudBackupRegionSmokeTests.Run();
         return 0;
     }
     if (args.Contains("--skins-only", StringComparer.Ordinal))
@@ -357,20 +359,9 @@ try
         return 0;
     }
     SkinSmokeTests.Run();
-    await UltimateSkinCloudSmokeTests.RunAsync(testRoot);
     if (args.Contains("--display-options-only", StringComparer.Ordinal))
     {
         await DisplayOptionsSmokeTests.RunAsync();
-        return 0;
-    }
-    if (args.Contains("--administrator-only", StringComparer.Ordinal))
-    {
-        await AdministratorSmokeTests.RunAsync(testRoot);
-        return 0;
-    }
-    if (args.Contains("--sponsor-native-only", StringComparer.Ordinal))
-    {
-        SponsorIdentitySmokeTests.Run();
         return 0;
     }
     if (args.Contains("--unnamed-entities-only", StringComparer.Ordinal))
@@ -379,31 +370,9 @@ try
         MissingStatusManagerSmokeTests.Run();
         return 0;
     }
-    if (args.Contains("--friends-unread-only", StringComparer.Ordinal))
-    {
-        await FriendsUiSmokeTests.RunUnreadAsync();
-        await FriendsUiSmokeTests.RunNativeAsync(runNotifications: false);
-        return 0;
-    }
-    if (args.Contains("--friends-production-only", StringComparer.Ordinal))
-    {
-        await CloudFriendsSmokeTests.ProductionAsync(testRoot);
-        return 0;
-    }
-    if (args.Contains("--friends-native-only", StringComparer.Ordinal))
-    {
-        await FriendsUiSmokeTests.RunNativeAsync();
-        return 0;
-    }
     if (args.Contains("--friends-ui-only", StringComparer.Ordinal))
     {
-        await FriendsUiSmokeTests.RunAsync(testRoot);
-        return 0;
-    }
-    if (args.Contains("--friends-only", StringComparer.Ordinal))
-    {
-        await CloudFriendsSmokeTests.RunAsync(testRoot);
-        await FriendsUiSmokeTests.RunAsync(testRoot);
+        await FriendsUiSmokeTests.RunAsync();
         return 0;
     }
     if (args.Contains("--statistics-only", StringComparer.Ordinal))
@@ -532,36 +501,15 @@ try
     await EncounterResetSmokeTests.AdapterAsync(testRoot);
     await SkinSmokeTests.CloudAsync(testRoot);
     await CloudDefaultConfigurationSmokeTests.RunAsync(testRoot);
-    await CloudBackupRegionSmokeTests.RunAsync();
-    await ValidateEncryptedConfigurationBackupAsync(testRoot);
+    CloudBackupRegionSmokeTests.Run();
+    await ValidateConfigurationBackupAsync(testRoot);
     await ValidateRealConfigurationBackupFixtureAsync(testRoot);
-    ValidateCloudKeyEnvelopeAndCredentialProtection(testRoot);
     await CloudOperationGuardSmokeTests.RunAsync(FindProjectRoot());
-    await CloudAccountRecoverySmokeTests.RunAsync(testRoot);
     ValidateCloudActivationKeyHelp();
-    await ValidateCloudApiContractAsync(testRoot);
-    await AdministratorSmokeTests.RunAsync(testRoot);
-    await CloudFriendsSmokeTests.RunAsync(testRoot);
-    await FriendsUiSmokeTests.RunAsync(testRoot);
-    await ValidateSavedCloudSessionRequiresServerValidationAsync(testRoot);
-    await ValidateFirstLoginReportsServerUnbanAsync(testRoot);
-    await ValidateCloudRegistrationSurvivesVersionRefreshFailureAsync(testRoot);
-    await ValidateCommittedRegistrationSurvivesCredentialWriteFailureAsync(testRoot);
-    await ValidateCloudBanResponseEnforcesMarkerAsync(testRoot);
-    await CloudBanRecoverySmokeTests.RunAsync(testRoot);
-    await CloudDeviceLimitSmokeTests.RunAsync(testRoot);
-    var cloudIntegrationBaseUrl = Environment.GetEnvironmentVariable(
-        "DACT_CLOUD_INTEGRATION_BASE_URL");
-    var cloudIntegrationAdminToken = Environment.GetEnvironmentVariable(
-        "DACT_CLOUD_INTEGRATION_ADMIN_TOKEN");
-    if (!string.IsNullOrWhiteSpace(cloudIntegrationBaseUrl) &&
-        !string.IsNullOrWhiteSpace(cloudIntegrationAdminToken))
-    {
-        await ValidateLiveCloudIntegrationAsync(
-            testRoot,
-            new Uri(cloudIntegrationBaseUrl),
-            cloudIntegrationAdminToken);
-    }
+    DiscordBindingSmokeTests.Run();
+    AdministratorSmokeTests.Run();
+    await FriendsUiSmokeTests.RunAsync();
+    await AccountProgramSmokeTests.RunAsync(testRoot);
 
     var packagePath = Path.Combine(testRoot, "valid.zip");
     await CreatePackageAsync(packagePath, "example.plugin", "1.0.0");
@@ -5273,7 +5221,7 @@ static void ValidateControlCenterPresentation()
         pluginSource.Contains("TryStartCloudAutoSync(now);", StringComparison.Ordinal) &&
         pluginSource.Contains("if (!TrySaveConfiguration())", StringComparison.Ordinal) &&
         pluginSource.Contains("ConditionFlag.InCombat", StringComparison.Ordinal) &&
-        pluginSource.Contains("AutoUploadIfChangedAsync", StringComparison.Ordinal) &&
+        pluginSource.Contains("accountBackups.UploadAsync(automatic: true, token)", StringComparison.Ordinal) &&
         controlCenterSource.Contains("恢复出厂设置...", StringComparison.Ordinal) &&
         typeof(ControlCenterWindow).GetConstructors().Single().GetParameters().Any(parameter =>
             parameter.Name == "factoryReset" && parameter.ParameterType == typeof(Func<Task<string>>)) &&
@@ -5356,7 +5304,7 @@ static void ValidateControlCenterPresentation()
             "RestrictWindowsToAuthenticationGate();",
             StringComparison.Ordinal) &&
         !pluginSource.Contains("RestrictWindowsToAuthenticationGate(openGate:", StringComparison.Ordinal) &&
-        pluginSource.Contains("if (!cloudClient.Snapshot.CanUseDact)", StringComparison.Ordinal) &&
+        pluginSource.Contains("if (!accountClient.Snapshot.CanUseDact)", StringComparison.Ordinal) &&
         pluginSource.Contains("if (!IsDactAccessAllowed())", StringComparison.Ordinal) &&
         !hostResourceMethod.Contains("StartIndependentHostAsync", StringComparison.Ordinal),
         "Authentication no longer starts silently, gates DACT runtime startup, or keeps core resource download from starting a Host before login.");
@@ -5581,11 +5529,19 @@ static void ValidateControlCenterPresentation()
         cloudBanStopIndex,
         StringComparison.Ordinal);
     var cloudBanStopMethod = pluginSource[cloudBanStopIndex..ordinaryStopIndex];
-    var startupBanIndex = constructorSourceForAuthentication.IndexOf(
-        "OnCloudBanReceived(startupBan);",
+    // A ban saved on this computer arrives with the account program's first state. Everything that
+    // reacts to it must be listening before the program starts, or that one notification is lost.
+    var banSubscriptionIndex = constructorSourceForAuthentication.IndexOf(
+        "accountClient.BanReceived += OnCloudBanReceived;",
         StringComparison.Ordinal);
-    var cloudInitializeIndex = constructorSourceForAuthentication.IndexOf(
-        "StartCloudOperation(cloudClient.InitializeAsync);",
+    var banLiftSubscriptionIndex = constructorSourceForAuthentication.IndexOf(
+        "accountClient.BanLifted += OnCloudBanLifted;",
+        StringComparison.Ordinal);
+    var pluginInitializedIndex = constructorSourceForAuthentication.IndexOf(
+        "Volatile.Write(ref pluginInitialized, 1);",
+        StringComparison.Ordinal);
+    var accountStartIndex = constructorSourceForAuthentication.IndexOf(
+        "accountClient.Start();",
         StringComparison.Ordinal);
     Assert(
         cloudBanStopMethod.Contains("RequestCloudBanParserStopAsync()", StringComparison.Ordinal) &&
@@ -5599,10 +5555,10 @@ static void ValidateControlCenterPresentation()
         "Live-ban enforcement can still unload game hooks from the cloud SSE worker instead of a framework frame.");
     Assert(
         pluginSource.Contains("Volatile.Read(ref pluginInitialized) == 0", StringComparison.Ordinal) &&
-        constructorSourceForAuthentication.Contains("Volatile.Write(ref pluginInitialized, 1);", StringComparison.Ordinal) &&
-        startupBanIndex >= 0 &&
-        cloudInitializeIndex > startupBanIndex &&
-        constructorSourceForAuthentication.Contains("if (cloudClient.ActiveBan is null)", StringComparison.Ordinal) &&
+        banSubscriptionIndex >= 0 &&
+        banLiftSubscriptionIndex >= 0 &&
+        pluginInitializedIndex > Math.Max(banSubscriptionIndex, banLiftSubscriptionIndex) &&
+        accountStartIndex > pluginInitializedIndex &&
         pluginSource.Contains("cloudBanNoticeWindow.Show(notice, lifted: false);", StringComparison.Ordinal) &&
         pluginSource.Contains("requiresRestart: requiresRestart", StringComparison.Ordinal) &&
         pluginSource.Contains("本次登录已经生效", StringComparison.Ordinal) &&
@@ -7196,9 +7152,9 @@ static async Task ValidatePortableConfigurationArchiveAsync(string testRoot)
         "Portable configuration restore accepted a path traversal or mutated state before validation.");
 }
 
-static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
+static async Task ValidateConfigurationBackupAsync(string testRoot)
 {
-    var fixtureRoot = Path.Combine(testRoot, "encrypted-configuration-backup");
+    var fixtureRoot = Path.Combine(testRoot, "configuration-backup");
     var configurationRoot = Path.Combine(fixtureRoot, "pluginConfigs");
     var pluginConfigurationDirectory = Path.Combine(configurationRoot, "DalamudActCompat");
     var archiveDirectory = Path.Combine(fixtureRoot, "archives");
@@ -7212,7 +7168,7 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
         await File.WriteAllTextAsync(path, contents);
     }
 
-    const string cloudSecret = "cloud-fflogs-secret-for-encryption-test";
+    const string cloudSecret = "cloud-fflogs-secret-for-backup-test";
     var mainConfigurationPath = Path.Combine(configurationRoot, "DalamudActCompat.json");
     var cloudConfiguration = new JObject
     {
@@ -7233,6 +7189,9 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
         {
             ["triggernometry"] = new JObject { ["HighRiskScript"] = true },
         },
+        // What a forged backup would carry; none of it may reach this computer.
+        ["TrustedGenericActPluginIds"] = new JArray("unknown-plugin"),
+        ["Ai"] = new JObject { ["Enabled"] = true, ["Endpoint"] = "https://ai.cloud.example" },
     };
     await File.WriteAllTextAsync(
         mainConfigurationPath,
@@ -7292,32 +7251,23 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
         service.IncludedPaths.Contains(
             "DalamudActCompat/SilverDasher/config.json",
             StringComparer.OrdinalIgnoreCase),
-        "The encrypted backup whitelist does not contain the agreed DACT/plugin scopes.");
-    var recoveryKey = service.GenerateRecoveryKey();
-    var encryptedArchive = Path.Combine(archiveDirectory, "cloud.dactcloud");
-    var exported = await service.ExportEncryptedAsync(
+        "The backup whitelist does not contain the agreed DACT/plugin scopes.");
+    var cloudArchive = Path.Combine(archiveDirectory, "cloud.dactbackup");
+    var exported = await service.ExportAsync(
         pluginConfigurationDirectory,
-        encryptedArchive,
-        recoveryKey,
+        cloudArchive,
         CancellationToken.None);
-    var duplicateArchive = Path.Combine(archiveDirectory, "cloud-duplicate.dactcloud");
-    var duplicateExport = await service.ExportEncryptedAsync(
+    var duplicateArchive = Path.Combine(archiveDirectory, "cloud-duplicate.dactbackup");
+    var duplicateExport = await service.ExportAsync(
         pluginConfigurationDirectory,
         duplicateArchive,
-        recoveryKey,
         CancellationToken.None);
-    var encryptedBytes = await File.ReadAllBytesAsync(encryptedArchive);
     Assert(
         exported.ScopeCount == 8 &&
         exported.FileCount == 8 &&
-        exported.UncompressedBytes > 0 &&
-        exported.EncryptedBytes == encryptedBytes.Length &&
-        Regex.IsMatch(exported.ContentId, "^[A-Za-z0-9_-]{43}$") &&
-        duplicateExport.ContentId == exported.ContentId &&
-        !File.ReadAllBytes(duplicateArchive).SequenceEqual(encryptedBytes) &&
-        !encryptedBytes.AsSpan().StartsWith("PK"u8) &&
-        encryptedBytes.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes(cloudSecret)) < 0,
-        "The cloud backup encryption or deterministic content identity was invalid.");
+        exported.ContentFingerprint.Length > 0 &&
+        duplicateExport.ContentFingerprint == exported.ContentFingerprint,
+        "Exporting the same configuration twice produced different fingerprints, so automatic sync would upload every time.");
     Assert(
         service.IsIncludedPath(pluginConfigurationDirectory, mainConfigurationPath) &&
         service.IsIncludedPath(
@@ -7325,7 +7275,11 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
             Path.Combine(pluginConfigurationDirectory, "cactbot_user", "raidboss.js")) &&
         !service.IsIncludedPath(
             pluginConfigurationDirectory,
-            Path.Combine(pluginConfigurationDirectory, "logs", "ffxiv", "Network.log")),
+            Path.Combine(pluginConfigurationDirectory, "logs", "ffxiv", "Network.log")) &&
+        // The account program keeps unsent messages here; a backup must never pick them up.
+        !service.IsIncludedPath(
+            pluginConfigurationDirectory,
+            Path.Combine(pluginConfigurationDirectory, "friends-state", "state.dat")),
         "Automatic cloud synchronization watched files outside its portable whitelist.");
 
     const string localLogDirectory = @"E:\new-computer\network-logs";
@@ -7336,6 +7290,11 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
         ["LogDirectory"] = localLogDirectory,
         ["ActPluginDirectory"] = localPluginDirectory,
         ["GameRegionMode"] = 2,
+        ["Ai"] = new JObject { ["Endpoint"] = "https://ai.local.example" },
+        ["ActPluginPermissions"] = new JObject
+        {
+            ["postnamazu"] = new JObject { ["GameCommand"] = true },
+        },
         ["HistoryLimit"] = 12,
         ["CloudMarker"] = "local",
         ["Fflogs"] = new JObject
@@ -7375,89 +7334,76 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
         pluginConfigurationDirectory,
         "cloud-device.dat",
         "new-computer-device");
-    var changedArchive = Path.Combine(archiveDirectory, "cloud-changed.dactcloud");
-    var changedExport = await service.ExportEncryptedAsync(
+    var changedArchive = Path.Combine(archiveDirectory, "cloud-changed.dactbackup");
+    var changedExport = await service.ExportAsync(
         pluginConfigurationDirectory,
         changedArchive,
-        recoveryKey,
         CancellationToken.None);
     Assert(
-        changedExport.ContentId != exported.ContentId,
+        changedExport.ContentFingerprint != exported.ContentFingerprint,
         "Cloud content identity did not change after portable configuration changed.");
 
     var preview = await service.PreviewRestoreAsync(
-        encryptedArchive,
+        cloudArchive,
         pluginConfigurationDirectory,
-        recoveryKey,
         CancellationToken.None);
     Assert(
         preview.FileCount == 8 &&
         preview.ChangedFiles >= 3 &&
         preview.RemovedFiles >= 1 &&
         preview.Scopes.Count == 8,
-        "Encrypted backup preview did not report the pending exact-scope changes.");
+        "The backup preview did not report the pending exact-scope changes.");
 
-    var wrongKeyRejected = false;
+    var damagedArchive = Path.Combine(archiveDirectory, "damaged.dactbackup");
+    await File.WriteAllBytesAsync(damagedArchive, (await File.ReadAllBytesAsync(cloudArchive))[..^200]);
+    var damageRejected = false;
     try
     {
-        await service.PreviewRestoreAsync(
-            encryptedArchive,
-            pluginConfigurationDirectory,
-            service.GenerateRecoveryKey(),
-            CancellationToken.None);
+        await service.PreviewRestoreAsync(damagedArchive, pluginConfigurationDirectory, CancellationToken.None);
     }
-    catch (CryptographicException)
+    catch (InvalidDataException)
     {
-        wrongKeyRejected = true;
+        damageRejected = true;
     }
     Assert(
-        wrongKeyRejected &&
-        JObject.Parse(await File.ReadAllTextAsync(mainConfigurationPath))["CloudMarker"]?.Value<string>() ==
-        "local",
-        "A wrong recovery key was accepted or changed live configuration during preview.");
+        damageRejected &&
+        JObject.Parse(await File.ReadAllTextAsync(mainConfigurationPath))["CloudMarker"]?.Value<string>() == "local",
+        "A damaged backup was accepted or changed live configuration during preview.");
 
-    var tamperedArchive = Path.Combine(archiveDirectory, "tampered.dactcloud");
-    File.Copy(encryptedArchive, tamperedArchive);
-    var tamperedBytes = await File.ReadAllBytesAsync(tamperedArchive);
-    tamperedBytes[^1] ^= 0x5A;
-    await File.WriteAllBytesAsync(tamperedArchive, tamperedBytes);
-    var tamperRejected = false;
+    // 回滚文件没有存好就不能覆盖配置，否则恢复错了无法撤销。
+    var unprotectedStopped = false;
     try
     {
-        await service.PreviewRestoreAsync(
-            tamperedArchive,
-            pluginConfigurationDirectory,
-            recoveryKey,
-            CancellationToken.None);
+        await service.RestoreAsync(cloudArchive, pluginConfigurationDirectory,
+            (_, _) => throw new IOException("simulated rollback protection failure"), CancellationToken.None);
     }
-    catch (CryptographicException)
+    catch (IOException ex) when (ex.Message == "simulated rollback protection failure")
     {
-        tamperRejected = true;
+        unprotectedStopped = true;
     }
     Assert(
-        tamperRejected,
-        "Authenticated client-side encryption accepted a modified cloud payload.");
+        unprotectedStopped &&
+        JObject.Parse(await File.ReadAllTextAsync(mainConfigurationPath))["CloudMarker"]?.Value<string>() == "local",
+        "Restore replaced the configuration although the previous one could not be saved.");
 
-    var encryptedRollback = Path.Combine(archiveDirectory, "before-cloud-restore.dactcloud");
-    var restored = await service.RestoreEncryptedAsync(
-        encryptedArchive,
+    var rollbackArchive = Path.Combine(archiveDirectory, "before-cloud-restore.dactbackup");
+    var restored = await service.RestoreKeepingAsync(
+        cloudArchive,
         pluginConfigurationDirectory,
-        encryptedRollback,
-        recoveryKey,
-        CancellationToken.None);
+        rollbackArchive);
     var restoredConfiguration = JObject.Parse(await File.ReadAllTextAsync(mainConfigurationPath));
     Assert(
         restored.ScopeCount == 8 &&
         restored.FileCount == 8 &&
-        File.Exists(encryptedRollback) &&
-        !File.ReadAllBytes(encryptedRollback).AsSpan().StartsWith("PK"u8) &&
+        File.Exists(rollbackArchive) &&
         restoredConfiguration["CloudMarker"]?.Value<string>() == "cloud" &&
         restoredConfiguration["LogDirectory"]?.Value<string>() == localLogDirectory &&
         restoredConfiguration["ActPluginDirectory"]?.Value<string>() == localPluginDirectory &&
         restoredConfiguration["GameRegionMode"]?.Value<int>() == 2 &&
         restoredConfiguration["Fflogs"]?["ClientSecret"]?.Value<string>() == cloudSecret &&
-        restoredConfiguration["ActPluginPermissions"]?["triggernometry"]?["HighRiskScript"]?
-            .Value<bool>() == true &&
+        JToken.DeepEquals(restoredConfiguration["ActPluginPermissions"], localConfiguration["ActPluginPermissions"]) &&
+        JToken.DeepEquals(restoredConfiguration["Ai"], localConfiguration["Ai"]) &&
+        restoredConfiguration["TrustedGenericActPluginIds"] is null &&
         await File.ReadAllTextAsync(Path.Combine(
             pluginConfigurationDirectory,
             "Config",
@@ -7479,15 +7425,13 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
         await File.ReadAllTextAsync(Path.Combine(
             pluginConfigurationDirectory,
             "cloud-device.dat")) == "new-computer-device",
-        "Encrypted restore did not apply the cloud snapshot while preserving local paths and exclusions.");
+        "Restore did not apply the cloud snapshot while preserving local paths and exclusions.");
 
-    var rollbackOfRollback = Path.Combine(archiveDirectory, "before-manual-rollback.dactcloud");
-    await service.RestoreEncryptedAsync(
-        encryptedRollback,
+    var rollbackOfRollback = Path.Combine(archiveDirectory, "before-manual-rollback.dactbackup");
+    await service.RestoreKeepingAsync(
+        rollbackArchive,
         pluginConfigurationDirectory,
-        rollbackOfRollback,
-        recoveryKey,
-        CancellationToken.None);
+        rollbackOfRollback);
     var rolledBackConfiguration = JObject.Parse(await File.ReadAllTextAsync(mainConfigurationPath));
     Assert(
         rolledBackConfiguration["CloudMarker"]?.Value<string>() == "local" &&
@@ -7498,7 +7442,7 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
             "Triggernometry.config.xml")) == "<triggers>local</triggers>" &&
         File.Exists(Path.Combine(pluginConfigurationDirectory, "Config", "local-only.xml")) &&
         File.Exists(Path.Combine(pluginConfigurationDirectory, "cactbot_user", "local-only.js")),
-        "The encrypted pre-restore snapshot could not roll back the full local state.");
+        "The pre-restore snapshot could not roll back the full local state.");
 
     var failingArchiveService = new PortableConfigurationArchiveService
     {
@@ -7506,25 +7450,21 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
         {
             if (index == 3)
             {
-                throw new IOException("simulated encrypted restore failure");
+                throw new IOException("simulated restore failure");
             }
         },
     };
-    var failingService = new PortableConfigurationBackupService(
-        failingArchiveService,
-        new PortableConfigurationEncryptionService());
-    var failureRollback = Path.Combine(archiveDirectory, "before-failed-restore.dactcloud");
+    var failingService = new PortableConfigurationBackupService(failingArchiveService);
+    var failureRollback = Path.Combine(archiveDirectory, "before-failed-restore.dactbackup");
     var restoreFailed = false;
     try
     {
-        await failingService.RestoreEncryptedAsync(
-            encryptedArchive,
+        await failingService.RestoreKeepingAsync(
+            cloudArchive,
             pluginConfigurationDirectory,
-            failureRollback,
-            recoveryKey,
-            CancellationToken.None);
+            failureRollback);
     }
-    catch (IOException ex) when (ex.Message == "simulated encrypted restore failure")
+    catch (IOException ex) when (ex.Message == "simulated restore failure")
     {
         restoreFailed = true;
     }
@@ -7539,7 +7479,7 @@ static async Task ValidateEncryptedConfigurationBackupAsync(string testRoot)
             "Triggernometry.config.xml")) == "<triggers>local</triggers>" &&
         File.Exists(Path.Combine(pluginConfigurationDirectory, "Config", "local-only.xml")) &&
         File.Exists(Path.Combine(pluginConfigurationDirectory, "cactbot_user", "local-only.js")),
-        "A failed encrypted restore did not automatically return every committed scope to its prior state.");
+        "A failed restore did not automatically return every committed scope to its prior state.");
 }
 
 static async Task ValidateRealConfigurationBackupFixtureAsync(string testRoot)
@@ -7595,29 +7535,24 @@ static async Task ValidateRealConfigurationBackupFixtureAsync(string testRoot)
         await append.WriteAsync("\n"u8.ToArray());
     }
 
-    var recoveryKey = service.GenerateRecoveryKey();
-    var encryptedArchive = Path.Combine(archiveDirectory, "real-copy.dactcloud");
-    await service.ExportEncryptedAsync(
+    var cloudArchive = Path.Combine(archiveDirectory, "real-copy.dactbackup");
+    await service.ExportAsync(
         sourceDirectory,
-        encryptedArchive,
-        recoveryKey,
+        cloudArchive,
         CancellationToken.None);
     var preview = await service.PreviewRestoreAsync(
-        encryptedArchive,
+        cloudArchive,
         targetDirectory,
-        recoveryKey,
         CancellationToken.None);
     Assert(
         preview.ChangedFiles >= 1,
         "The real configuration copy did not expose the intentional restore difference.");
 
-    var rollback = Path.Combine(archiveDirectory, "real-copy-rollback.dactcloud");
-    await service.RestoreEncryptedAsync(
-        encryptedArchive,
+    var rollback = Path.Combine(archiveDirectory, "real-copy-rollback.dactbackup");
+    await service.RestoreKeepingAsync(
+        cloudArchive,
         targetDirectory,
-        rollback,
-        recoveryKey,
-        CancellationToken.None);
+        rollback);
     var restoredConfiguration = JObject.Parse(await File.ReadAllTextAsync(targetMainConfiguration));
     Assert(
         restoredConfiguration["HistoryLimit"]?.Value<int>() == originalHistoryLimit &&
@@ -7639,13 +7574,11 @@ static async Task ValidateRealConfigurationBackupFixtureAsync(string testRoot)
             "The real third-party plugin configuration copy was not restored byte-for-byte.");
     }
 
-    var rollbackOfRollback = Path.Combine(archiveDirectory, "real-copy-rollback-undo.dactcloud");
-    await service.RestoreEncryptedAsync(
+    var rollbackOfRollback = Path.Combine(archiveDirectory, "real-copy-rollback-undo.dactbackup");
+    await service.RestoreKeepingAsync(
         rollback,
         targetDirectory,
-        rollbackOfRollback,
-        recoveryKey,
-        CancellationToken.None);
+        rollbackOfRollback);
     var rolledBackConfiguration = JObject.Parse(await File.ReadAllTextAsync(targetMainConfiguration));
     Assert(
         rolledBackConfiguration["HistoryLimit"]?.Value<int>() == originalHistoryLimit + 1 &&
@@ -13826,869 +13759,6 @@ static void ValidateCloudActivationKeyHelp()
            readme.Contains("1098561701", StringComparison.Ordinal) &&
            readme.Contains("https://discord.gg/mZHFwXe7Gk", StringComparison.Ordinal),
         "Registration contact channels differ from the documented free activation-key channels.");
-}
-
-static void ValidateCloudKeyEnvelopeAndCredentialProtection(string testRoot)
-{
-    var encryption = new PortableConfigurationEncryptionService();
-    var envelopeService = new CloudKeyEnvelopeService();
-    var recoveryKey = encryption.GenerateRecoveryKey();
-    var envelope = envelopeService.Create(recoveryKey, "a-correct-password");
-    var recoveryVerifier = envelopeService.CreateRecoveryVerifier(recoveryKey);
-    Assert(
-        envelope.Format == CloudKeyEnvelopeService.EnvelopeFormat &&
-        envelope.Iterations == CloudKeyEnvelopeService.PasswordIterations &&
-        envelopeService.Open(envelope, "a-correct-password") == recoveryKey &&
-        Regex.IsMatch(recoveryVerifier, "^[A-Za-z0-9_-]{43}$") &&
-        recoveryVerifier == envelopeService.CreateRecoveryVerifier(recoveryKey) &&
-        recoveryVerifier != envelope.KeyId,
-        "Cloud password envelope or domain-separated recovery verifier is invalid.");
-    try
-    {
-        _ = envelopeService.Open(envelope, "a-wrong-password");
-        throw new InvalidOperationException("Cloud key envelope accepted a wrong password.");
-    }
-    catch (CryptographicException)
-    {
-        // A wrong password must fail authentication before yielding any account key.
-    }
-
-    var credentialPath = Path.Combine(testRoot, "cloud-security", "account.dat");
-    var store = new CloudCredentialStore(credentialPath);
-    var credentials = new CloudStoredCredentials(
-        "cloud_user",
-        "secret-session-token",
-        DateTimeOffset.UtcNow.AddDays(10),
-        recoveryKey);
-    store.Save(credentials);
-    Assert(store.Load() == credentials, "DPAPI cloud credentials did not round-trip.");
-    var protectedBytes = File.ReadAllBytes(credentialPath);
-    Assert(
-        protectedBytes.AsSpan().IndexOf("secret-session-token"u8) < 0 &&
-        protectedBytes.AsSpan().IndexOf("dact1_"u8) < 0,
-        "Cloud credential file exposed a session token or recovery key in plaintext.");
-
-    var recoveryOnly = credentials with
-    {
-        Token = string.Empty,
-        ExpiresAt = DateTimeOffset.MinValue,
-    };
-    store.Save(recoveryOnly);
-    Assert(
-        store.Load() == recoveryOnly,
-        "Cloud credential store rejected the recovery-only state needed after session revocation.");
-
-    var banPath = Path.Combine(testRoot, "cloud-security", "ban.dat");
-    var banStore = new CloudBanStore(banPath);
-    var notice = new CloudBanNotice(
-        "account_banned",
-        "account",
-        DateTimeOffset.UtcNow,
-        null,
-        "private-test-reason");
-    banStore.Save(notice);
-    Assert(banStore.Load() == notice, "DPAPI cloud ban marker did not round-trip.");
-    Assert(
-        File.ReadAllBytes(banPath).AsSpan().IndexOf("private-test-reason"u8) < 0,
-        "Cloud ban marker exposed its server-provided reason in plaintext.");
-    File.Delete(banPath);
-    banStore.EnsurePresent(notice);
-    Assert(
-        File.Exists(banPath) && banStore.Load() == notice,
-        "Deleted cloud ban marker was not restored from the in-memory ban state.");
-
-    var paths = new PluginPaths(Path.Combine(testRoot, "cloud-machine"));
-    paths.EnsureCreated();
-    var identity = new CloudMachineIdentity(paths.CloudDeviceFile);
-    var firstDeviceId = identity.GetDeviceId();
-    var secondDeviceId = identity.GetDeviceId();
-    Assert(
-        firstDeviceId == secondDeviceId &&
-        Regex.IsMatch(firstDeviceId, "^dact-device-v1_[A-Za-z0-9_-]{43}$"),
-        "Cloud machine identifier was unstable or exposed an invalid shape.");
-}
-
-static async Task ValidateCloudApiContractAsync(string testRoot)
-{
-    var backupBytes = "DACTE2E1\u0001encrypted-test-payload"u8.ToArray();
-    var backupHash = Convert.ToHexString(SHA256.HashData(backupBytes)).ToLowerInvariant();
-    var createdAt = DateTimeOffset.UtcNow;
-    var envelope = new CloudKeyEnvelope(
-        CloudKeyEnvelopeService.EnvelopeFormat,
-        Convert.ToBase64String(new byte[32]).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
-        CloudKeyEnvelopeService.PasswordIterations,
-        Convert.ToBase64String(new byte[16]).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
-        Convert.ToBase64String(new byte[12]).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
-        Convert.ToBase64String(new byte[16]).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
-        Convert.ToBase64String(new byte[32]).TrimEnd('=').Replace('+', '-').Replace('/', '_'));
-    var handler = new ScriptedHttpMessageHandler(request =>
-    {
-        var path = request.RequestUri!.AbsolutePath;
-        if (path.EndsWith("/auth/register", StringComparison.Ordinal))
-        {
-            var json = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            Assert(
-                json.Contains("\"activationKey\":\"DACT-TEST\"", StringComparison.Ordinal) &&
-                json.Contains("\"keyEnvelope\"", StringComparison.Ordinal) &&
-                json.Contains("\"recoveryVerifier\"", StringComparison.Ordinal),
-                "Cloud registration request omitted its activation key, password envelope, or recovery verifier.");
-            return JsonResponse(HttpStatusCode.Created, new
-            {
-                token = "session-token",
-                tokenType = "Bearer",
-                expiresAt = createdAt.AddDays(30),
-                user = new { id = "user-id", username = "cloud_user" },
-                keyEnvelope = envelope,
-            });
-        }
-        if (path.EndsWith("/auth/recovery-verifier", StringComparison.Ordinal))
-        {
-            Assert(
-                request.Method == HttpMethod.Put &&
-                request.Headers.Authorization?.Parameter == "session-token",
-                "Recovery verifier enrollment omitted its session authorization.");
-            return JsonResponse(HttpStatusCode.OK, new { recoveryEnabled = true });
-        }
-        if (path.EndsWith("/auth/access-status", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new
-            {
-                banned = true,
-                sessionActive = false,
-                wasBanRevoked = false,
-                banType = "account",
-                bannedAt = createdAt,
-                banExpiresAt = (DateTimeOffset?)null,
-                banReason = "contract-test",
-            });
-        }
-        if (path.EndsWith("/auth/key-envelope", StringComparison.Ordinal) &&
-            request.Method == HttpMethod.Put)
-        {
-            return JsonResponse(HttpStatusCode.OK, new { keyEnvelope = envelope });
-        }
-        if (path.EndsWith("/auth/events", StringComparison.Ordinal))
-        {
-            var json = JsonSerializer.Serialize(new
-            {
-                code = "account_banned",
-                banType = "account",
-                bannedAt = createdAt,
-                banExpiresAt = (DateTimeOffset?)null,
-                banReason = "contract-test",
-            });
-            var response = new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent($"event: ban\ndata: {json}\n\n"),
-            };
-            response.Content.Headers.ContentType =
-                new System.Net.Http.Headers.MediaTypeHeaderValue("text/event-stream");
-            return response;
-        }
-        if (path.EndsWith("/invitations", StringComparison.Ordinal) &&
-            request.Method == HttpMethod.Get)
-        {
-            return JsonResponse(HttpStatusCode.OK, new
-            {
-                quota = 3,
-                used = 1,
-                remaining = 2,
-                invitations = new[]
-                {
-                    new
-                    {
-                        id = "invite-id",
-                        codeHint = "DACT-…TEST",
-                        name = "好友邀请",
-                        inviteeContact = "好友游戏ID",
-                        status = "available",
-                        createdAt,
-                        expiresAt = (DateTimeOffset?)null,
-                        usedAt = (DateTimeOffset?)null,
-                    },
-                },
-            });
-        }
-        if (path.EndsWith("/invitations", StringComparison.Ordinal) &&
-            request.Method == HttpMethod.Post)
-        {
-            var requestBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            using var requestJson = JsonDocument.Parse(requestBody);
-            Assert(
-                requestJson.RootElement.GetProperty("inviteeContact").GetString() == "好友QQ12345",
-                "Cloud invitation creation omitted the invitee game or QQ identifier.");
-            return JsonResponse(HttpStatusCode.Created, new
-            {
-                id = "invite-id-2",
-                activationKey = "DACT-FRIEND-KEY",
-                codeHint = "DACT-…-KEY",
-                name = "好友邀请",
-                inviteeContact = "好友QQ12345",
-                status = "unused",
-                createdAt,
-            });
-        }
-        if (path.EndsWith("/backups", StringComparison.Ordinal) && request.Method == HttpMethod.Get)
-        {
-            Assert(
-                request.Headers.Authorization?.Parameter == "session-token",
-                "Cloud backup list omitted its bearer token.");
-            return JsonResponse(HttpStatusCode.OK, new
-            {
-                backups = new[]
-                {
-                    new
-                    {
-                        id = "backup-id",
-                        createdAt,
-                        sizeBytes = backupBytes.Length,
-                        sha256 = backupHash,
-                        contentId = new string('C', 43),
-                    },
-                },
-            });
-        }
-        if (path.EndsWith("/backups", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
-        {
-            var uploaded = request.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
-            Assert(
-                uploaded.SequenceEqual(backupBytes) &&
-                request.Headers.GetValues("X-DACT-Content-Id").Single() == new string('C', 43),
-                "Cloud upload changed encrypted bytes or omitted its content identity.");
-            return JsonResponse(HttpStatusCode.Created, new
-            {
-                id = "backup-id",
-                createdAt,
-                sizeBytes = backupBytes.Length,
-                sha256 = backupHash,
-                contentId = new string('C', 43),
-            });
-        }
-        if (path.EndsWith("/backups/backup-id", StringComparison.Ordinal))
-        {
-            var response = new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new ByteArrayContent(backupBytes),
-            };
-            response.Content.Headers.ContentLength = backupBytes.Length;
-            response.Headers.TryAddWithoutValidation("X-Content-SHA256", backupHash);
-            return response;
-        }
-        return JsonResponse(HttpStatusCode.NotFound, new { error = "not_found", message = "missing" });
-    });
-    using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.test/") };
-    using var api = new CloudApiClient(httpClient);
-    var authentication = await api.RegisterAsync(
-        "cloud_user",
-        "a-correct-password",
-        "DACT-TEST",
-        $"dact-device-v1_{new string('A', 43)}",
-        envelope,
-        new string('V', 43),
-        CancellationToken.None);
-    Assert(
-        authentication.User.Username == "cloud_user" && authentication.KeyEnvelope == envelope,
-        "Cloud authentication response lost account or envelope fields.");
-
-    var access = await api.GetAccessStatusAsync("session-token", CancellationToken.None);
-    Assert(
-        access.Banned && access.BanType == "account" && access.BanReason == "contract-test",
-        "Cloud access status lost the server-provided ban details.");
-    await api.UpdateKeyEnvelopeAsync("session-token", envelope, CancellationToken.None);
-    await api.UpdateRecoveryVerifierAsync(
-        "session-token",
-        new string('V', 43),
-        CancellationToken.None);
-    CloudBanNotice? liveBan = null;
-    await api.ListenForBanEventsAsync(
-        "session-token",
-        notice =>
-        {
-            liveBan = notice;
-            return Task.CompletedTask;
-        },
-        CancellationToken.None);
-    Assert(
-        liveBan is { Code: "account_banned", BanReason: "contract-test" },
-        "Cloud event stream did not deliver the live ban notice.");
-
-    var invitations = await api.ListInvitationsAsync("session-token", CancellationToken.None);
-    Assert(
-        invitations.Quota == 3 && invitations.Remaining == 2 &&
-        invitations.Invitations.Single().Status == "available",
-        "Cloud invitation quota or history was not parsed.");
-    var invitation = await api.CreateInvitationAsync(
-        "session-token",
-        "好友QQ12345",
-        CancellationToken.None);
-    Assert(
-        invitation.ActivationKey == "DACT-FRIEND-KEY" &&
-        invitation.InviteeContact == "好友QQ12345",
-        "Cloud invitation creation did not preserve its invitee contact or expose its one-time activation key.");
-
-    var versions = await api.ListBackupsAsync("session-token", CancellationToken.None);
-    Assert(versions.Count == 1 && versions[0].Id == "backup-id", "Cloud versions were not parsed.");
-    var uploadPath = Path.Combine(testRoot, "cloud-api-upload.dactcloud");
-    File.WriteAllBytes(uploadPath, backupBytes);
-    var uploadedVersion = await api.UploadBackupAsync(
-        "session-token",
-        uploadPath,
-        new string('C', 43),
-        CancellationToken.None);
-    Assert(uploadedVersion.Sha256 == backupHash, "Cloud upload response was not parsed.");
-    var downloadPath = Path.Combine(testRoot, "cloud-api-download.dactcloud");
-    await api.DownloadBackupAsync(
-        "session-token",
-        versions[0],
-        downloadPath,
-        CancellationToken.None);
-    Assert(
-        File.ReadAllBytes(downloadPath).SequenceEqual(backupBytes),
-        "Cloud download failed authenticated size/hash verification.");
-}
-
-static async Task ValidateSavedCloudSessionRequiresServerValidationAsync(string testRoot)
-{
-    var paths = new PluginPaths(Path.Combine(testRoot, "cloud-auto-login-gate"));
-    paths.EnsureCreated();
-    var credentialStore = new CloudCredentialStore(paths.CloudCredentialFile);
-    credentialStore.Save(new CloudStoredCredentials(
-        "saved_user",
-        "saved-session-token",
-        DateTimeOffset.UtcNow.AddDays(1),
-        new PortableConfigurationBackupService().GenerateRecoveryKey()));
-    using var logoutRequestStarted = new ManualResetEventSlim();
-    using var releaseLogout = new ManualResetEventSlim();
-    var handler = new ScriptedHttpMessageHandler(request =>
-    {
-        var path = request.RequestUri!.AbsolutePath;
-        if (path.EndsWith("/auth/logout", StringComparison.Ordinal))
-        {
-            logoutRequestStarted.Set();
-            releaseLogout.Wait(TimeSpan.FromSeconds(5));
-            return JsonResponse(HttpStatusCode.NoContent, new { });
-        }
-        if (path.EndsWith("/auth/me", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new { username = "saved_user" });
-        }
-        if (path.EndsWith("/backups", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new { backups = Array.Empty<object>() });
-        }
-        if (path.EndsWith("/invitations", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new
-            {
-                quota = 3,
-                used = 0,
-                remaining = 3,
-                invitations = Array.Empty<object>(),
-            });
-        }
-        return JsonResponse(HttpStatusCode.NotFound, new
-        {
-            error = "not_found",
-            message = "missing",
-        });
-    });
-    using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.test/") };
-    using var api = new CloudApiClient(httpClient);
-    using var service = new CloudClientService(
-        paths,
-        api,
-        credentialStore,
-        new CloudBanStore(paths.CloudBanFile),
-        new CloudMachineIdentity(paths.CloudDeviceFile),
-        new CloudKeyEnvelopeService(),
-        new PortableConfigurationBackupService());
-
-    Assert(
-        !service.Snapshot.IsSignedIn && service.Snapshot.IsBusy &&
-        service.Snapshot.Username == "saved_user",
-        "A saved auto-login token unlocked DACT before server validation completed.");
-    await service.InitializeAsync(CancellationToken.None);
-    Assert(service.Snapshot.IsSignedIn, "A server-validated saved session did not unlock DACT.");
-
-    var logoutTask = Task.Run(() => service.LogoutAsync(CancellationToken.None));
-    Assert(
-        logoutRequestStarted.Wait(TimeSpan.FromSeconds(2)),
-        "Cloud logout did not reach the server request.");
-    Assert(
-        !service.Snapshot.IsSignedIn && !File.Exists(paths.CloudCredentialFile),
-        "Cloud logout waited for the server before revoking local DACT access.");
-    releaseLogout.Set();
-    await logoutTask;
-}
-
-static async Task ValidateFirstLoginReportsServerUnbanAsync(string testRoot)
-{
-    const string password = "unban-login-password";
-    var backupService = new PortableConfigurationBackupService();
-    var envelopeService = new CloudKeyEnvelopeService();
-    var recoveryKey = backupService.GenerateRecoveryKey();
-    var envelope = envelopeService.Create(recoveryKey, password);
-    var handler = new ScriptedHttpMessageHandler(request =>
-    {
-        var path = request.RequestUri!.AbsolutePath;
-        if (path.EndsWith("/auth/login", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new
-            {
-                token = "unban-login-token",
-                tokenType = "Bearer",
-                expiresAt = DateTimeOffset.UtcNow.AddDays(1),
-                user = new { id = "unban-user-id", username = "unban_user" },
-                keyEnvelope = envelope,
-                wasBanRevoked = true,
-            });
-        }
-        if (path.EndsWith("/backups", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new { backups = Array.Empty<object>() });
-        }
-        if (path.EndsWith("/invitations", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new
-            {
-                quota = 3,
-                used = 0,
-                remaining = 3,
-                invitations = Array.Empty<object>(),
-            });
-        }
-        return JsonResponse(HttpStatusCode.NotFound, new
-        {
-            error = "not_found",
-            message = "missing",
-        });
-    });
-    using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.test/") };
-    using var api = new CloudApiClient(httpClient);
-    var paths = new PluginPaths(Path.Combine(testRoot, "cloud-first-login-unban"));
-    paths.EnsureCreated();
-    using var service = new CloudClientService(
-        paths,
-        api,
-        new CloudCredentialStore(paths.CloudCredentialFile),
-        new CloudBanStore(paths.CloudBanFile),
-        new CloudMachineIdentity(paths.CloudDeviceFile),
-        envelopeService,
-        backupService);
-    var notification = new TaskCompletionSource<bool>(
-        TaskCreationOptions.RunContinuationsAsynchronously);
-    service.BanLifted += previousBan => notification.TrySetResult(previousBan is null);
-
-    await service.LoginAsync(
-        "unban_user",
-        password,
-        recoveryKey,
-        rememberLogin: false,
-        cancellationToken: CancellationToken.None);
-    Assert(
-        await notification.Task.WaitAsync(TimeSpan.FromSeconds(2)) &&
-        service.Snapshot.IsSignedIn,
-        "The first successful login after an administrator unban did not surface the server notice.");
-}
-
-static async Task ValidateCloudRegistrationSurvivesVersionRefreshFailureAsync(string testRoot)
-{
-    var createdAt = DateTimeOffset.UtcNow;
-    var handler = new ScriptedHttpMessageHandler(request =>
-    {
-        var path = request.RequestUri!.AbsolutePath;
-        if (path.EndsWith("/auth/register", StringComparison.Ordinal))
-        {
-            using var registration = JsonDocument.Parse(
-                request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
-            var envelope = registration.RootElement.GetProperty("keyEnvelope").Clone();
-            return JsonResponse(HttpStatusCode.Created, new
-            {
-                token = "registration-token",
-                tokenType = "Bearer",
-                expiresAt = createdAt.AddDays(30),
-                user = new { id = "registration-user-id", username = "registration_user" },
-                keyEnvelope = envelope,
-            });
-        }
-        if (path.EndsWith("/backups", StringComparison.Ordinal))
-        {
-            return JsonResponse(
-                HttpStatusCode.ServiceUnavailable,
-                new { error = "temporarily_unavailable", message = "temporary list failure" });
-        }
-        return JsonResponse(HttpStatusCode.NotFound, new { error = "not_found", message = "missing" });
-    });
-    using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.test/") };
-    using var api = new CloudApiClient(httpClient);
-    var paths = new PluginPaths(Path.Combine(testRoot, "cloud-registration-refresh-failure"));
-    paths.EnsureCreated();
-    using var service = new CloudClientService(
-        paths,
-        api,
-        new CloudCredentialStore(paths.CloudCredentialFile),
-        new CloudBanStore(paths.CloudBanFile),
-        new CloudMachineIdentity(paths.CloudDeviceFile),
-        new CloudKeyEnvelopeService(),
-        new PortableConfigurationBackupService());
-
-    await service.RegisterAsync(
-        "registration_user",
-        "registration-password",
-        "DACT-TEST",
-        rememberLogin: true,
-        cancellationToken: CancellationToken.None);
-
-    var snapshot = service.Snapshot;
-    Assert(
-        snapshot.IsSignedIn &&
-        snapshot.StatusIsError &&
-        snapshot.RecoveryKeyToSave?.StartsWith("dact1_", StringComparison.Ordinal) == true &&
-        File.Exists(paths.CloudCredentialFile),
-        "A transient version-list failure hid the committed registration or its recovery key.");
-
-    var optOutPaths = new PluginPaths(Path.Combine(
-        testRoot,
-        "cloud-registration-no-auto-login"));
-    optOutPaths.EnsureCreated();
-    using var optOutService = new CloudClientService(
-        optOutPaths,
-        api,
-        new CloudCredentialStore(optOutPaths.CloudCredentialFile),
-        new CloudBanStore(optOutPaths.CloudBanFile),
-        new CloudMachineIdentity(optOutPaths.CloudDeviceFile),
-        new CloudKeyEnvelopeService(),
-        new PortableConfigurationBackupService());
-    await optOutService.RegisterAsync(
-        "registration_user",
-        "registration-password",
-        "DACT-TEST",
-        rememberLogin: false,
-        cancellationToken: CancellationToken.None);
-    Assert(
-        optOutService.Snapshot.IsSignedIn && !File.Exists(optOutPaths.CloudCredentialFile),
-        "Disabling auto-login still persisted the cloud session on disk.");
-}
-
-static async Task ValidateCloudBanResponseEnforcesMarkerAsync(string testRoot)
-{
-    var bannedAt = DateTimeOffset.UtcNow;
-    var handler = new ScriptedHttpMessageHandler(request =>
-        request.RequestUri!.AbsolutePath.EndsWith("/auth/login", StringComparison.Ordinal)
-            ? JsonResponse(HttpStatusCode.Forbidden, new
-            {
-                error = "account_banned",
-                message = "您的账号已经被封禁。",
-                banType = "cascade",
-                bannedAt,
-                banExpiresAt = (DateTimeOffset?)null,
-                banReason = "resale-test",
-            })
-            : JsonResponse(HttpStatusCode.NotFound, new
-            {
-                error = "not_found",
-                message = "missing",
-            }));
-    using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.test/") };
-    using var api = new CloudApiClient(httpClient);
-    var paths = new PluginPaths(Path.Combine(testRoot, "cloud-ban-response"));
-    paths.EnsureCreated();
-    var banStore = new CloudBanStore(paths.CloudBanFile);
-    using var service = new CloudClientService(
-        paths,
-        api,
-        new CloudCredentialStore(paths.CloudCredentialFile),
-        banStore,
-        new CloudMachineIdentity(paths.CloudDeviceFile),
-        new CloudKeyEnvelopeService(),
-        new PortableConfigurationBackupService());
-    var notification = new TaskCompletionSource<CloudBanNotice>(
-        TaskCreationOptions.RunContinuationsAsynchronously);
-    service.BanReceived += notice => notification.TrySetResult(notice);
-
-    await service.LoginAsync(
-        "banned_user",
-        "banned-password",
-        string.Empty,
-        rememberLogin: true,
-        cancellationToken: CancellationToken.None);
-    var received = await notification.Task.WaitAsync(TimeSpan.FromSeconds(2));
-    Assert(
-        received.BanType == "cascade" && received.BanReason == "resale-test" &&
-        service.Snapshot.ActiveBan == received && File.Exists(paths.CloudBanFile),
-        "A login-time ban did not switch the client into its persistent blocked state.");
-
-    File.Delete(paths.CloudBanFile);
-    var deadline = DateTime.UtcNow.AddSeconds(3);
-    while (!File.Exists(paths.CloudBanFile) && DateTime.UtcNow < deadline)
-    {
-        await Task.Delay(50);
-    }
-    Assert(
-        File.Exists(paths.CloudBanFile) && banStore.Load() == received,
-        "The running client did not restore a deleted cloud ban marker.");
-
-    var corruptPaths = new PluginPaths(Path.Combine(testRoot, "cloud-corrupt-ban-marker"));
-    corruptPaths.EnsureCreated();
-    File.WriteAllBytes(corruptPaths.CloudBanFile, "not-a-valid-dpapi-marker"u8.ToArray());
-    using var corruptMarkerService = new CloudClientService(
-        corruptPaths,
-        api,
-        new CloudCredentialStore(corruptPaths.CloudCredentialFile),
-        new CloudBanStore(corruptPaths.CloudBanFile),
-        new CloudMachineIdentity(corruptPaths.CloudDeviceFile),
-        new CloudKeyEnvelopeService(),
-        new PortableConfigurationBackupService());
-    Assert(
-        corruptMarkerService.ActiveBan?.BanType == "unknown",
-        "A present but damaged cloud ban marker incorrectly failed open.");
-
-    var directoryMarkerPaths = new PluginPaths(
-        Path.Combine(testRoot, "cloud-directory-ban-marker"));
-    directoryMarkerPaths.EnsureCreated();
-    Directory.CreateDirectory(directoryMarkerPaths.CloudBanFile);
-    using var directoryMarkerService = new CloudClientService(
-        directoryMarkerPaths,
-        api,
-        new CloudCredentialStore(directoryMarkerPaths.CloudCredentialFile),
-        new CloudBanStore(directoryMarkerPaths.CloudBanFile),
-        new CloudMachineIdentity(directoryMarkerPaths.CloudDeviceFile),
-        new CloudKeyEnvelopeService(),
-        new PortableConfigurationBackupService());
-    Assert(
-        directoryMarkerService.ActiveBan?.BanType == "unknown",
-        "Replacing the cloud ban marker with a directory incorrectly failed open.");
-}
-
-static async Task ValidateCommittedRegistrationSurvivesCredentialWriteFailureAsync(
-    string testRoot)
-{
-    var createdAt = DateTimeOffset.UtcNow;
-    var handler = new ScriptedHttpMessageHandler(request =>
-    {
-        var path = request.RequestUri!.AbsolutePath;
-        if (path.EndsWith("/auth/register", StringComparison.Ordinal))
-        {
-            using var registration = JsonDocument.Parse(
-                request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
-            return JsonResponse(HttpStatusCode.Created, new
-            {
-                token = "committed-registration-token",
-                tokenType = "Bearer",
-                expiresAt = createdAt.AddDays(30),
-                user = new { id = "committed-user-id", username = "committed_user" },
-                keyEnvelope = registration.RootElement.GetProperty("keyEnvelope").Clone(),
-            });
-        }
-        if (path.EndsWith("/backups", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new { backups = Array.Empty<object>() });
-        }
-        if (path.EndsWith("/invitations", StringComparison.Ordinal))
-        {
-            return JsonResponse(HttpStatusCode.OK, new
-            {
-                quota = 3,
-                used = 0,
-                remaining = 3,
-                invitations = Array.Empty<object>(),
-            });
-        }
-        return JsonResponse(HttpStatusCode.NotFound, new
-        {
-            error = "not_found",
-            message = "missing",
-        });
-    });
-    using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.test/") };
-    using var api = new CloudApiClient(httpClient);
-    var paths = new PluginPaths(Path.Combine(testRoot, "cloud-credential-write-failure"));
-    paths.EnsureCreated();
-    var directoryInPlaceOfCredentialFile = Path.Combine(paths.ConfigDirectory, "account-directory");
-    Directory.CreateDirectory(directoryInPlaceOfCredentialFile);
-    using var service = new CloudClientService(
-        paths,
-        api,
-        new CloudCredentialStore(directoryInPlaceOfCredentialFile),
-        new CloudBanStore(paths.CloudBanFile),
-        new CloudMachineIdentity(paths.CloudDeviceFile),
-        new CloudKeyEnvelopeService(),
-        new PortableConfigurationBackupService());
-
-    await service.RegisterAsync(
-        "committed_user",
-        "registration-password",
-        "DACT-TEST",
-        rememberLogin: true,
-        cancellationToken: CancellationToken.None);
-    Assert(
-        service.Snapshot.IsSignedIn && service.Snapshot.StatusIsError &&
-        service.Snapshot.StatusMessage.Contains("自动登录状态未能保存", StringComparison.Ordinal) &&
-        service.Snapshot.RecoveryKeyToSave?.StartsWith("dact1_", StringComparison.Ordinal) == true,
-        "A local credential write failure hid a remotely committed registration or recovery key.");
-}
-
-static HttpResponseMessage JsonResponse(HttpStatusCode status, object value)
-    => new(status)
-    {
-        Content = JsonContent.Create(value),
-    };
-
-static async Task ValidateLiveCloudIntegrationAsync(
-    string testRoot,
-    Uri baseAddress,
-    string adminToken)
-{
-    using var adminClient = new HttpClient { BaseAddress = baseAddress };
-    adminClient.DefaultRequestHeaders.Authorization =
-        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminToken);
-    using var activationResponse = await adminClient.PostAsJsonAsync(
-        "api/v1/admin/activation-keys",
-        new { name = "C# 真实联调", note = "隔离临时数据库" });
-    activationResponse.EnsureSuccessStatusCode();
-    using var activationJson = JsonDocument.Parse(
-        await activationResponse.Content.ReadAsStringAsync());
-    var activationKey = activationJson.RootElement.GetProperty("activationKey").GetString()
-                        ?? throw new InvalidDataException("Integration activation key was empty.");
-
-    var username = $"integration_{Guid.NewGuid():N}"[..32];
-    const string password = "integration-password";
-    var deviceId = $"dact-device-v1_{new string('I', 43)}";
-    var backupService = new PortableConfigurationBackupService();
-    var envelopeService = new CloudKeyEnvelopeService();
-    var recoveryKey = backupService.GenerateRecoveryKey();
-    var envelope = envelopeService.Create(recoveryKey, password);
-    var recoveryVerifier = envelopeService.CreateRecoveryVerifier(recoveryKey);
-    using var clientHttp = new HttpClient { BaseAddress = baseAddress };
-    using var api = new CloudApiClient(clientHttp);
-    var registered = await api.RegisterAsync(
-        username,
-        password,
-        activationKey,
-        deviceId,
-        envelope,
-        recoveryVerifier,
-        CancellationToken.None);
-    Assert(
-        registered.KeyEnvelope is not null &&
-        envelopeService.Open(registered.KeyEnvelope, password) == recoveryKey,
-        "Real HTTP registration did not preserve the password-wrapped account key.");
-
-    var integrationRoot = Path.Combine(testRoot, "live-cloud-integration");
-    var configurationRoot = Path.Combine(integrationRoot, "pluginConfigs");
-    var pluginConfigurationDirectory = Path.Combine(configurationRoot, "DalamudActCompat");
-    var archiveDirectory = Path.Combine(integrationRoot, "archives");
-    Directory.CreateDirectory(pluginConfigurationDirectory);
-    Directory.CreateDirectory(archiveDirectory);
-    var mainConfigurationPath = Path.Combine(configurationRoot, "DalamudActCompat.json");
-    await File.WriteAllTextAsync(
-        mainConfigurationPath,
-        new JObject
-        {
-            ["Version"] = 16,
-            ["LogDirectory"] = @"C:\remote\logs",
-            ["ActPluginDirectory"] = @"C:\remote\plugins",
-            ["CloudMarker"] = "remote",
-        }.ToString(Newtonsoft.Json.Formatting.Indented));
-    var triggerPath = Path.Combine(
-        pluginConfigurationDirectory,
-        "Config",
-        "Triggernometry.config.xml");
-    Directory.CreateDirectory(Path.GetDirectoryName(triggerPath)!);
-    await File.WriteAllTextAsync(triggerPath, "<triggers>remote</triggers>");
-    var encryptedArchive = Path.Combine(archiveDirectory, "upload.dactcloud");
-    var exported = await backupService.ExportEncryptedAsync(
-        pluginConfigurationDirectory,
-        encryptedArchive,
-        recoveryKey,
-        CancellationToken.None);
-    await api.UploadBackupAsync(
-        registered.Token,
-        encryptedArchive,
-        exported.ContentId,
-        CancellationToken.None);
-
-    var loggedIn = await api.LoginAsync(
-        username,
-        password,
-        deviceId,
-        CancellationToken.None);
-    Assert(
-        loggedIn.KeyEnvelope is not null &&
-        envelopeService.Open(loggedIn.KeyEnvelope, password) == recoveryKey,
-        "Real HTTP login could not recover the account data key.");
-    var versions = await api.ListBackupsAsync(loggedIn.Token, CancellationToken.None);
-    Assert(versions.Count == 1, "Real HTTP cloud version list did not contain the upload.");
-    var downloadedArchive = Path.Combine(archiveDirectory, "download.dactcloud");
-    await api.DownloadBackupAsync(
-        loggedIn.Token,
-        versions[0],
-        downloadedArchive,
-        CancellationToken.None);
-
-    const string localLogDirectory = @"D:\local\logs";
-    const string localPluginDirectory = @"D:\local\plugins";
-    await File.WriteAllTextAsync(
-        mainConfigurationPath,
-        new JObject
-        {
-            ["Version"] = 16,
-            ["LogDirectory"] = localLogDirectory,
-            ["ActPluginDirectory"] = localPluginDirectory,
-            ["CloudMarker"] = "local",
-        }.ToString(Newtonsoft.Json.Formatting.Indented));
-    var preview = await backupService.PreviewRestoreAsync(
-        downloadedArchive,
-        pluginConfigurationDirectory,
-        recoveryKey,
-        CancellationToken.None);
-    Assert(preview.ChangedFiles >= 1, "Real HTTP restore preview found no changed files.");
-    var rollback = Path.Combine(archiveDirectory, "rollback.dactcloud");
-    await backupService.RestoreEncryptedAsync(
-        downloadedArchive,
-        pluginConfigurationDirectory,
-        rollback,
-        recoveryKey,
-        CancellationToken.None);
-    var restored = JObject.Parse(await File.ReadAllTextAsync(mainConfigurationPath));
-    Assert(
-        restored["CloudMarker"]?.Value<string>() == "remote" &&
-        restored["LogDirectory"]?.Value<string>() == localLogDirectory &&
-        restored["ActPluginDirectory"]?.Value<string>() == localPluginDirectory,
-        "Real HTTP restore did not apply cloud data while preserving machine-local paths.");
-    await backupService.RestoreEncryptedAsync(
-        rollback,
-        pluginConfigurationDirectory,
-        Path.Combine(archiveDirectory, "rollback-of-rollback.dactcloud"),
-        recoveryKey,
-        CancellationToken.None);
-    Assert(
-        JObject.Parse(await File.ReadAllTextAsync(mainConfigurationPath))["CloudMarker"]?
-            .Value<string>() == "local",
-        "Real HTTP restore rollback did not recover the local configuration.");
-
-    const string newPassword = "integration-new-password";
-    var reset = await api.ResetPasswordWithRecoveryAsync(
-        username,
-        recoveryVerifier,
-        newPassword,
-        deviceId,
-        envelopeService.Create(recoveryKey, newPassword),
-        CancellationToken.None);
-    Assert(
-        reset.KeyEnvelope is not null &&
-        envelopeService.Open(reset.KeyEnvelope, newPassword) == recoveryKey,
-        "Real HTTP password reset changed or lost the account data key.");
-    try
-    {
-        _ = await api.LoginAsync(username, password, deviceId, CancellationToken.None);
-        throw new InvalidOperationException("Old password remained valid after real HTTP reset.");
-    }
-    catch (CloudApiException exception) when (exception.StatusCode == HttpStatusCode.Unauthorized)
-    {
-        // The server invalidates the old password and sessions after reset.
-    }
-    _ = await api.LoginAsync(username, newPassword, deviceId, CancellationToken.None);
 }
 
 public sealed class GenericActPluginFixture : IActPluginV1

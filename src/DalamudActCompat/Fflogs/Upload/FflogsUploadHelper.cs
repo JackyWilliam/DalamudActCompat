@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using DalamudActCompat.Infrastructure.Logging;
+using DalamudActCompat.Infrastructure.Processes;
 using DalamudActCompat.Protocol;
 
 namespace DalamudActCompat.Fflogs.Upload;
@@ -40,9 +41,11 @@ internal sealed class FflogsUploadHelper : IDisposable
     public async Task<Stream> ConnectAsync(CancellationToken cancellationToken)
     {
         string? pipe;
+        int processId;
         lock (sync)
         {
             pipe = EnsureStartedLocked();
+            processId = process?.Id ?? 0;
         }
 
         if (pipe is null)
@@ -56,6 +59,7 @@ internal sealed class FflogsUploadHelper : IDisposable
         try
         {
             await client.ConnectAsync(ConnectTimeout, cancellationToken).ConfigureAwait(false);
+            PipeServerIdentity.Require(client, processId);
             return client;
         }
         catch (Exception ex) when (ex is TimeoutException or IOException)

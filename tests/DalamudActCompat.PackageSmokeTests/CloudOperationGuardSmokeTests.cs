@@ -127,8 +127,8 @@ internal static class CloudOperationGuardSmokeTests
               background.IndexOf("onCompleted?.Invoke();", StringComparison.Ordinal) > background.IndexOf("finally", StringComparison.Ordinal),
             "Tracked completion no longer covers banned/skipped background work.");
         Check(source.Contains("cloudOperationGuard.TryStart(StartBackgroundOperation", StringComparison.Ordinal) &&
-              source.Contains("cloudOperationGuard.GetUiSnapshot(cloudClient.Snapshot)", StringComparison.Ordinal) &&
-              source.Contains("cloudOperationGuard.IsBusy || cloudClient.Snapshot.IsBusy", StringComparison.Ordinal) &&
+              source.Contains("cloudOperationGuard.GetUiSnapshot(accountClient.Snapshot)", StringComparison.Ordinal) &&
+              source.Contains("cloudOperationGuard.IsBusy || accountClient.Snapshot.IsBusy", StringComparison.Ordinal) &&
               source.Contains("Interlocked.CompareExchange(ref cloudAutoSyncDueUtcTicks, dueTicks, 0)", StringComparison.Ordinal),
             "Cloud UI, admission, or auto-sync retry is no longer wired to the full-operation guard.");
         var ui = File.ReadAllText(Path.Combine(projectRoot, "src", "DalamudActCompat", "UI", "ControlCenterWindow.cs"));

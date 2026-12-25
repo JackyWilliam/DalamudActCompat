@@ -212,6 +212,18 @@ internal static class AccountNativeUiSmokeTests
             snapshot = snapshot with { IsSignedIn = true, Username = "binding_user", Recovery = new(true, true, false, 3, 0, true) };
             Frame(); Frame();
             Check(bindingCodes == 2, "A new login could not prepare its own binding code.");
+            // 设备已满: a second refusal with exactly the same list must ask again.
+            snapshot = CloudClientSnapshot.SignedOut(); Frame(); Frame();
+            var signedInAt = DateTimeOffset.UnixEpoch;
+            for (var refusal = 1; refusal <= 2; refusal++)
+            {
+                snapshot = snapshot with { DeviceLimit = new(1, [new("device-1", "OTHER-PC", signedInAt, signedInAt)]) };
+                Frame(); Frame();
+                Check(context.OpenPopupStack.Size == 1, $"Device limit refusal {refusal} did not open its dialog.");
+                snapshot = snapshot with { DeviceLimit = null };
+                for (var i = 0; i < 40; i++) Frame();
+                Check(context.OpenPopupStack.Size == 0, "The answered device limit dialog stayed open.");
+            }
             Console.WriteLine("Native account UI: horizontal login/register/recovery, CN/EN at 100%/140%, still forms at 100-140% scale, window-local binding, outside click passthrough, one-time code preparation and sign-out transitions passed.");
         }
         finally { DactTheme.SetCurrent(new(), false, 0); ImGui.DestroyContext(context); }

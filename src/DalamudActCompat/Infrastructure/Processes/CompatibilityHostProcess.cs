@@ -16,6 +16,9 @@ public sealed class CompatibilityHostProcess : IAsyncDisposable
 
     public bool IsRunning => process is { HasExited: false };
 
+    // 0 matches no pipe server, so a process that is already gone is never mistaken for the Host.
+    public int ProcessId => process?.Id ?? 0;
+
     public Task StartAsync(HostLaunchSpec launchSpec, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
