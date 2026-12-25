@@ -10,5 +10,6 @@
     <Reference Include="Dalamud.Bindings.ImGui" HintPath="$(DalamudLibPath)Dalamud.Bindings.ImGui.dll" Private="true" />
     <Reference Include="Newtonsoft.Json" HintPath="$(DalamudLibPath)Newtonsoft.Json.dll" Private="true" />
     <Compile Include="../DalamudActCompat.PackageSmokeTests/NativeUiRasterizer.cs" Link="NativeUiRasterizer.cs" />
+    <Compile Include="../DalamudActCompat.PackageSmokeTests/NativeUiVectorExporter.cs" Link="NativeUiVectorExporter.cs" />
   </ItemGroup>
 </Project>

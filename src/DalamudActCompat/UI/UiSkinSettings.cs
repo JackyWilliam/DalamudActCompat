@@ -6,6 +6,8 @@ public sealed class UiSkinSettings
 {
     public string SelectedSkin { get; set; } = SkinCatalog.Default;
 
+    // Easter eggs and seasonal gifts. Older clients keep IDs they do not know in this set, so a
+    // gift survives a trip through them; a new field would not.
     // Only discoveries are portable preferences. Sponsor authority is never saved
     // in configuration or restored from a cloud backup.
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
@@ -23,7 +25,7 @@ public sealed class UiSkinSettings
         // cloud backup. Keep them so restoring here and uploading again cannot reset that
         // device's choice; Resolve already renders the default for anything unavailable.
         changed |= UnlockedEasterEggs.RemoveWhere(id =>
-            string.IsNullOrWhiteSpace(id) || SkinCatalog.IsKnown(id) && !SkinCatalog.IsEasterEgg(id)) > 0;
+            string.IsNullOrWhiteSpace(id) || SkinCatalog.IsKnown(id) && !SkinCatalog.IsEasterEgg(id) && !SkinCatalog.IsSeasonal(id)) > 0;
         if (string.IsNullOrWhiteSpace(SelectedSkin))
         {
             SelectedSkin = SkinCatalog.Default;
@@ -33,7 +35,8 @@ public sealed class UiSkinSettings
     }
 }
 
-internal sealed record SkinDefinition(string Id, string ChineseName, string EnglishName, int SponsorTier = 0, bool EasterEgg = false, bool Ultimate = false);
+internal sealed record SkinDefinition(string Id, string ChineseName, string EnglishName, int SponsorTier = 0, bool EasterEgg = false, bool Ultimate = false,
+    bool Seasonal = false);
 
 internal static class SkinCatalog
 {
@@ -56,6 +59,8 @@ internal static class SkinCatalog
     public const string UltimateOmega = "ultimate-top";
     public const string UltimateFutures = "ultimate-fru";
 
+    public const string StarlightKnit = "starlight-knit";
+
     // The active account owns a permanent reward. The account program merges server
     // grants and its account-bound outbox; restoring ordinary preferences grants nothing.
     internal static Func<bool> UltimateUnlocked { get; set; } = () => false;
@@ -64,6 +69,7 @@ internal static class SkinCatalog
     [
         new(Default, "深海原色", "Deep Ocean"),
         new(Eorzea, "艾欧泽亚", "Eorzea", SponsorTier: EorzeaSponsorTier),
+        new(StarlightKnit, "星芒暖织", "Starlight Knit", Seasonal: true),
         new(Jade, "森之青玉", "Forest Jade", EasterEgg: true),
         new(Amethyst, "月下紫晶", "Moonlit Amethyst", EasterEgg: true),
         new(Amber, "暮光琥珀", "Twilight Amber", EasterEgg: true),
@@ -81,13 +87,27 @@ internal static class SkinCatalog
 
     public static bool IsKnown(string id) => All.Any(skin => skin.Id == id);
     public static bool IsEasterEgg(string id) => All.Any(skin => skin.Id == id && skin.EasterEgg);
+    public static bool IsSeasonal(string id) => All.Any(skin => skin.Id == id && skin.Seasonal);
     public static bool IsUltimate(string id) => All.Any(skin => skin.Id == id && skin.Ultimate);
 
     public static bool IsAvailable(string id, UiSkinSettings settings, bool signedIn, int sponsorTier)
         => All.FirstOrDefault(skin => skin.Id == id) is { } skin &&
-           (!skin.EasterEgg || settings.UnlockedEasterEggs.Contains(id)) &&
+           (!skin.EasterEgg && !skin.Seasonal || settings.UnlockedEasterEggs.Contains(id)) &&
            (skin.SponsorTier == 0 || signedIn && sponsorTier >= skin.SponsorTier) &&
            (!skin.Ultimate || signedIn && UltimateUnlocked());
+
+    // A seasonal skin the player has not received is not shown at all, not even as locked.
+    public static bool IsListed(SkinDefinition skin, UiSkinSettings settings)
+        => !skin.Seasonal || settings.UnlockedEasterEggs.Contains(skin.Id);
+
+    // 星芒节's gift: signing in between 25 and 31 December, by the player's own calendar, keeps it
+    // for good. Returns the skin the first time only.
+    public static string? ClaimSeasonal(UiSkinSettings settings, DateTime today)
+        => today is { Month: 12, Day: >= 25 } && settings.UnlockedEasterEggs.Add(StarlightKnit) ? StarlightKnit : null;
+
+    // A restored backup may predate a gift, and unlike easter eggs it cannot be found again.
+    public static void KeepSeasonal(UiSkinSettings from, UiSkinSettings to)
+        => to.UnlockedEasterEggs.UnionWith(from.UnlockedEasterEggs.Where(IsSeasonal));
 
     // Keep the user's choice during a logout/reconnect, but render the default
     // until the current account is verified. An administrator role grants no skin.

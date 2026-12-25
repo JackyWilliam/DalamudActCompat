@@ -1,0 +1,66 @@
+<!doctype html><meta charset="utf-8"><body><script src="art.js"></script><script>
+// 2 倍像素：1080p 的默认字号正好缩一半，4K 大字号也不会糊。
+const SCALE = 2, WIDTH = 1380, PAD = 4;
+const load = u => new Promise((ok, no) => { const m = new Image(); m.onload = () => ok(m); m.onerror = no; m.src = u; });
+const url = s => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s);
+// 横着的一段毛线：捻纹间距固定，首尾能接上；垂线和滑块都用它一段段铺
+function yarn(w) {
+  let tw = ""; for (let x = -3.4; x < w + 3.4; x += 3.4) tw += `M${f(x)} 1.7Q${f(x + 1.9)} 3 ${f(x + 2.7)} 5.6`;
+  const line = (y, c, sw, o = 1) => `<path d="M-4 ${y}H${w + 4}" stroke="${c}" stroke-width="${sw}" stroke-opacity="${o}"/>`;
+  return svg(w, 7, line(3.5, "#36101A", 6.5) + line(3.5, rampAt(.6), 5.1) + line(4.9, rampAt(.42), 1.6, .8) + line(2.3, rampAt(.84), 1.8, .85) + `<path d="${tw}" stroke="#2E0B15" stroke-opacity=".5" stroke-width=".85" stroke-linecap="round"/>`);
+}
+const chart = (rows, col, dot) => { const cells = []; rows.forEach((l, r) => [...l].forEach((k, i) => { if (k !== ".") cells.push([i, r, k === "o" ? dot : col]); })); return svg(rows[0].length * 3, Math.ceil(rows.length * 8 / 3) + 2, stitched(cells, 3, 8 / 3)); };
+// 侧栏整块布；顶上 3px 留给收针的小线圈
+const nav = wool => svg(NAV.w, NAV.h + 3, `<g transform="translate(0 3)">${shapeSvg([...knitShapes(NAV.total, wool), bindOff(wool)])}</g>`);
+const swatch = (wool, cols, rows, cw, ch, foot) => svg(cols * cw, rows * ch, cloth(cols * cw, rows * ch, cols, rows, wool, foot));
+function flake() { let d = ""; for (let k = 0; k < 6; k++) { const t = k * Math.PI / 3, u = [Math.sin(t), -Math.cos(t)], v = [u[1], -u[0]], q = (m, o) => `${f(8 + u[0] * 7 * m + v[0] * 7 * o)} ${f(8 + u[1] * 7 * m + v[1] * 7 * o)}`; d += `M8 8L${q(1, 0)}M${q(.84, .26)}L${q(.58, 0)}L${q(.84, -.26)}`; } return svg(16, 16, `<path d="${d}" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round"/>`); }
+const radial = (s, stops) => svg(s, s, `<circle cx="${s / 2}" cy="${s / 2}" r="${s / 2}" fill="url(#r)"/>`, `<radialGradient id="r" cx=".5" cy=".5" r=".5">${stops}</radialGradient>`);
+
+(async () => {
+  const stitch = await load("stitch.png"), parts = [], N = needle(), W = TILE_WOOL;
+  // crop：从大图里截一段；平铺用的部件在四周多带一圈真实图案，采样到边缘也没有接缝
+  const add = (name, markup, w, h, { x = 0, y = 0, tile = false } = {}) => parts.push({ name, markup, w, h, x, y, tile });
+  add("Body", null, 96, 96, { tile: true }); add("Title", null, 90, 48, { tile: true });
+  add("Tree", chart(CHART.tree, K.ice, K.gold), 33, 37); add("Deer", chart(CHART.deer, K.cream), 45, 42); add("Flake", chart(CHART.flake, K.cream), 39, 37);
+  // 扫光时叠在花样上的白色版本：ImGui 没有加亮混合，只能盖一层
+  for (const [n, c] of [["TreeGlint", CHART.tree], ["DeerGlint", CHART.deer], ["FlakeGlint", CHART.flake]]) add(n, svg(c[0].length * 3, Math.ceil(c.length * 8 / 3) + 2, `<path d="${c.map((l, r) => [...l].map((k, i) => k === "." ? "" : `M${i * 3 + .3} ${f(r * 8 / 3 + .4)}h2.4v${f(8 / 3)}h-2.4z`).join("")).join("")}" fill="#fff"/>`), c[0].length * 3, Math.ceil(c.length * 8 / 3) + 2);
+  add("NeedleLeft", N, 118, 34); add("NeedleLoops", N, 54, 34, { x: 118, tile: true }); add("NeedleRight", N, 112, 34, { x: 928 }); add("Knob", N, 28, 30, { x: 3 });
+  add("Hem", hemOut(480), 96, 20, { x: 192, tile: true }); add("Cable", cable(480), 96, 6, { x: 192, tile: true });
+  add("Motif", motif(), 156, 134); add("Ball", yarnBall(), 140, 140); add("BallShade", ballShade(), 120, 110); add("Yarn", yarn(136), 68, 7, { x: 34, tile: true });
+  add("NavHover", nav(WOOL.hover), 156, 37); add("NavOn", nav(WOOL.on), 156, 37); add("TabOff", tabMark(false), 64, 6);
+  add("PomOn", pom(true), 18, 18); add("PomOff", pom(false), 18, 18); add("WoodButton", woodButton(), 16, 16);
+  add("Toggle", toggleEnd(false), 12, 30); add("ToggleMain", toggleEnd(true), 12, 30);
+  for (const [n, w, h, s] of [["Snow150A", 150, 9, 1], ["Snow150B", 150, 9, 2], ["Snow220A", 220, 9, 4], ["Snow220B", 220, 9, 5], ["Snow330A", 330, 8, 11], ["Snow330B", 330, 8, 23], ["Snow480A", 480, 9, 12], ["Snow480B", 480, 9, 13], ["Snow685A", 685, 9, 7], ["Snow685B", 685, 9, 8], ["NeedleSnowA", 150, 6, 21], ["NeedleSnowB", 96, 5, 22]]) add(n, cap(w, h, s), w, h + 4);
+  add("Segment", swatch(WOOL.on, 52, 5, 6.5, 5.2), 286, 26, { x: 26, tile: true });
+  add("Cloth", swatch(WOOL.on, 24, 24, 7.5, 6.5, null), 60, 52, { x: 60, y: 52, tile: true }); add("ClothFoot", swatch(WOOL.on, 24, 3, 7.5, 6.5), 60, 6.5, { x: 60, y: 13, tile: true });
+  for (const [n, w] of [["BarStrong", W.strong], ["BarMedium", W.mid], ["BarSoft", W.soft], ["BarDim", W.dim], ["BarHeal", W.heal], ["BarHealSoft", W.healSoft]]) add(n, swatch(w, 48, 4, 4, 4), 192, 16);
+  add("Cord", cord(144), 48, 10, { x: 48, tile: true }); add("SwitchCloth", switchCloth(), 34, 20); add("Scroll", scrollThumb(144), 8, 48, { y: 48, tile: true });
+  add("SnowFlake", flake(), 16, 16); add("SnowDot", radial(8, `<stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>`), 8, 8);
+  add("Glow", radial(64, `<stop offset="0" stop-color="#fff"/><stop offset=".35" stop-color="#fff" stop-opacity=".55"/><stop offset=".7" stop-color="#fff" stop-opacity=".15"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>`), 64, 64);
+  add("ThumbLarge", thumb(true), 283, 164); add("ThumbSmall", thumb(false), 98, 58);
+
+  // 按高度从大到小一行行摆
+  const order = [...parts].sort((a, b) => b.h - a.h || b.w - a.w); let x = PAD, y = PAD, row = 0;
+  for (const p of order) { const w = Math.ceil(p.w * SCALE), h = Math.ceil(p.h * SCALE); if (x + w + PAD > WIDTH && x > PAD) { x = PAD; y += row + PAD * 2; row = 0; } p.ax = x; p.ay = y; x += w + PAD * 2; row = Math.max(row, h); }
+  const cv = document.createElement("canvas"); cv.width = Math.max(WIDTH, ...parts.map(p => p.ax + p.w * SCALE + PAD)); cv.height = Math.ceil((y + row + PAD) / 4) * 4;
+  const g = cv.getContext("2d"); g.imageSmoothingQuality = "high";
+  for (const p of parts) {
+    const bleed = p.tile ? 3 : 0;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.save(); g.beginPath(); g.rect(p.ax - bleed, p.ay - bleed, p.w * SCALE + bleed * 2, p.h * SCALE + bleed * 2); g.clip(); g.translate(p.ax, p.ay);
+    if (p.name === "Body" || p.name === "Title") {
+      const title = p.name === "Title", k = title ? 1 / 3 : 2 / 3;
+      const base = title ? g.createLinearGradient(0, 0, 0, 96) : K.base; if (title) { base.addColorStop(0, "#66263A"); base.addColorStop(1, "#4A1824"); }
+      g.fillStyle = base; g.fillRect(-8, -8, p.w * 2 + 16, p.h * 2 + 16);
+      // 底纹是逐像素画的一针，按格子整针铺
+      const pattern = g.createPattern(stitch, "repeat"); pattern.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0])); g.fillStyle = pattern; g.fillRect(-8, -8, p.w * 2 + 16, p.h * 2 + 16);
+      if (title) { const cells = []; for (let r = 2; r < 17; r += 4) for (let c = -6; c < 36; c++) if ((c + (r % 8 === 2 ? 0 : 3) + 6) % 6 === 0) cells.push([c + 6, r, K.lice]); const m = await load(url(svg(126 * 2, 96, `<g transform="scale(2)">${stitched(cells, 3, 8 / 3)}</g>`))); g.drawImage(m, -36, 0); }
+    } else {
+      // 先把 SVG 放大再栅格化，避免浏览器按 1 倍画好再放大
+      const [, w, h] = p.markup.match(/^<svg width="([\d.]+)" height="([\d.]+)"/), big = p.markup.replace(/^<svg width="[\d.]+" height="[\d.]+"/, `<svg width="${w * SCALE}" height="${h * SCALE}"`), m = await load(url(big));
+      g.drawImage(m, -p.x * SCALE, -p.y * SCALE, w * SCALE, h * SCALE);
+    }
+    g.restore();
+  }
+  const out = document.createElement("pre"); out.id = "out"; out.textContent = JSON.stringify({ width: cv.width, height: cv.height, parts: parts.map(p => [p.name, p.ax, p.ay, p.w, p.h]), png: cv.toDataURL("image/png") }); document.body.replaceChildren(out);
+})().catch(e => { document.body.innerHTML = `<pre id="out">ERROR ${e.stack}</pre>`; });
+</script>

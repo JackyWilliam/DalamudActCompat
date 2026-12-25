@@ -5,7 +5,7 @@ namespace DalamudActCompat.UI;
 
 internal sealed record SkinPalette(Vector4 Surface, Vector4 Raised, Vector4 Hover,
     Vector4 Gold, Vector4 Accent, Vector4 Text, Vector4 Muted, Vector4 Border, bool Light = false, bool Glass = false, bool Rain = false,
-    UltimateStyle? Ultimate = null);
+    UltimateStyle? Ultimate = null, bool Knit = false);
 
 internal static partial class DactTheme
 {
@@ -75,6 +75,7 @@ internal static partial class DactTheme
             Rgb(0xFFFFFF), Rgb(0xF5F5F5), Rgb(0xA3A3A3), Rgb(0x383838)),
         SkinCatalog.RainyWindow => new(Rgb(0x1D2C38), Rgb(0x2A3D4B) with { W = .92f }, Rgb(0x3C5666), Rgb(0xC6D9E1),
             Rgb(0x9CCAD9), Rgb(0xEDF4F7), Rgb(0xB0C4CE), Rgb(0x58717F), Rain: true),
+        SkinCatalog.StarlightKnit => KnitSkin.Palette,
         _ when UltimateSkins.Palette(id) is { } ultimate => ultimate,
         _ => DefaultPalette,
     };
@@ -107,7 +108,7 @@ internal static partial class DactTheme
             return;
         }
         // Page containers must not stack opaque sheets over the glass window.
-        ImGui.PushStyleColor(slot, (Palette.Glass || Palette.Rain) && slot == ImGuiCol.ChildBg && SameRgb(original, Palette.Surface)
+        ImGui.PushStyleColor(slot, (Palette.Glass || Palette.Rain || Palette.Knit) && slot == ImGuiCol.ChildBg && SameRgb(original, Palette.Surface)
             ? Vector4.Zero
             : CurrentSkin == SkinCatalog.Default || original.W == 0 || IsPaletteColor(original) ? original : Color(slot, original));
     }
@@ -125,7 +126,10 @@ internal static partial class DactTheme
             // Ultimate inputs sit in a recessed groove darker than the cards around them.
             ImGuiCol.FrameBg when Palette.Ultimate is { } ultimate => ultimate.Groove,
             ImGuiCol.FrameBgHovered or ImGuiCol.FrameBgActive when Palette.Ultimate is { } ultimate => Vector4.Lerp(ultimate.Groove, ultimate.FaceHover, .5f),
-            ImGuiCol.ChildBg when Palette.Glass || Palette.Rain => Vector4.Zero,
+            // The knitted cloth is painted on the window itself and shows through its containers.
+            ImGuiCol.FrameBg when Palette.Knit => KnitSkin.Well,
+            ImGuiCol.FrameBgHovered or ImGuiCol.FrameBgActive when Palette.Knit => Vector4.Lerp(KnitSkin.Well, Palette.Hover, .4f),
+            ImGuiCol.ChildBg when Palette.Glass || Palette.Rain || Palette.Knit => Vector4.Zero,
             // Menus need their own contrast scrim above a busy game scene.
             ImGuiCol.PopupBg when Palette.Glass => Palette.Surface with { W = .96f },
             ImGuiCol.WindowBg or ImGuiCol.ChildBg or ImGuiCol.PopupBg => Palette.Surface,
@@ -176,7 +180,7 @@ internal static partial class DactTheme
         }
         if (Palette.Glass) ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 14 * Math.Max(.75f, ImGui.GetFontSize() / 17f));
         var extraColors = 0;
-        if (Palette.Glass || Palette.Rain || CurrentSkin == SkinCatalog.Obsidian)
+        if (Palette.Glass || Palette.Rain || Palette.Knit || CurrentSkin == SkinCatalog.Obsidian)
         {
             foreach (var slot in new[] { ImGuiCol.TitleBg, ImGuiCol.TitleBgActive, ImGuiCol.ScrollbarBg })
                 ImGui.PushStyleColor(slot, Palette.Surface);
@@ -219,6 +223,11 @@ internal static partial class DactTheme
             rainDraw.PushClipRect(rainMin, rainMax, false);
             RainWindowRenderer.Draw(rainDraw, rainMin, rainMax, Math.Max(.75f, ImGui.GetFontSize() / 17f), ImGui.GetTime());
             rainDraw.PopClipRect();
+            return true;
+        }
+        if (Palette.Knit)
+        {
+            KnitSkin.DrawWindow();
             return true;
         }
         if (!Palette.Glass) return Palette.Light && GameAssets?.Window() == true;
@@ -435,6 +444,34 @@ internal static partial class DactTheme
             list.PushClipRect(itemMin, itemMax, true);
             DrawButtonCaption(list, caption, itemMin, itemMax, ImGui.GetColorU32(textColor), held ? new Vector2(0, 1) : Vector2.Zero);
             list.PopClipRect();
+            return clicked;
+        }
+        if (Palette.Knit && ImGui.GetStyle().Colors[(int)ImGuiCol.Button] is { W: > 0 } wool)
+        {
+            // As above: ImGui keeps the behaviour, only the face, its horn toggles and the caption are ours.
+            var danger = !IsPaletteColor(wool) && wool.X > wool.Y * 1.7f && wool.X > wool.Z * 1.7f;
+            ImGui.PushStyleColor(ImGuiCol.Text, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.Button, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.ButtonActive, Vector4.Zero);
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
+            var clicked = small ? ImGui.SmallButton(label) : ImGui.Button(label, size);
+            ImGui.PopStyleVar(); ImGui.PopStyleColor(4);
+            if (!ImGui.IsItemVisible()) return clicked;
+            var woolMin = ImGui.GetItemRectMin(); var woolMax = ImGui.GetItemRectMax();
+            var woolDraw = ImGui.GetWindowDrawList();
+            var fontScale = Math.Max(.75f, ImGui.GetFontSize() / 17f);
+            var held = ImGui.IsItemActive();
+            var caption = label.Split("##", 2)[0];
+            // Title-bar buttons stay plain: toggles there would crowd the window's own ornaments.
+            var room = small || PlainButtonDepth > 0 ? float.MaxValue : ImGui.CalcTextSize(caption).X;
+            var ink = KnitSkin.DrawButton(woolDraw, woolMin, woolMax,
+                OpenButtonDepth > 0 ? KnitSkin.ButtonLook.Main : danger ? KnitSkin.ButtonLook.Danger : KnitSkin.ButtonLook.Normal,
+                ImGui.IsItemHovered(), held, false, room, fontScale);
+            if (ShowKeyboardFocus) woolDraw.AddRect(woolMin - new Vector2(2), woolMax + new Vector2(2), ImGui.GetColorU32(Palette.Accent), 5);
+            woolDraw.PushClipRect(woolMin, woolMax, true);
+            DrawButtonCaption(woolDraw, caption, woolMin, woolMax, ImGui.GetColorU32(ink), held ? new Vector2(0, 1) : Vector2.Zero);
+            woolDraw.PopClipRect();
             return clicked;
         }
         if (Palette.Glass)

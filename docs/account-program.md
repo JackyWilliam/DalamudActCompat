@@ -21,7 +21,13 @@
 - 程序意外退出或 15 秒没有响应时自动重启，间隔 1、2、5、30 秒；连续 4 次启动后都没有响应就停下，等用户点“重试”。之前已登录的，DACT 最多继续工作 5 分钟；封禁没有这个宽限。
 - 游戏退出或插件卸载后，账号程序会自己退出。
 
+## 只认官方插件
+
+- 从支持签名核对的版本开始，发布版账号程序只接受官方签过名的 `DalamudActCompat.dll`。自己编译的插件其他功能照常，但不能使用账号。
+- 发布流程用 Actions 密钥 `DACT_PLUGIN_SIGNING_KEY` 签名，签名放在 `account/plugin.sig`。`collect-release.ps1` 会用 `account.lock.json` 里的 `pluginPublicKey` 核对，没有签名或签名不对就停止发布。
+- `account.lock.json` 没有 `pluginPublicKey`，说明随包的账号程序还不核对签名。
+
 ## 更新账号程序
 
-替换 `vendor/DactAccount/` 里的压缩包，并更新 `account.lock.json` 的两个校验值。`Account/Protocol/` 必须和编译该程序时的文件一致；有不兼容的改动时提高 `AccountProtocol.Version`。
+替换 `vendor/DactAccount/` 里的压缩包，并更新 `account.lock.json` 的两个校验值；程序核对签名时，`pluginPublicKey` 填编译它用的公钥（PEM 文本）。`Account/Protocol/` 必须和编译该程序时的文件一致；有不兼容的改动时提高 `AccountProtocol.Version`。
 `PackageSmokeTests --account-program-only` 会用随包的程序和一个模拟程序测试上面这些行为。

@@ -2,11 +2,13 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using DalamudActCompat.Infrastructure.Logging;
+using DalamudActCompat.Infrastructure.Storage;
 
 namespace DalamudActCompat.Infrastructure.Processes;
 
 public sealed class CompatibilityHostAssets
 {
+    internal const string HostExecutableName = "DalamudActCompat.Host.exe";
     private const string ResourcePrefix = "DalamudActCompat.HostAssets.";
     private static readonly object ExtractionLock = new();
     // Read-only runtime assemblies already shipped in the Core plugin package.
@@ -55,6 +57,41 @@ public sealed class CompatibilityHostAssets
     }
 
     public string TargetDirectory => targetDirectory;
+
+    // Every build runs its Host from its own directory, so updates only ever add directories.
+    // This build's directory stays, and so does the one used before it: a second game window that
+    // loaded DACT before the update still starts its Host from there.
+    public static void RemoveOldVersions(
+        string targetRootDirectory,
+        PluginLogger logger,
+        CancellationToken cancellationToken)
+    {
+        var root = Path.GetFullPath(targetRootDirectory);
+        var current = new DirectoryInfo(Path.Combine(
+            root,
+            GetAssetSetDirectoryName(typeof(CompatibilityHostAssets).Assembly)));
+        OldVersionDirectories.RemoveUnused(
+            root,
+            ".cleanup.lock",
+            () =>
+            {
+                if (current.Exists)
+                {
+                    // Nothing records which build ran last, and going back to an already
+                    // extracted build changes no file in it. The directory time is that record.
+                    current.LastWriteTimeUtc = DateTime.UtcNow;
+                }
+
+                return new DirectoryInfo(root).GetDirectories()
+                    .Where(directory =>
+                        !string.Equals(directory.Name, current.Name, StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(Path.Combine(directory.FullName, HostExecutableName)))
+                    .OrderByDescending(directory => directory.LastWriteTimeUtc)
+                    .Skip(1);
+            },
+            logger,
+            cancellationToken);
+    }
 
     public void SetPackagedHostDirectory(string directory)
     {

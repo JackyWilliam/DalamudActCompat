@@ -18,6 +18,7 @@ internal static class SystemStatusText
         ["账号程序意外停止，正在恢复；DACT 功能暂时不受影响。"] = "The account program stopped unexpectedly and is restarting. DACT keeps working in the meantime.",
         ["账号程序没有运行，请稍后重试。"] = "The account program is not running. Please try again shortly.",
         ["账号程序与插件版本不一致，请重新安装 DACT。"] = "The account program does not match this plugin version. Please reinstall DACT.",
+        ["这个 DACT 不是官方发布的版本，不能使用账号功能。请从官方插件库重新安装 DACT。"] = "This DACT is not an official release, so account features are unavailable. Please reinstall DACT from the official plugin repository.",
         ["账号程序无法启动。"] = "The account program could not start.",
         ["账号程序缺失或损坏，可能被杀毒软件隔离。请把 DACT 加入信任区，然后重新安装。"] = "The account program is missing or damaged; antivirus software may have quarantined it. Add DACT to the trusted list, then reinstall it.",
         ["无法保存恢复前的配置，没有覆盖本机配置。"] = "The current settings could not be saved first, so nothing was overwritten.",

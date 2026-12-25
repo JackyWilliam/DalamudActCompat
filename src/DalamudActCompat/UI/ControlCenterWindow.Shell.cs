@@ -30,9 +30,11 @@ public sealed partial class ControlCenterWindow
         var draw = ImGui.GetWindowDrawList();
         var headerBottom = windowMin.Y + 48 * s;
         DrawShellHeader(cloudSnapshot, windowMin, windowSize.X, 48 * s);
-        draw.AddRectFilled(new Vector2(windowMin.X, headerBottom), new Vector2(windowMin.X + windowSize.X, headerBottom + line), DactUi.U32(DactUi.DividerColor));
+        // The knitted title ends in a braid of its own.
+        if (!DactTheme.Palette.Knit)
+            draw.AddRectFilled(new Vector2(windowMin.X, headerBottom), new Vector2(windowMin.X + windowSize.X, headerBottom + line), DactUi.U32(DactUi.DividerColor));
 
-        var bodyTop = headerBottom + line;
+        var bodyTop = headerBottom + (DactTheme.Palette.Knit ? 6 * s : line);
         var bodyHeight = windowMin.Y + windowSize.Y - bodyTop;
         ImGui.SetCursorScreenPos(new Vector2(windowMin.X, bodyTop));
         DrawSidebar(cloudSnapshot, bodyHeight);
@@ -65,6 +67,14 @@ public sealed partial class ControlCenterWindow
             UltimateSkins.DrawTitle(draw, windowMin, new Vector2(windowMax.X, windowMin.Y + height), rounding, ultimate);
             UltimateSkins.DrawBand(draw, new Vector2(windowMin.X, windowMin.Y + height), new Vector2(windowMax.X, windowMin.Y + height + 6 * s), ultimate, s);
             draw.AddRect(windowMin, windowMax, ImGui.GetColorU32(ultimate.Frame), rounding);
+            draw.PopClipRect();
+        }
+        else if (DactTheme.Palette.Knit)
+        {
+            var titleEnd = new Vector2(windowMin.X + width, windowMin.Y + height);
+            draw.PushClipRect(windowMin, titleEnd + new Vector2(0, 6 * s), false);
+            KnitSkin.DrawTitle(draw, windowMin, titleEnd);
+            KnitSkin.DrawCable(draw, windowMin.X, titleEnd.X, titleEnd.Y, s);
             draw.PopClipRect();
         }
         else if (DactTheme.Palette.Glass)
@@ -152,7 +162,7 @@ public sealed partial class ControlCenterWindow
             }
             else
             {
-                var baseFill = plateChip?.Groove ?? DactTheme.Palette.Hover;
+                var baseFill = plateChip?.Groove ?? (DactTheme.Palette.Knit ? KnitSkin.Well : DactTheme.Palette.Hover);
                 draw.AddRectFilled(chipMin, chipMax, DactUi.U32(Vector4.Lerp(baseFill, DactTheme.Palette.Accent, .14f * warm)), 13 * s);
                 if (plateChip is not null)
                     draw.AddRect(chipMin, chipMax, DactUi.U32(plateChip.Frame with { W = .9f }), 13 * s, ImDrawFlags.None, Math.Max(1, s));
@@ -177,6 +187,13 @@ public sealed partial class ControlCenterWindow
             DrawHeaderDrag(searchLeft + searchWidth + 8 * s, dragRight, windowMin.Y, height, "##shell-drag-right");
         }
         else DrawHeaderDrag(dragLeft, dragRight, windowMin.Y, height, "##shell-drag");
+        if (DactTheme.Palette.Knit)
+        {
+            // The figures fill whatever the search field and the chip leave free.
+            KnitSkin.DrawCharms(draw, dragLeft, searchSpot is { } field ? field.Min.X - 10 * s : dragRight, windowMin.Y, windowMin.X, width, s);
+            if (searchSpot is { } spot) KnitSkin.DrawCharms(draw, spot.Max.X + 10 * s, dragRight, windowMin.Y, windowMin.X, width, s);
+            KnitSkin.DrawNeedle(draw, windowMin, windowMin.X + width, s);
+        }
         // The search field splits the drag area in two. Both halves report to the controller once
         // per frame: told separately, the idle half cancelled the drag the other had just started,
         // so the header could not move the window at all.
@@ -232,6 +249,7 @@ public sealed partial class ControlCenterWindow
     }
 
     private readonly Dictionary<int, NavSweepState> navSweeps = new();
+    private readonly KnitNavigation knitNavigation = new();
 
     // How far a rail item's tab mark is lit, 0..1 from the left. Lighting up (hover, or a click
     // even on the current page) sweeps it in anew; going dark draws it back quickly. Items that
@@ -324,6 +342,8 @@ public sealed partial class ControlCenterWindow
         navigationSpots.Clear();
         navigationAreaSpot = (origin, origin + new Vector2(width, y - 2 * s));
         var highlight = DactMotion.Float("##nav-highlight", activeOffset, DactMotion.Normal);
+        // The sweater knits each tab's cloth itself instead of sliding one highlight along.
+        var knit = DactTheme.Palette.Knit;
         if (DactTheme.Palette.Light)
         {
             // 艾欧泽亚: the game's golden selection glow, strongest on the left.
@@ -332,7 +352,7 @@ public sealed partial class ControlCenterWindow
                 DactUi.U32(new Vector4(.99f, .83f, .55f, .95f)), DactUi.U32(new Vector4(.99f, .83f, .55f, 0)),
                 DactUi.U32(new Vector4(.99f, .83f, .55f, 0)), DactUi.U32(new Vector4(.99f, .83f, .55f, .95f)));
         }
-        else draw.AddRectFilled(origin + new Vector2(0, highlight), origin + new Vector2(width, highlight + itemHeight),
+        else if (!knit) draw.AddRectFilled(origin + new Vector2(0, highlight), origin + new Vector2(width, highlight + itemHeight),
             DactUi.U32(DactTheme.Palette.Hover), 7 * s);
 
         for (var i = 0; i < entries.Length; i++)
@@ -359,7 +379,8 @@ public sealed partial class ControlCenterWindow
             var min = ImGui.GetItemRectMin();
             if (entry.Page is { } spotPage) navigationSpots[spotPage] = (min, min + new Vector2(width, itemHeight));
             var hover = DactMotion.Float(id, hovered && !active ? 1 : 0, DactMotion.Fast);
-            if (hover > 0) draw.AddRectFilled(min, min + new Vector2(width, itemHeight), DactUi.U32(DactTheme.Palette.Hover with { W = .55f * hover }), 7 * s);
+            var covered = knit ? knitNavigation.Draw(draw, i, min, s, active, hovered, clickedItem) : 0;
+            if (hover > 0 && !knit) draw.AddRectFilled(min, min + new Vector2(width, itemHeight), DactUi.U32(DactTheme.Palette.Hover with { W = .55f * hover }), 7 * s);
             var iconColor = DactMotion.Color(id + 1, active ? DactTheme.Palette.Accent : hovered ? DactTheme.Palette.Text : DactTheme.Palette.Muted, DactMotion.Fast);
             var labelColor = DactMotion.Color(id + 2, active || hovered ? DactTheme.Palette.Text : DactTheme.Palette.Muted, DactMotion.Fast);
             var iconMin = min + new Vector2(10 * s, (itemHeight - 16 * s) * .5f);
@@ -372,6 +393,7 @@ public sealed partial class ControlCenterWindow
             var label = DactUi.Fit(entry.Label, labelRoom);
             if (label != entry.Label && hovered) DactUi.Tooltip(entry.Label);
             DactUi.DrawText(draw, min + new Vector2(36 * s, 0), itemHeight, label, labelColor);
+            if (knit) KnitSkin.DrawTabOff(draw, min + new Vector2(36, 27) * s, s, 1 - covered);
             // Nameplate skins give every rail item its tab mark under the label. The lit mark
             // sweeps in from left to right on hover, and once more on a click (user request); the
             // current page's stays lit.
@@ -413,13 +435,20 @@ public sealed partial class ControlCenterWindow
         var running = parserStatus.State == ParserState.Running;
         var stateColor = running ? DactTheme.Palette.Accent : DactTheme.Palette.Muted;
         var statusMin = new Vector2(origin.X + 8 * s, top + 10 * s);
+        var parserLabel = text.Format($"解析器{LocalizeState(parserStatus.State)}", $"Parser {LocalizeState(parserStatus.State).ToLowerInvariant()}");
         // Nameplate skins show the running lamp gauge in place of the dot.
         var labelX = 12 * s;
         if (DactTheme.Palette.Ultimate is { } plate)
             labelX = UltimateSkins.DrawStatusGauge(draw, statusMin, 16 * s, running, plate, s, ImGui.GetTime()) + 6 * s;
+        else if (DactTheme.Palette.Knit)
+        {
+            KnitSkin.DrawMotif(draw, origin.X, width, navigationAreaSpot.Max.Y, top, s);
+            // Longer translations get a shorter string of lights.
+            var bulbs = (int)(((width - 20 * s - DactUi.TextWidth(parserLabel, DactFonts.Small)) / s - 2) / 9);
+            labelX = KnitSkin.DrawLights(draw, statusMin, running, bulbs, s) + 5 * s;
+        }
         else draw.AddCircleFilled(statusMin + new Vector2(3 * s, 8 * s), 3 * s, DactUi.U32(stateColor), 12);
-        DactUi.DrawText(draw, statusMin + new Vector2(labelX, 0), 16 * s,
-            text.Format($"解析器{LocalizeState(parserStatus.State)}", $"Parser {LocalizeState(parserStatus.State).ToLowerInvariant()}"), stateColor, DactFonts.Small);
+        DactUi.DrawText(draw, statusMin + new Vector2(labelX, 0), 16 * s, parserLabel, stateColor, DactFonts.Small);
 
         var rowTop = statusMin.Y + 22 * s;
         ImGui.SetCursorScreenPos(new Vector2(statusMin.X, rowTop));
@@ -445,7 +474,9 @@ public sealed partial class ControlCenterWindow
 
         var progress = DactMotion.Progress(pageEnteredAt, DactMotion.PageSeconds);
         ImGui.PushStyleVar(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * progress);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(22, 18) * s);
+        // The sweater's braid takes 5 px from the page. The padding gives them back, or pages that
+        // just fit in the other skins would scroll in this one.
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(22, DactTheme.Palette.Knit ? 15 : 18) * s);
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 14) * s);
         ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, 10 * s);
         ImGui.PushStyleColor(ImGuiCol.ScrollbarBg, Vector4.Zero);
@@ -456,6 +487,7 @@ public sealed partial class ControlCenterWindow
         if (skinSettings.IsOpen) flags |= ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
         if (ImGui.BeginChild("control-center-page-content", new Vector2(-1, height), false, flags))
         {
+            if (DactTheme.Palette.Knit) KnitSkin.DrawScrollbar();
             if (resetSettingsScroll) { ImGui.SetScrollY(0); resetSettingsScroll = false; }
             // New pages rise 10 px into place while fading in.
             ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (1 - progress) * 10 * s);
@@ -469,11 +501,19 @@ public sealed partial class ControlCenterWindow
     private void DrawDiscoveryToast(Vector2 windowMin, Vector2 windowSize)
     {
         DiscoverSkin(skinDiscoveries.VisitPage(configuration.Appearance, (int)selectedPage));
+        if (receivedSkin is { } gift && !SplashActive)
+        {
+            receivedSkin = null;
+            discoveredSkin = gift;
+            discoveryNoticeUntil = Environment.TickCount64 + 8000;
+        }
         var remaining = discoveryNoticeUntil - Environment.TickCount64;
         if (discoveredSkin is not { } id || remaining <= 0) return;
         var s = DactUi.S;
         var skin = SkinCatalog.All.First(item => item.Id == id);
-        var message = text.Format($"发现隐藏配色「{skin.ChineseName}」！可在设置中使用。", $"Discovered {text.Get(skin.ChineseName, skin.EnglishName)}! Apply it in Settings.");
+        var message = skin.Seasonal
+            ? text.Format($"收到星芒节皮肤「{skin.ChineseName}」！可在设置中使用。", $"Starlight gift: the {text.Get(skin.ChineseName, skin.EnglishName)} skin! Apply it in Settings.")
+            : text.Format($"发现隐藏配色「{skin.ChineseName}」！可在设置中使用。", $"Discovered {text.Get(skin.ChineseName, skin.EnglishName)}! Apply it in Settings.");
         // Eases in over the first 200 ms and out over the last 300 ms of its 8 s.
         var shown = Math.Min(Math.Clamp((8000 - remaining) / 200f, 0, 1), Math.Clamp(remaining / 300f, 0, 1));
         var eased = DactMotion.EaseOutCubic(shown);

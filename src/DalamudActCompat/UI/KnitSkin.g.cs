@@ -1,0 +1,62 @@
+// 由 tools/knit-skin/build.ps1 生成，不要手改。
+namespace DalamudActCompat.UI;
+
+internal static partial class KnitSkin
+{
+    private const float AtlasWidth = 1380, AtlasHeight = 1064;
+    private static Part Body => new(252f, 340f, 96f, 96f);
+    private static Part Title => new(920f, 340f, 90f, 48f);
+    private static Part Tree => new(816f, 568f, 33f, 37f);
+    private static Part Deer => new(1132f, 340f, 45f, 42f);
+    private static Part Flake => new(644f, 568f, 39f, 37f);
+    private static Part TreeGlint => new(890f, 568f, 33f, 37f);
+    private static Part DeerGlint => new(1230f, 340f, 45f, 42f);
+    private static Part FlakeGlint => new(730f, 568f, 39f, 37f);
+    private static Part NeedleLeft => new(964f, 568f, 118f, 34f);
+    private static Part NeedleLoops => new(236f, 650f, 54f, 34f);
+    private static Part NeedleRight => new(4f, 650f, 112f, 34f);
+    private static Part Knob => new(352f, 650f, 28f, 30f);
+    private static Part Hem => new(1060f, 650f, 96f, 20f);
+    private static Part Cable => new(276f, 1046f, 96f, 6f);
+    private static Part Motif => new(866f, 4f, 156f, 134f);
+    private static Part Ball => new(578f, 4f, 140f, 140f);
+    private static Part BallShade => new(4f, 340f, 120f, 110f);
+    private static Part Yarn => new(4f, 1046f, 68f, 7f);
+    private static Part NavHover => new(4f, 568f, 156f, 37f);
+    private static Part NavOn => new(324f, 568f, 156f, 37f);
+    private static Part TabOff => new(476f, 1046f, 64f, 6f);
+    private static Part PomOn => new(1336f, 650f, 18f, 18f);
+    private static Part PomOff => new(4f, 726f, 18f, 18f);
+    private static Part WoodButton => new(1180f, 770f, 16f, 16f);
+    private static Part Toggle => new(416f, 650f, 12f, 30f);
+    private static Part ToggleMain => new(448f, 650f, 12f, 30f);
+    private static Part Snow150A => new(900f, 946f, 150f, 13f);
+    private static Part Snow150B => new(4f, 980f, 150f, 13f);
+    private static Part Snow220A => new(4f, 946f, 220f, 13f);
+    private static Part Snow220B => new(452f, 946f, 220f, 13f);
+    private static Part Snow330A => new(312f, 980f, 330f, 12f);
+    private static Part Snow330B => new(4f, 1014f, 330f, 12f);
+    private static Part Snow480A => new(4f, 878f, 480f, 13f);
+    private static Part Snow480B => new(4f, 912f, 480f, 13f);
+    private static Part Snow685A => new(4f, 810f, 685f, 13f);
+    private static Part Snow685B => new(4f, 844f, 685f, 13f);
+    private static Part NeedleSnowA => new(672f, 1014f, 150f, 10f);
+    private static Part NeedleSnowB => new(1084f, 1014f, 96f, 9f);
+    private static Part Segment => new(480f, 650f, 286f, 26f);
+    private static Part Cloth => new(792f, 340f, 60f, 52f);
+    private static Part ClothFoot => new(148f, 1046f, 60f, 6.5f);
+    private static Part BarStrong => new(48f, 726f, 192f, 16f);
+    private static Part BarMedium => new(440f, 726f, 192f, 16f);
+    private static Part BarSoft => new(832f, 726f, 192f, 16f);
+    private static Part BarDim => new(4f, 770f, 192f, 16f);
+    private static Part BarHeal => new(396f, 770f, 192f, 16f);
+    private static Part BarHealSoft => new(788f, 770f, 192f, 16f);
+    private static Part Cord => new(980f, 1014f, 48f, 10f);
+    private static Part SwitchCloth => new(1260f, 650f, 34f, 20f);
+    private static Part Scroll => new(1108f, 340f, 8f, 48f);
+    private static Part SnowFlake => new(1220f, 770f, 16f, 16f);
+    private static Part SnowDot => new(1284f, 1014f, 8f, 8f);
+    private static Part Glow => new(452f, 340f, 64f, 64f);
+    private static Part ThumbLarge => new(4f, 4f, 283f, 164f);
+    private static Part ThumbSmall => new(588f, 340f, 98f, 58f);
+}

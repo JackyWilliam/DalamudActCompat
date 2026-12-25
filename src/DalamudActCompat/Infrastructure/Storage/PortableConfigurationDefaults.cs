@@ -3,6 +3,7 @@ using System.Xml;
 using System.Xml.Linq;
 using DalamudActCompat.Plugin;
 using DalamudActCompat.Protocol;
+using DalamudActCompat.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -64,6 +65,9 @@ internal static class PortableConfigurationDefaults
             if (configuration is null) return false;
             var defaults = new PluginConfiguration();
             if (configuration.Version > defaults.Version) return false;
+            // DACT adds a seasonal gift by itself at sign-in, before the first automatic sync. Counted
+            // as a change, it would let an untouched installation push out the player's real backup.
+            configuration.Appearance?.UnlockedEasterEggs?.RemoveWhere(SkinCatalog.IsSeasonal);
             var actual = Comparable(configuration);
             if (JToken.DeepEquals(actual, Comparable(defaults))) return true;
             defaults.ApplyMigrations();
