@@ -317,10 +317,12 @@ public sealed class Plugin : IDalamudPlugin
         // It starts at the end of this constructor, once everything that listens to it exists.
         var accountPackageDirectory = Path.Combine(
             pluginInterface.AssemblyLocation.Directory?.FullName ?? AppContext.BaseDirectory, "account");
+        var pluginSignature = AccountPackage.ReadPluginSignature(accountPackageDirectory);
         accountClient = new AccountClient(
             () => AccountPackage.Read(accountPackageDirectory).Install(AccountPackage.DefaultInstallRoot),
             () => new AccountHello(AccountHello.CurrentPluginVersion, CloudBackupRegions.Current,
-                paths.ConfigDirectory, paths.CloudRollbackDirectory),
+                paths.ConfigDirectory, paths.CloudRollbackDirectory,
+                pluginInterface.AssemblyLocation.FullName, pluginSignature),
             logger);
         accountBackups = new AccountBackups(accountClient, new PortableConfigurationBackupService(), paths.ConfigDirectory);
         var configuredLogDirectory = string.IsNullOrWhiteSpace(configuration.LogDirectory)
@@ -610,6 +612,8 @@ public sealed class Plugin : IDalamudPlugin
         var administratorIcon = textureProvider.GetFromFile(Path.Combine(assetDirectory, "Icons", "Player26_Icon.png"));
         var sponsorIcon = textureProvider.GetFromFile(Path.Combine(assetDirectory, "Icons", "SponsorCrown.png"));
         keepAliveTextures = [logoTexture, administratorIcon, sponsorIcon];
+        var knitTexture = textureProvider.GetFromFile(Path.Combine(assetDirectory, "knit-skin.png"));
+        KnitSkin.Source = () => knitTexture.GetWrapOrDefault();
         var jobIcons = new JobIconTextureSet(
             textureProvider,
             Path.Combine(assetDirectory, "JobIcons"));
@@ -1054,6 +1058,7 @@ public sealed class Plugin : IDalamudPlugin
         // ordering. They may run during construction, so expose UI state only now.
         Volatile.Write(ref pluginInitialized, 1);
         StartInitialResourcePreparation();
+        StartBackgroundOperation(RemoveOldVersionCachesAsync);
         // A ban saved on this computer arrives in the program's first state, as BanReceived;
         // until then the account counts as signed out, so nothing it gates can start.
         accountClient.Start();
@@ -1115,6 +1120,7 @@ public sealed class Plugin : IDalamudPlugin
         liquidGlass.Dispose();
         DactTheme.GameAssets = null;
         DactTheme.UltimateAssets = null;
+        KnitSkin.Source = null;
         SkinCatalog.UltimateUnlocked = () => false;
         services.CommandManager.RemoveHandler(CommandName);
         services.PluginInterface.UiBuilder.Draw -= Draw;
@@ -1190,6 +1196,8 @@ public sealed class Plugin : IDalamudPlugin
         if (settingsWindow.NeedsSplashLogoPreload) settingsWindow.LogoLayers?.GetWrapOrEmpty();
         if (DactTheme.Palette.Light) DactTheme.GameAssets?.KeepAlive();
         if (DactTheme.Palette.Ultimate is { } plate) DactTheme.UltimateAssets?.Icon(plate.BackingIcon);
+        if (DactTheme.Palette.Knit) KnitSkin.KeepAlive();
+        KnitSkin.Paused = services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat];
         var noticeAccount = appearanceAccount.CanUseDact ? appearanceAccount : CloudClientSnapshot.SignedOut();
         cloudAdministratorNotice.Update(noticeAccount);
         // Serialize the two celebrations so their windows and confirmation buttons
@@ -1211,6 +1219,7 @@ public sealed class Plugin : IDalamudPlugin
             windowSystem.Draw();
             return;
         }
+        if (SkinCatalog.ClaimSeasonal(configuration.Appearance, DateTime.Now) is { } gift) settingsWindow.ReceiveSkin(gift);
         var fusionSettings = configuration.OverlayFusion ??= new GameUiFusionSettings();
         GameUiFusionPolicy.SyncDalamudUiHideFlags(services.PluginInterface.UiBuilder, fusionSettings);
         var fusionContext = GameUiFusionPolicy.Capture(
@@ -1408,6 +1417,17 @@ public sealed class Plugin : IDalamudPlugin
                 hostAttempt,
                 hostAttempt.Token),
             CancellationToken.None);
+    }
+
+    private async Task RemoveOldVersionCachesAsync()
+    {
+        // These decide which packs this version runs on and record it in state.json. Both handle
+        // their own failures and stop on unload.
+        await Task.WhenAll(bundledActPluginInitializationTask, independentHostStartupTask)
+            .ConfigureAwait(false);
+        var cancellationToken = bundledUpdateCancellation.Token;
+        CompatibilityHostAssets.RemoveOldVersions(paths.HostDirectory, logger, cancellationToken);
+        resourcePackManager.RemoveOldVersions(cancellationToken);
     }
 
     private CancellationToken BeginCloudRuntimeSession()

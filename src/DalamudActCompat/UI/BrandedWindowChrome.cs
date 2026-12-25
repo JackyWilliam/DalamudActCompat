@@ -70,6 +70,16 @@ internal static class BrandedWindowChrome
             drawList.AddRect(windowMin, windowMax, ImGui.GetColorU32(ultimate.Frame), rounding);
             drawList.PopClipRect();
         }
+        else if (DactTheme.Palette.Knit)
+        {
+            // Edge to edge like the plate's strip, over the window padding.
+            var windowMin = ImGui.GetWindowPos();
+            var windowRight = windowMin.X + ImGui.GetWindowSize().X;
+            drawList.PushClipRect(windowMin, new Vector2(windowRight, screenEnd.Y + 6 * chromeScale), false);
+            KnitSkin.DrawTitle(drawList, windowMin, new Vector2(windowRight, screenEnd.Y));
+            KnitSkin.DrawCable(drawList, windowMin.X, windowRight, screenEnd.Y, chromeScale);
+            drawList.PopClipRect();
+        }
         else if (!DactTheme.Palette.Light) drawList.AddRectFilled(
             screenStart,
             screenEnd,
@@ -295,7 +305,7 @@ internal static class BrandedWindowChrome
         else if (!DactTheme.Palette.Light) drawList.AddRectFilled(
             screenStart,
             screenEnd,
-            ImGui.GetColorU32(NavyRaised),
+            ImGui.GetColorU32(DactTheme.Palette.Knit ? KnitSkin.Well : NavyRaised),
             7);
 
         if (!NavigationIndicatorPositions.TryGetValue(id, out var indicatorPosition))
@@ -315,12 +325,15 @@ internal static class BrandedWindowChrome
         if (ultimate is null && DactTheme.Palette.Glass)
             DactTheme.DrawGlassSurface(drawList, indicatorMin + new Vector2(2, 1), indicatorMax - new Vector2(2, 1), height * .5f,
                 DactTheme.Palette.Raised, true);
+        else if (DactTheme.Palette.Knit)
+            KnitSkin.DrawSegments(drawList, ImGui.GetID(id), screenStart, screenEnd - screenStart, 2,
+                labels.Select((_, index) => segmentWidth * index + 2).ToArray(), labels.Select(_ => segmentWidth - 4).ToArray(), selectedIndex, railScale);
         else if (ultimate is null && !DactTheme.Palette.Light) drawList.AddRectFilled(
             indicatorMin,
             indicatorMax,
             ImGui.GetColorU32(NavigationSelected),
             6);
-        if (ultimate is null && !DactTheme.Palette.Light && !DactTheme.Palette.Glass) drawList.AddRectFilled(
+        if (ultimate is null && !DactTheme.Palette.Light && !DactTheme.Palette.Glass && !DactTheme.Palette.Knit) drawList.AddRectFilled(
             new Vector2(indicatorMin.X + 8, indicatorMax.Y - 2),
             new Vector2(indicatorMax.X - 8, indicatorMax.Y),
             ImGui.GetColorU32(NavigationAccent),
@@ -349,7 +362,7 @@ internal static class BrandedWindowChrome
                         ImGui.GetColorU32(DactTheme.Palette.Gold with { W = .09f }), ImGui.GetColorU32(DactTheme.Palette.Gold with { W = .09f }),
                         ImGui.GetColorU32(DactTheme.Palette.Gold with { W = 0 }), ImGui.GetColorU32(DactTheme.Palette.Gold with { W = 0 }));
             }
-            else if (ImGui.IsItemHovered())
+            else if (ImGui.IsItemHovered() && !(DactTheme.Palette.Knit && index == selectedIndex))
             {
                 drawList.AddRectFilled(
                     itemMin,
@@ -389,7 +402,7 @@ internal static class BrandedWindowChrome
                     ? Vector4.One
                     : ultimate is not null
                         ? index == selectedIndex || ImGui.IsItemHovered() ? DactTheme.Palette.Text : DactTheme.Palette.Muted
-                        : index == selectedIndex ? NavigationAccent : NavigationText),
+                        : index == selectedIndex ? DactTheme.Palette.Knit ? DactTheme.Palette.Text : NavigationAccent : NavigationText),
                 caption);
             if (index == notificationIndex)
             {
@@ -454,6 +467,15 @@ internal static class BrandedWindowChrome
             // rounded rim within the parent's clip, then restore content clipping.
             draw.PushClipRect(Vector2.Max(min, parentClipMin), Vector2.Min(max, parentClipMax), false);
             DactTheme.DrawGlassSurface(draw, min, max, 8, DactTheme.Palette.Raised);
+            draw.PopClipRect();
+        }
+        if (visible && DactTheme.Palette.Knit)
+        {
+            var draw = ImGui.GetWindowDrawList();
+            var min = ImGui.GetWindowPos();
+            var max = min + ImGui.GetWindowSize();
+            draw.PushClipRect(Vector2.Max(min, parentClipMin), Vector2.Min(max, parentClipMax), false);
+            KnitSkin.DrawStitches(draw, min, max, Math.Max(.75f, ImGui.GetFontSize() / 17f));
             draw.PopClipRect();
         }
         if (visible && ultimate is not null)

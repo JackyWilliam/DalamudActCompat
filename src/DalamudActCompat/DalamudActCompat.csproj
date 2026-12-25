@@ -3,8 +3,8 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>DalamudActCompat</AssemblyName>
     <RootNamespace>DalamudActCompat</RootNamespace>
-    <Version>1.0.2.5</Version>
-    <AssemblyVersion>1.0.2.5</AssemblyVersion>
+    <Version>1.0.2.6</Version>
+    <AssemblyVersion>1.0.2.6</AssemblyVersion>
     <Name>DACT</Name>
     <Author>raynording</Author>
     <Punchline>In-game ACT-compatible parsing platform foundation.</Punchline>
@@ -63,6 +63,7 @@
              CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../LICENSE.md" Link="LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../TRADEMARKS.md" Link="TRADEMARKS.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets/**/*"
              Link="Assets/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
@@ -88,6 +89,18 @@
       <ReleaseXmlDocs Include="$(OutputPath)Microsoft.Web.WebView2.*.xml" />
     </ItemGroup>
     <Delete Files="@(ReleaseDebugSymbols);@(ReleaseXmlDocs)" Condition="'$(Configuration)' == 'Release'" />
+  </Target>
+
+  <!-- The released account program only works with a plugin signed by its publisher. Signing runs
+       only where the key is available (the release workflow); any other build has no signature
+       and works without signing in to an account. -->
+  <Target Name="SignPlugin" BeforeTargets="DefaultDalamudPackagerRelease" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <PluginSignature>$(OutputPath)account/plugin.sig</PluginSignature>
+    </PropertyGroup>
+    <!-- A signature left by an earlier build would not match this assembly. -->
+    <Delete Files="$(PluginSignature)" />
+    <Exec Condition="'$(DACT_PLUGIN_SIGNING_KEY)' != ''" Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)/../../tools/sign-plugin.ps1&quot; -Assembly &quot;$(OutputPath)$(AssemblyName).dll&quot; -Output &quot;$(PluginSignature)&quot;" />
   </Target>
 
   <!-- DalamudPackager moves the output's images folder next to latest.zip (for plugin repos) and

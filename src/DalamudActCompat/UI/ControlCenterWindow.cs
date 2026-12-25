@@ -414,7 +414,8 @@ public sealed partial class ControlCenterWindow : Window
             _ => 1,
         };
         ImGui.PushStyleVar(ImGuiStyleVar.Alpha, Math.Clamp(alpha, 0.01f, 1));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 10);
+        // Knitting hangs square from its needle.
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, DactTheme.Palette.Knit ? 4 : 10);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 1);
         // The 1.0 header, sidebar and page area run to the window edges and pad themselves.
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
@@ -469,8 +470,14 @@ public sealed partial class ControlCenterWindow : Window
             if (DactTheme.Palette.Ultimate is { } ultimate)
                 UltimateSkins.DrawOrnaments(ImGui.GetBackgroundDrawList(), ImGui.GetWindowPos(), ImGui.GetWindowPos() + ImGui.GetWindowSize(),
                     ultimate, Math.Max(.75f, ImGui.GetFontSize() / 17f), ImGui.GetTime(), DactTheme.UltimateAssets);
+            var windowMin = ImGui.GetWindowPos();
+            var windowMax = windowMin + ImGui.GetWindowSize();
+            var knitScale = Math.Max(.75f, ImGui.GetFontSize() / 17f);
+            if (DactTheme.Palette.Knit) KnitSkin.DrawHangings(ImGui.GetWindowDrawList(), windowMin, windowMax, knitScale);
             Friends?.SetAnchor(ImGui.GetWindowPos(), ImGui.GetWindowSize(), ImGui.GetStyle().Alpha, ImGuiP.GetCurrentWindow().ID);
             DactTheme.DrawGameWindow();
+            if (DactTheme.Palette.Knit)
+                KnitSkin.DrawSnow(ImGui.GetWindowDrawList(), windowMin + new Vector2(0, 54 * knitScale), windowMax, 176 * knitScale, knitScale);
             if (!cloudSnapshot.IsSignedIn || cloudSnapshot.CanUseDact) cloudDiscordCodeRequestedFor = null;
             if (!cloudSnapshot.CanUseDact)
             {
@@ -686,6 +693,16 @@ public sealed partial class ControlCenterWindow : Window
         discoveryNoticeUntil = Environment.TickCount64 + 8000;
         saveConfiguration();
     }
+
+    private string? receivedSkin;
+
+    // A gift arrives at sign-in, usually with this window closed; its notice waits for the window.
+    internal void ReceiveSkin(string id)
+    {
+        receivedSkin = id;
+        saveConfiguration();
+    }
+
     // 主页 (screens.js homeContent): status tiles, quick actions, basic settings in two columns.
     // "显示 ACT 快捷按钮" moved to 设置 · 通用 in 1.0.
     private bool DrawOverview()
@@ -890,22 +907,28 @@ public sealed partial class ControlCenterWindow : Window
         var clicked = ImGui.InvisibleButton($"##meter-template-{kind}", size);
         var hovered = ImGui.IsItemHovered();
         var draw = ImGui.GetWindowDrawList();
-        draw.AddRectFilled(start, start + size, DactUi.U32(selected ? DactUi.AccentSoft : DactUi.Field), 8 * s);
-        draw.AddRect(start, start + size,
-            DactUi.U32(selected ? palette.Accent : hovered ? palette.Muted with { W = .45f } : DactUi.FieldBorder),
-            8 * s, ImDrawFlags.None, Math.Max(1, s));
+        var knit = palette.Knit;
+        if (knit && selected) KnitSkin.DrawCloth(draw, start, start + size, s);
+        else
+        {
+            draw.AddRectFilled(start, start + size, DactUi.U32(selected ? DactUi.AccentSoft : DactUi.Field), 8 * s);
+            draw.AddRect(start, start + size,
+                DactUi.U32(selected ? palette.Accent : hovered ? palette.Muted with { W = knit ? .9f : .45f } : DactUi.FieldBorder),
+                8 * s, ImDrawFlags.None, Math.Max(1, s));
+        }
 
         var preview = start + new Vector2(6 * s);
         var previewSize = new Vector2(width - 12 * s, 72 * s);
-        draw.AddRectFilled(preview, preview + previewSize, DactUi.U32(palette.Raised), 5 * s);
-        draw.AddRect(preview, preview + previewSize, DactUi.U32(DactUi.FieldBorder), 5 * s, ImDrawFlags.None, Math.Max(1, s));
+        draw.AddRectFilled(preview, preview + previewSize, DactUi.U32(knit ? KnitSkin.Well : palette.Raised), 5 * s);
+        if (!knit) draw.AddRect(preview, preview + previewSize, DactUi.U32(DactUi.FieldBorder), 5 * s, ImDrawFlags.None, Math.Max(1, s));
         // The schematics are measured for the 204 px preview of the design and stretch with the tile.
         var unit = previewSize.X / 204f;
-        void Bar(float x, float y, float w, float h, Vector4 color, float radius = 2)
-            => draw.AddRectFilled(
-                preview + new Vector2(x * unit, y * s),
-                preview + new Vector2((x + w) * unit, (y + h) * s),
-                DactUi.U32(color), radius * s);
+        void Bar(float x, float y, float w, float h, Vector4 color, KnitSkin.Yarns yarn, float radius = 2)
+        {
+            var min = preview + new Vector2(x * unit, y * s);
+            var max = preview + new Vector2((x + w) * unit, (y + h) * s);
+            if (!knit || !KnitSkin.DrawBar(draw, yarn, min, max, s)) draw.AddRectFilled(min, max, DactUi.U32(color), radius * s);
+        }
         var strong = palette.Accent;
         var medium = Vector4.Lerp(palette.Raised, palette.Accent, .62f) with { W = 1 };
         var soft = Vector4.Lerp(palette.Raised, palette.Accent, .38f) with { W = 1 };
@@ -913,27 +936,29 @@ public sealed partial class ControlCenterWindow : Window
         {
             case MeterWindowKind.Horizontal:
                 var cells = new[] { strong, medium, soft, palette.Hover, palette.Hover };
-                for (var index = 0; index < cells.Length; index++) Bar(10 + index * 38, 27, 34, 18, cells[index], 3);
+                for (var index = 0; index < cells.Length; index++) Bar(10 + index * 38, 27, 34, 18, cells[index], (KnitSkin.Yarns)Math.Min(index, 3), 3);
                 break;
             case MeterWindowKind.RoleSplit:
-                Bar(10, 14, 84, 8, strong);
-                Bar(10, 28, 68, 8, medium);
-                Bar(10, 42, 52, 8, soft);
-                Bar(102, 8, 1, 56, DactUi.DividerColor, 0);
-                Bar(112, 14, 80, 8, TemplateHealerStrong);
-                Bar(112, 28, 60, 8, TemplateHealerSoft);
+                Bar(10, 14, 84, 8, strong, KnitSkin.Yarns.Strong);
+                Bar(10, 28, 68, 8, medium, KnitSkin.Yarns.Medium);
+                Bar(10, 42, 52, 8, soft, KnitSkin.Yarns.Soft);
+                if (knit) KnitSkin.DrawSeam(draw, preview + new Vector2(102 * unit, 8 * s), preview + new Vector2(102 * unit, 64 * s), s);
+                else
+                    draw.AddRectFilled(preview + new Vector2(102 * unit, 8 * s), preview + new Vector2(103 * unit, 64 * s), DactUi.U32(DactUi.DividerColor));
+                Bar(112, 14, 80, 8, TemplateHealerStrong, KnitSkin.Yarns.Healer);
+                Bar(112, 28, 60, 8, TemplateHealerSoft, KnitSkin.Yarns.HealerSoft);
                 break;
             default:
-                Bar(10, 8, 184, 8, strong);
-                Bar(10, 21, 150, 8, medium);
-                Bar(10, 34, 120, 8, soft);
-                Bar(10, 47, 90, 8, palette.Hover);
-                Bar(10, 60, 64, 8, palette.Hover);
+                Bar(10, 8, 184, 8, strong, KnitSkin.Yarns.Strong);
+                Bar(10, 21, 150, 8, medium, KnitSkin.Yarns.Medium);
+                Bar(10, 34, 120, 8, soft, KnitSkin.Yarns.Soft);
+                Bar(10, 47, 90, 8, palette.Hover, KnitSkin.Yarns.Dim);
+                Bar(10, 60, 64, 8, palette.Hover, KnitSkin.Yarns.Dim);
                 break;
         }
 
         var label = DactUi.Fit(MeterKindLabel(kind), width - 12 * s - (selected ? 18 * s : 0));
-        DactUi.DrawText(draw, start + new Vector2(6 * s, 84 * s), 18 * s, label, selected ? palette.Accent : palette.Text);
+        DactUi.DrawText(draw, start + new Vector2(6 * s, 84 * s), 18 * s, label, selected && !knit ? palette.Accent : palette.Text);
         if (selected) DactIcons.Draw(draw, "check", start + new Vector2(width - 20 * s, 86 * s), 14 * s, palette.Accent);
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         return clicked;

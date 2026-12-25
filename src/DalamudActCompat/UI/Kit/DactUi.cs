@@ -22,11 +22,11 @@ internal static class DactUi
     private static SkinPalette P => DactTheme.Palette;
 
     // Derived colours use the formulas of dsl.js, so every skin palette restyles them.
-    public static Vector4 DividerColor => P.Border with { W = P.Border.W * .55f };
-    public static Vector4 CardBorder => P.Border with { W = P.Border.W * .75f };
+    public static Vector4 DividerColor => P.Knit ? KnitSkin.Rim : P.Border with { W = P.Border.W * .55f };
+    public static Vector4 CardBorder => P.Knit ? KnitSkin.PatchEdge : P.Border with { W = P.Border.W * .75f };
     // Ultimate nameplates set fields into a groove with the metal frame as their rim.
-    public static Vector4 Field => P.Ultimate is { } u ? u.Groove : P.Surface;
-    public static Vector4 FieldBorder => P.Ultimate is { } u ? u.Frame with { W = .55f } : P.Muted with { W = .16f };
+    public static Vector4 Field => P.Ultimate is { } u ? u.Groove : P.Knit ? KnitSkin.Well : P.Surface;
+    public static Vector4 FieldBorder => P.Ultimate is { } u ? u.Frame with { W = .55f } : P.Knit ? P.Border with { W = .75f } : P.Muted with { W = .16f };
     public static Vector4 Primary => Vector4.Lerp(P.Hover, P.Accent, .35f) with { W = 1 };
     public static Vector4 AccentSoft => P.Accent with { W = .14f };
     public static Vector4 GoldSoft => P.Gold with { W = .16f };
@@ -36,7 +36,7 @@ internal static class DactUi
     public static Vector4 DangerSoft => Danger with { W = .14f };
     public static readonly Vector4 DangerFill = new(.290f, .122f, .137f, 1);
     public static readonly Vector4 DangerText = new(.953f, .714f, .714f, 1);
-    public static readonly Vector4 BadgeRed = new(.851f, .325f, .310f, 1);
+    public static Vector4 BadgeRed => P.Knit ? KnitSkin.Badge : new(.851f, .325f, .310f, 1);
 
     public static uint U32(Vector4 color) => ImGui.GetColorU32(color);
 
@@ -182,7 +182,8 @@ internal static class DactUi
         var min = ImGui.GetCursorScreenPos();
         var width = ImGui.GetContentRegionAvail().X;
         ImGui.Dummy(new Vector2(width, Math.Max(1, S)));
-        ImGui.GetWindowDrawList().AddRectFilled(min, min + new Vector2(width, Math.Max(1, S)), U32(DividerColor));
+        if (P.Knit) KnitSkin.DrawSeam(ImGui.GetWindowDrawList(), min, min + new Vector2(width, 0), S);
+        else ImGui.GetWindowDrawList().AddRectFilled(min, min + new Vector2(width, Math.Max(1, S)), U32(DividerColor));
     }
 
     // ---- Buttons
@@ -220,15 +221,25 @@ internal static class DactUi
             ButtonKind.Ghost => (P.Accent with { W = 0 }, P.Accent),
             _ => (P.Hover, P.Text),
         };
-        var target = kind == ButtonKind.Ghost
-            ? AccentSoft with { W = held ? .22f : hovered ? .12f : 0 }
-            : Vector4.Lerp(fill, P.Accent, held ? .22f : hovered ? .12f : 0) with { W = fill.W };
-        var shown = DactMotion.Color(ImGuiP.GetItemID(), target, DactMotion.Fast);
         var alpha = disabled ? .45f : 1;
         var draw = ImGui.GetWindowDrawList();
-        if (shown.W > 0) draw.AddRectFilled(min, min + size, U32(shown with { W = shown.W * alpha }), 6 * S);
         var textWidth = TextWidth(caption);
         var content = textWidth + (icon is null ? 0 : 20 * S);
+        if (P.Knit && kind != ButtonKind.Ghost)
+            ink = KnitSkin.DrawButton(draw, min, min + size, kind switch
+            {
+                ButtonKind.Primary => KnitSkin.ButtonLook.Main,
+                ButtonKind.Danger => KnitSkin.ButtonLook.Danger,
+                _ => KnitSkin.ButtonLook.Normal,
+            }, hovered, held, disabled, content, S);
+        else
+        {
+            var target = kind == ButtonKind.Ghost
+                ? AccentSoft with { W = held ? .22f : hovered ? .12f : 0 }
+                : Vector4.Lerp(fill, P.Accent, held ? .22f : hovered ? .12f : 0) with { W = fill.W };
+            var shown = DactMotion.Color(ImGuiP.GetItemID(), target, DactMotion.Fast);
+            if (shown.W > 0) draw.AddRectFilled(min, min + size, U32(shown with { W = shown.W * alpha }), 6 * S);
+        }
         var x = min.X + (size.X - content) * .5f;
         var press = held ? S : 0;
         if (icon is not null)
@@ -286,17 +297,22 @@ internal static class DactUi
         if (disabled) ImGui.EndDisabled();
         if (clicked && !disabled) value = !value;
         var min = ImGui.GetItemRectMin();
-        var on = DactMotion.Float(ImGuiP.GetItemID(), value ? 1 : 0, DactMotion.Normal);
         var hover = DactMotion.Float(ImGui.GetID(id + "##hover"), ImGui.IsItemHovered() && !disabled ? 1 : 0, DactMotion.Fast);
-        DrawToggle(ImGui.GetWindowDrawList(), min, on, hover, disabled);
+        DrawToggle(ImGui.GetWindowDrawList(), min, ImGuiP.GetItemID(), value, hover, disabled);
         FocusRing(min, min + size, 10);
         return clicked && !disabled;
     }
 
-    // The 34×20 switch at min, on and hover eased 0..1. Shared with controls that wrap a switch
-    // in a bigger target (the style editor's chips), so every switch looks and moves the same.
-    public static void DrawToggle(ImDrawListPtr draw, Vector2 min, float on, float hover, bool disabled = false)
+    // The 34×20 switch at min, hover eased 0..1; id keeps its motion. Shared with controls that wrap
+    // a switch in a bigger target (the style editor's chips), so every switch looks and moves the same.
+    public static void DrawToggle(ImDrawListPtr draw, Vector2 min, uint id, bool value, float hover, bool disabled = false)
     {
+        var on = DactMotion.Float(id, value ? 1 : 0, DactMotion.Normal);
+        if (P.Knit)
+        {
+            KnitSkin.DrawToggle(draw, min, on, KnitSkin.Knitted(id + 1, value ? 1 : 0), hover, disabled, S);
+            return;
+        }
         var size = new Vector2(34, 20) * S;
         var alpha = disabled ? .45f : 1;
         var track = Vector4.Lerp(P.Hover, P.Accent, on) with { W = alpha };
@@ -432,6 +448,7 @@ internal static class DactUi
             PillTone.Error => (DangerSoft, Danger),
             _ => (AccentSoft, P.Accent),
         };
+        if (P.Knit) fill = KnitSkin.Well;
         var width = TextWidth(label, DactFonts.Small) + (dot ? 12 : 0) * S + 18 * S;
         var size = new Vector2(width, 22 * S);
         var min = ImGui.GetCursorScreenPos();
@@ -461,6 +478,7 @@ internal static class DactUi
             PillTone.Error => (DangerSoft, Danger),
             _ => (AccentSoft, P.Accent),
         };
+        if (P.Knit) fill = KnitSkin.Well;
         var size = new Vector2(PillWidth(label, dot), 22 * S);
         draw.AddRectFilled(min, min + size, U32(fill), 11 * S);
         var x = min.X + 9 * S;
@@ -502,8 +520,14 @@ internal static class DactUi
         {
             var tile = tiles[i];
             var min = origin + new Vector2(i * (width + gap), 0);
+            if (P.Knit) KnitSkin.DrawPatchShadow(draw, min, min + new Vector2(width, height), S);
             draw.AddRectFilled(min, min + new Vector2(width, height), U32(P.Raised), 10 * S);
             draw.AddRect(min, min + new Vector2(width, height), U32(CardBorder), 10 * S, ImDrawFlags.None, Math.Max(1, S));
+            if (P.Knit)
+            {
+                KnitSkin.DrawStitches(draw, min, min + new Vector2(width, height), S);
+                KnitSkin.DrawDrift(draw, min, width, S);
+            }
             var at = min + new Vector2(12 * S, 12 * S);
             DactIcons.Draw(draw, tile.Icon, at + new Vector2(0, 1 * S), 14 * S, P.Muted);
             string label;
@@ -570,16 +594,33 @@ internal static class DactUi
             ImGui.SetScrollFromPosY(ImGui.GetCursorScreenPos().Y - ImGui.GetWindowPos().Y, .15f);
             highlightScrollPending = false;
         }
+        var page = P.Knit ? KnitCardShadow(new Vector2(width, Math.Max(1, height))) : default;
         ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 10 * S);
         ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, Math.Max(1, S));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(padding * S));
         ImGui.PushStyleColor(ImGuiCol.ChildBg, P.Raised);
         ImGui.PushStyleColor(ImGuiCol.Border, CardBorder);
         var visible = ImGui.BeginChild(id, new Vector2(width, Math.Max(1, height)), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+        if (P.Knit)
+        {
+            KnitSkin.DrawPatch(page, visible, S);
+            if (visible && title is not null) KnitSkin.DrawPatchButton(ImGui.GetCursorScreenPos().Y + LineHeight(DactFonts.Body) * .5f, S);
+        }
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, gap) * S);
         OpenCards.Push((key, padding, visible, highlighted, title is not null));
         if (title is not null) Text(title, P.Gold);
         return true;
+    }
+
+    // A knitted card's lower edge lies on the page, outside the card's own window. Returns the part
+    // of the page in view, which bounds what else reaches past the card.
+    private static ImRect KnitCardShadow(Vector2 size)
+    {
+        var min = ImGui.GetCursorScreenPos();
+        var available = ImGui.GetContentRegionAvail();
+        KnitSkin.DrawPatchShadow(ImGui.GetWindowDrawList(), min, min + new Vector2(size.X > 0 ? size.X : available.X + size.X,
+            size.Y > 0 ? size.Y : available.Y + size.Y), S);
+        return ImGuiP.GetCurrentWindow().InnerClipRect;
     }
 
     public static void EndCard()
@@ -894,15 +935,21 @@ internal static class DactUi
     // ---- Panel: a card-styled child window with a fixed size that scrolls on its own
     // (master/detail lists such as 悬浮窗).
 
-    public static bool BeginPanel(string id, Vector2 size, float padding = 14, float gap = 12)
+    public static bool BeginPanel(string id, Vector2 size, float padding = 14, float gap = 12, ImGuiWindowFlags flags = ImGuiWindowFlags.None)
     {
+        var page = P.Knit ? KnitCardShadow(size) : default;
         ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 10 * S);
         ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, Math.Max(1, S));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(padding * S));
         ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, 8 * S);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, P.Raised);
         ImGui.PushStyleColor(ImGuiCol.Border, CardBorder);
-        var visible = ImGui.BeginChild(id, size, true);
+        var visible = ImGui.BeginChild(id, size, true, flags);
+        if (P.Knit)
+        {
+            KnitSkin.DrawScrollbar();
+            KnitSkin.DrawPatch(page, visible, S);
+        }
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, gap) * S);
         return visible;
     }
@@ -1014,8 +1061,12 @@ internal static class DactUi
         var x = 3 * S;
         for (var i = 0; i < items.Length; i++) { lefts[i] = x; x += widths[i] + 2 * S; }
         var key = ImGui.GetID(id);
-        var slide = DactMotion.Point(key, new Vector2(lefts[Math.Clamp(active, 0, items.Length - 1)], widths[Math.Clamp(active, 0, items.Length - 1)]), DactMotion.Normal);
-        draw.AddRectFilled(min + new Vector2(slide.X, 3 * S), min + new Vector2(slide.X + slide.Y, 29 * S), U32(P.Hover), 6 * S);
+        if (P.Knit) KnitSkin.DrawSegments(draw, key, min, new Vector2(total, height), 3 * S, lefts, widths, Math.Clamp(active, 0, items.Length - 1), S);
+        else
+        {
+            var slide = DactMotion.Point(key, new Vector2(lefts[Math.Clamp(active, 0, items.Length - 1)], widths[Math.Clamp(active, 0, items.Length - 1)]), DactMotion.Normal);
+            draw.AddRectFilled(min + new Vector2(slide.X, 3 * S), min + new Vector2(slide.X + slide.Y, 29 * S), U32(P.Hover), 6 * S);
+        }
         var changed = false;
         for (var i = 0; i < items.Length; i++)
         {
@@ -1051,13 +1102,22 @@ internal static class DactUi
         }
         if (hovered || active) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         var fraction = max > min ? (value - min) / (float)(max - min) : 0;
-        var shown = DactMotion.Float(ImGuiP.GetItemID(), fraction, active ? 60 : DactMotion.Fast);
+        var key = ImGuiP.GetItemID();
+        var shown = DactMotion.Float(key, fraction, active ? 60 : DactMotion.Fast);
         var draw = ImGui.GetWindowDrawList();
         var railY = origin.Y + track.Y * .5f;
         var knobX = origin.X + 7 * S + shown * (track.X - 14 * S);
-        draw.AddRectFilled(new Vector2(origin.X, railY - 2 * S), new Vector2(origin.X + track.X, railY + 2 * S), U32(P.Hover), 2 * S);
-        draw.AddRectFilled(new Vector2(origin.X, railY - 2 * S), new Vector2(Math.Max(origin.X + 6 * S, knobX), railY + 2 * S), U32(P.Accent), 2 * S);
-        draw.AddCircleFilled(new Vector2(knobX, railY), (active ? 8 : 7) * S, U32(P.Text), 20);
+        if (P.Knit)
+        {
+            var front = origin.X + 7 * S + KnitSkin.Knitted(key + 1, fraction) * (track.X - 14 * S);
+            KnitSkin.DrawSlider(draw, origin.X, origin.X + track.X, knobX, front, railY, active, S);
+        }
+        else
+        {
+            draw.AddRectFilled(new Vector2(origin.X, railY - 2 * S), new Vector2(origin.X + track.X, railY + 2 * S), U32(P.Hover), 2 * S);
+            draw.AddRectFilled(new Vector2(origin.X, railY - 2 * S), new Vector2(Math.Max(origin.X + 6 * S, knobX), railY + 2 * S), U32(P.Accent), 2 * S);
+            draw.AddCircleFilled(new Vector2(knobX, railY), (active ? 8 : 7) * S, U32(P.Text), 20);
+        }
         FocusRing(origin, origin + track, 6);
         ImGui.SameLine(0, 12 * S);
         ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (track.Y - ImGui.GetTextLineHeight()) * .5f);
@@ -1161,6 +1221,9 @@ internal static class DactUi
         var stacked = actions is not null && TextWidth(title) + reserve + 12 * S + actionsWidth > width;
         var rowHeight = actions is null || stacked ? 22 * S : 30 * S;
         var start = ImGui.GetCursorScreenPos();
+        // Only a row that opens its card: titles further in have nothing to be buttoned to.
+        if (P.Knit && start.X - ImGui.GetWindowPos().X <= 16 * S && start.Y - ImGui.GetWindowPos().Y <= 16 * S)
+            KnitSkin.DrawPatchButton(start.Y + rowHeight * .5f, S);
         var shownTitle = Fit(title, width - reserve - (actions is null || stacked ? 0 : actionsWidth + 12 * S));
         DrawText(ImGui.GetWindowDrawList(), start, rowHeight, shownTitle, P.Gold);
         if (extras is not null)
@@ -1477,7 +1540,7 @@ internal static class DactUi
     private static bool UsesSkinButtons() => P.Light || P.Glass || P.Ultimate is not null;
 
     // Mouse clicks also give ImGui focus; only keyboard/gamepad navigation shows the ring.
-    private static void FocusRing(Vector2 min, Vector2 max, float radius)
+    public static void FocusRing(Vector2 min, Vector2 max, float radius)
     {
         if (ImGui.IsItemFocused() && !ImGui.GetCurrentContext().NavDisableHighlight)
             ImGui.GetWindowDrawList().AddRect(min - new Vector2(2 * S), max + new Vector2(2 * S), U32(P.Accent), (radius + 2) * S);

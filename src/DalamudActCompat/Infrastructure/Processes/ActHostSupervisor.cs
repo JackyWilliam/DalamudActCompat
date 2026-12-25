@@ -84,7 +84,7 @@ public sealed class ActHostSupervisor : IAsyncDisposable
         // older Host process still has the previous executable mapped by Windows.
         hostExecutable = Path.Combine(
             assets.TargetDirectory,
-            "DalamudActCompat.Host.exe");
+            CompatibilityHostAssets.HostExecutableName);
         this.pluginDirectory = pluginDirectoryProvider ?? (() => pluginDirectory);
         this.configDirectory = configDirectory;
         ipc.Faulted += OnIpcFaulted;

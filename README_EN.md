@@ -207,19 +207,14 @@ dotnet restore DalamudActCompat.slnx
 dotnet build DalamudActCompat.slnx -c Release
 ```
 
-GitHub Actions builds the complete solution on a Windows runner and executes the Package, Host, and Legacy Resource smoke tests. A formal release additionally synchronizes pinned dependencies, repackages the plugin, and validates the artifact in a Windows environment with XIVLauncher/Dalamud development files.
+This repository is updated once per release with that version's complete source and its build and packaging scripts; development and testing happen elsewhere. `tools/collect-release.ps1` turns the build output into the release archives; pass `-AllowUnsigned` to package your own build, which cannot use account features.
 
-Implementation and release documentation:
-
-- [Custom repository publishing](docs/CUSTOM_REPOSITORY.md)
-- [Windows custom repository testing](docs/WINDOWS_CUSTOM_REPO_TEST.md)
-- [ACT Host isolation design](docs/act-host-isolation.md)
-- [Compatibility-layer investigation](docs/act-compat-phase2-investigation.md)
 - [Account program and its protocol (Chinese)](docs/account-program.md)
 - [Third-party licenses and notices](THIRD_PARTY_NOTICES.md)
+- [Name and icons](TRADEMARKS.md)
 
 ## License
 
 Copyright (C) 2026 DalamudActCompat contributors.
 
-Dalamud ACT Compat is distributed under [GPL-3.0](LICENSE.md). Sign-in, friends chat, and cloud backup run in a separate program, `DactAccount.exe`, which is closed source and not covered by GPL-3.0; see [its license](vendor/DactAccount/LICENSE.txt). Bundled third-party components remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `LICENSES/` directory in release archives.
+Dalamud ACT Compat is distributed under [GPL-3.0](LICENSE.md). Sign-in, friends chat, and cloud backup run in a separate program, `DactAccount.exe`, which is closed source and not covered by GPL-3.0; see [its license](vendor/DactAccount/LICENSE.txt). The license grants no trademark rights in the DACT name and icons, and a modified version must be clearly distinguishable from the official one; see [Name and icons](TRADEMARKS.md). Bundled third-party components remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `LICENSES/` directory in release archives.

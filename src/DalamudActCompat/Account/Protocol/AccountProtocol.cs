@@ -28,7 +28,7 @@ public static class AccountProtocol
     public const string PipeArgument = "--pipe";
     public const string ParentArgument = "--parent";
 
-    // 仅供测试：本机假服务器。程序拒绝其他地址，并且此时只接受临时目录里的账号文件。
+    // 仅供测试：本机假服务器。只有测试版账号程序认识它，发布版会当成错误参数，直接退出。
     public const string LoopbackSiteArgument = "--loopback-site";
 
     // 上限只用来挡住损坏的长度前缀。请求要装得下三张 2 MB 截图的反馈。
@@ -99,6 +99,9 @@ public static class AccountProtocol
     // 反馈：服务器拒绝了，Message 是服务器写给用户看的说明；其他失败用 failed，Message 是技术原因。
     public const string ErrorRefused = "refused";
 
+    // hello：插件不是官方发布的，重试没有意义。
+    public const string ErrorUnofficialPlugin = "unofficial-plugin";
+
     // 服务器还没有这个功能。
     public const string ErrorUnsupported = "unsupported";
 
@@ -147,6 +150,10 @@ public sealed class AccountRequest
     public string? GameVersion { get; init; }
     public string? ConfigDirectory { get; init; }
     public string? RollbackDirectory { get; init; }
+
+    // 插件主程序的完整路径和发布时的签名（Base64）。发布版账号程序只接受官方签过名的插件。
+    public string? PluginFile { get; init; }
+    public string? PluginSignature { get; init; }
 
     // 登录、注册、重置密码、封禁复查
     public string? Username { get; init; }

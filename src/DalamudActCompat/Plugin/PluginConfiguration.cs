@@ -462,7 +462,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
         SelectedCactbotOverlay = SelfHostedActRuntime.CactbotOverlayName;
         OverlayWindows = CreateDefaultOverlayWindows();
         Meter = new MeterSettings();
-        Appearance = new UiSkinSettings();
+        var appearance = new UiSkinSettings();
+        SkinCatalog.KeepSeasonal(Appearance, appearance);
+        Appearance = appearance;
         Fflogs = new FflogsSettings();
         EmbeddedPlugins = new EmbeddedPluginSettings();
         DisabledActPluginIds = CreateDefaultDisabledActPluginIds();
@@ -517,6 +519,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         Meter = snapshot.Meter;
         // Cloud restore replaces the file before updating the running configuration.
         // Keep discoveries in memory too, or the next save erases the restored unlocks.
+        SkinCatalog.KeepSeasonal(Appearance, snapshot.Appearance);
         Appearance = snapshot.Appearance;
         Fflogs = snapshot.Fflogs;
         EmbeddedPlugins = snapshot.EmbeddedPlugins;

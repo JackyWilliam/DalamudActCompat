@@ -6,7 +6,7 @@ param(
     [string] $OutputDirectory = "artifacts/release",
 
     [Parameter(Mandatory = $false)]
-    [string] $ExpectedAssemblyVersion = "1.0.2.5",
+    [string] $ExpectedAssemblyVersion = "1.0.2.6",
 
     [Parameter(Mandatory = $false)]
     [int] $ExpectedDalamudApiLevel = 15,
@@ -30,7 +30,10 @@ param(
     [string] $ExpectedMachinaFfxivVersion = "2.4.5.5",
 
     [Parameter(Mandatory = $false)]
-    [bool] $RequireCompatibilityHost = $true
+    [bool] $RequireCompatibilityHost = $true,
+
+    # For packaging your own build: it works, but the account program will not serve it.
+    [switch] $AllowUnsigned
 )
 
 $ErrorActionPreference = "Stop"
@@ -240,6 +243,7 @@ if ([string]::IsNullOrWhiteSpace($manifest.IconUrl)) {
 $requiredUiAssets = @(
     "Assets/dact-logo.png",
     "Assets/dact-logo-layers.png",
+    "Assets/knit-skin.png",
     "images/icon.png",
     "Assets/JobIcons/LimitBreak.png",
     "Assets/StatusIcons/CombatRunning.png",
@@ -374,6 +378,7 @@ $requiredRuntimeFiles = @(
     "OverlayPlugin.Core.dll",
     "SharpCompress.dll",
     "LICENSE.md",
+    "TRADEMARKS.md",
     "LICENSES/IINACT-GPL-3.0.txt",
     "LICENSES/OverlayPlugin.Core-LICENSE.txt",
     "LICENSES/ClearScript-LICENSE.txt",
@@ -506,6 +511,32 @@ try {
     }
 } finally {
     $accountArchive.Dispose()
+}
+
+# Once the account program checks who signed the plugin, an unsigned package would leave every
+# player unable to sign in, so it must never get past this point.
+$pluginPublicKey = [string] $accountLock.pluginPublicKey
+if ($pluginPublicKey -and $AllowUnsigned) {
+    Write-Warning "Plugin signature not checked. Sign-in, friends and cloud backup only work in official releases."
+} elseif ($pluginPublicKey) {
+    $pluginSignaturePath = Join-Path $accountDirectory "plugin.sig"
+    if (-not (Test-Path -LiteralPath $pluginSignaturePath)) {
+        throw "The plugin is not signed. Set the DACT_PLUGIN_SIGNING_KEY secret for this workflow, or pass -AllowUnsigned to package your own build."
+    }
+    $pluginKey = [Security.Cryptography.ECDsa]::Create()
+    try {
+        $pluginKey.ImportFromPem($pluginPublicKey)
+        $pluginSigned = $pluginKey.VerifyData(
+            [IO.File]::ReadAllBytes((Join-Path $validationDir "DalamudActCompat.dll")),
+            [Convert]::FromBase64String([IO.File]::ReadAllText($pluginSignaturePath)),
+            [Security.Cryptography.HashAlgorithmName]::SHA256)
+    } finally {
+        $pluginKey.Dispose()
+    }
+    if (-not $pluginSigned) {
+        throw "The plugin signature does not match the key the account program was built with."
+    }
+    Write-Host "Validated plugin signature."
 }
 
 Write-Host "Validated account program: $($accountLock.version)"

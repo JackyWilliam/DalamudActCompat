@@ -1,11 +1,19 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using DalamudActCompat.Infrastructure.Cloud;
+using DalamudActCompat.UI.Kit;
 
 namespace DalamudActCompat.UI;
 
+// 设置 / 外观与皮肤 (tools/ui-redesign/screens.js skinManager): skins in groups of small cards on
+// the left, the previewed skin with 返回 and 应用 side by side under it on the right.
 internal sealed class SkinSettingsPanel
 {
+    // Design pixels. Three columns make the design's 372 px list; the gutter holds its scrollbar.
+    private const float TileWidth = 116, TileGap = 8, Gutter = 8, ColumnGap = 14, DetailMinimum = 240;
+
+    private bool revealPreview;
+
     public bool IsOpen { get; private set; }
     internal string PreviewSkinId { get; private set; } = SkinCatalog.Default;
 
@@ -14,6 +22,7 @@ internal sealed class SkinSettingsPanel
         // Browsing is transient: leaving must not apply a highlighted skin.
         PreviewSkinId = ActiveSkin(settings, account);
         IsOpen = true;
+        revealPreview = true;
     }
     public void Close() => IsOpen = false;
 
@@ -27,47 +36,29 @@ internal sealed class SkinSettingsPanel
     private static string Name(SkinDefinition skin, UiSkinSettings settings, UiText text)
         => Discovered(skin, settings) ? text.Get(skin.ChineseName, skin.EnglishName) : text.Get("神秘配色", "Mystery palette");
 
-    public void DrawEntry(UiSkinSettings settings, CloudClientSnapshot account, UiText text)
-    {
-        var scale = Math.Max(.75f, ImGui.GetFontSize() / 17f);
-        DactTheme.TextColored(DactTheme.Palette.Gold, text.Get("外观与皮肤", "Appearance & skins"));
-        var current = SkinCatalog.All.First(skin => skin.Id == ActiveSkin(settings, account));
-        if (ImGui.BeginChild("skin-entry", new Vector2(-1, 100 * scale), true, ImGuiWindowFlags.NoScrollbar))
-        {
-            var start = ImGui.GetCursorScreenPos();
-            DrawPreview(current.Id, start, new Vector2(130, 78) * scale, text, true);
-            ImGui.SetCursorScreenPos(start + new Vector2(145 * scale, 0));
-            ImGui.BeginGroup();
-            ImGui.TextUnformatted(text.Format($"当前：{current.ChineseName}", $"Current: {text.Get(current.ChineseName, current.EnglishName)}"));
-            ImGui.TextDisabled(text.Get("预览皮肤、查看权益与探索配色", "Preview skins, benefits and discoveries"));
-            if (DactTheme.Button(text.Get("管理皮肤", "Manage skins"), new Vector2(145 * scale, 0))) Open(settings, account);
-            ImGui.EndGroup();
-        }
-        ImGui.EndChild();
-    }
-
     // 1.0 外观与皮肤 card: preview, current skin, short hint, 管理皮肤.
     public void DrawCard(UiSkinSettings settings, CloudClientSnapshot account, UiText text)
     {
-        var s = Kit.DactUi.S;
-        Kit.DactUi.BeginCard("settings-appearance", text.Get("外观与皮肤", "Appearance & skins"));
+        var s = DactUi.S;
+        DactUi.BeginCard("settings-appearance", text.Get("外观与皮肤", "Appearance & skins"));
         var current = SkinCatalog.All.First(skin => skin.Id == ActiveSkin(settings, account));
         var start = ImGui.GetCursorScreenPos();
-        DrawPreview(current.Id, start, new Vector2(118, 74) * s, text, true);
+        SkinThumbnail.Draw(ImGui.GetWindowDrawList(), current.Id, start, new Vector2(118, 74) * s);
         ImGui.SetCursorScreenPos(start + new Vector2(132 * s, 0));
         ImGui.BeginGroup();
-        using (Kit.DactUi.Gap(6))
+        using (DactUi.Gap(6))
         {
-            Kit.DactUi.Text(text.Format($"当前：{current.ChineseName}", $"Current: {text.Get(current.ChineseName, current.EnglishName)}"));
-            Kit.DactUi.Wrapped(text.Get("预览皮肤、查看权益与探索配色。", "Preview skins, benefits and discoveries."), Kit.DactUi.HintColor,
-                Kit.DactFonts.Small, ImGui.GetContentRegionAvail().X);
-            if (Kit.DactUi.Button(text.Get("管理皮肤", "Manage skins") + "##manage-skins", icon: "palette")) Open(settings, account);
+            DactUi.Text(text.Format($"当前：{current.ChineseName}", $"Current: {text.Get(current.ChineseName, current.EnglishName)}"));
+            DactUi.Wrapped(text.Get("预览皮肤、查看权益与探索配色。", "Preview skins, benefits and discoveries."), DactUi.HintColor,
+                DactFonts.Small, ImGui.GetContentRegionAvail().X);
+            if (DactUi.Button(text.Get("管理皮肤", "Manage skins") + "##manage-skins", icon: "palette")) Open(settings, account);
         }
         ImGui.EndGroup();
         ImGui.SetCursorScreenPos(new Vector2(start.X, Math.Max(ImGui.GetItemRectMax().Y, start.Y + 74 * s) + 12 * s));
-        Kit.DactUi.EndCard();
+        DactUi.EndCard();
     }
 
+    // True when a skin was applied and the settings need saving.
     public bool Draw(UiSkinSettings settings, CloudClientSnapshot account, UiText text, Action refresh,
         Action discoverPalette, Action discoverGlass, Action discoverObsidian)
     {
@@ -80,230 +71,298 @@ internal sealed class SkinSettingsPanel
             return false;
         }
 
-        var scale = Math.Max(.75f, ImGui.GetFontSize() / 17f);
-        var pageStart = ImGui.GetCursorScreenPos();
-        var pageSize = ImGui.GetContentRegionAvail();
-        DactTheme.TextColored(DactTheme.Palette.Gold, text.Get("设置与账号 / 外观与皮肤", "Settings & Account / Appearance & skins"));
-        if (ImGui.IsItemClicked()) discoverGlass();
-        ImGui.TextUnformatted(text.Get("选择喜欢的外观", "Find your look"));
-        if (ImGui.IsItemClicked()) discoverPalette();
-        ImGui.TextDisabled(text.Get("点击卡片查看预览，应用后自动保存。", "Select a card to preview. Applying saves your choice."));
-        if (ImGui.IsItemClicked()) discoverObsidian();
-        ImGui.Spacing();
-
-        // Only the catalogue/detail body scrolls. Exit and apply stay reachable
-        // when the window is small or the user's font scale is large.
-        var footerHeight = ImGui.GetTextLineHeightWithSpacing() + 46 * scale;
-        var footerY = Math.Max(ImGui.GetCursorScreenPos().Y + 60 * scale, pageStart.Y + pageSize.Y - footerHeight);
-        var bodyHeight = Math.Max(40, footerY - ImGui.GetCursorScreenPos().Y - 8 * scale);
-        if (ImGui.BeginChild("skin-browser", new Vector2(-1, bodyHeight), false))
+        var s = DactUi.S;
+        DrawHeader(text, discoverPalette, discoverGlass, discoverObsidian);
+        // The page itself does not scroll: the list and the description do, so 返回 and 应用 stay
+        // reachable when the window is small or the font is large.
+        var area = ImGui.GetContentRegionAvail();
+        var columns = area.X >= (ListWidth(3) + ColumnGap + DetailMinimum) * s ? 3
+            : area.X >= (ListWidth(2) + ColumnGap + DetailMinimum) * s ? 2 : 0;
+        if (columns > 0)
         {
-            var width = ImGui.GetContentRegionAvail().X;
-            if (width >= 680 * scale)
+            DrawCatalogue(settings, account, text, columns, area.Y);
+            ImGui.SameLine(0, ColumnGap * s);
+        }
+        else DrawPicker(settings, account, text);
+        return DrawDetail(settings, account, text, refresh, compact: columns == 0);
+    }
+
+    private static float ListWidth(int columns) => columns * TileWidth + (columns - 1) * TileGap + Gutter;
+
+    // DactUi.PageHeader's layout, with the title and both halves of the description as separate
+    // click targets: each hides one of the discoverable palettes.
+    private void DrawHeader(UiText text, Action discoverPalette, Action discoverGlass, Action discoverObsidian)
+    {
+        var s = DactUi.S;
+        var start = ImGui.GetCursorPos();
+        var textWidth = ImGui.GetContentRegionAvail().X;
+        var title = text.Get("外观与皮肤", "Appearance & skins");
+        using (DactFonts.Push(DactFonts.Title)) title = DactUi.Fit(title, textWidth);
+        var breadcrumb = text.Get("设置 / 外观与皮肤", "Settings / Appearance & skins");
+        var hint = text.Get("点击卡片预览，应用后自动保存。", "Select a card to preview. Applying saves your choice.");
+        using (DactUi.Gap(2))
+        {
+            if (TextTarget(title, DactTheme.Palette.Text, DactFonts.Title, 24 * s)) discoverPalette();
+            if (TextTarget(breadcrumb, DactUi.HintColor, DactFonts.Small, 16 * s)) discoverGlass();
+            const string separator = " · ";
+            if (DactUi.TextWidth(breadcrumb + separator + hint, DactFonts.Small) <= textWidth)
             {
-                if (ImGui.BeginChild("skin-catalogue", new Vector2(width * .45f, -1), false)) DrawCatalogue(settings, account, text, scale);
-                ImGui.EndChild();
-                // The catalogue's scrollbar sits in the middle of a wider gutter, so 皮肤收藏 and the
-                // previewed skin's name read as two columns instead of one crowded run (user report).
-                ImGui.SameLine(0, 22 * scale);
-                if (ImGui.BeginChild("skin-detail", new Vector2(-1, -1), false)) DrawDetail(settings, account, text, refresh, scale);
-                ImGui.EndChild();
+                ImGui.SameLine(0, 0);
+                if (TextTarget(separator + hint, DactUi.HintColor, DactFonts.Small, 16 * s)) discoverObsidian();
             }
             else
             {
-                // A compact picker keeps every skin reachable without scrolling
-                // past a large preview on a narrow window with enlarged text.
-                ImGui.SetNextItemWidth(-1);
-                var preview = SkinCatalog.All.First(skin => skin.Id == PreviewSkinId);
-                if (DactTheme.BeginCombo("##compact-skin-picker", Name(preview, settings, text)))
-                {
-                    foreach (var skin in SkinCatalog.All)
-                    {
-                        var label = Name(skin, settings, text) +
-                            (Available(skin, settings, account) ? "" : text.Get(" · 未解锁", " · Locked")) + "##" + skin.Id;
-                        if (ImGui.Selectable(label, skin.Id == PreviewSkinId)) PreviewSkinId = skin.Id;
-                    }
-                    ImGui.EndCombo();
-                }
-                DrawDetail(settings, account, text, refresh, scale, compact: true);
+                IReadOnlyList<string> lines;
+                using (DactFonts.Push(DactFonts.Small)) lines = DactUi.WrapLines(hint, textWidth);
+                using (DactUi.Gap(0))
+                    foreach (var line in lines)
+                        if (TextTarget(line, DactUi.HintColor, DactFonts.Small, 16 * s)) discoverObsidian();
             }
         }
+        var bottom = ImGui.GetItemRectMax().Y - ImGui.GetWindowPos().Y + ImGui.GetScrollY();
+        ImGui.SetCursorPos(new Vector2(start.X, bottom + 14 * s));
+    }
+
+    private static bool TextTarget(string value, Vector4 color, int size, float height)
+    {
+        var min = ImGui.GetCursorScreenPos();
+        ImGui.Dummy(new Vector2(DactUi.TextWidth(value, size), height));
+        DactUi.DrawText(ImGui.GetWindowDrawList(), min, height, value, color, size);
+        return ImGui.IsItemClicked();
+    }
+
+    private void DrawCatalogue(UiSkinSettings settings, CloudClientSnapshot account, UiText text, int columns, float height)
+    {
+        var s = DactUi.S;
+        ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, 5 * s);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
+        if (ImGui.BeginChild("skin-catalogue", new Vector2(ListWidth(columns) * s, height), false))
+        {
+            if (DactTheme.Palette.Knit) KnitSkin.DrawScrollbar();
+            var active = ActiveSkin(settings, account);
+            var origin = ImGui.GetCursorPos();
+            var tile = new Vector2(TileWidth * s, TileHeight * s);
+            var y = origin.Y;
+            foreach (var (label, skins) in Groups(settings, text))
+            {
+                if (y > origin.Y) y += ColumnGap * s;
+                ImGui.SetCursorPos(new Vector2(origin.X, y));
+                TextTarget(label, DactTheme.Palette.Muted, DactFonts.Small, 16 * s);
+                y += (16 + TileGap) * s;
+                for (var i = 0; i < skins.Length; i++)
+                {
+                    ImGui.SetCursorPos(new Vector2(origin.X + i % columns * (TileWidth + TileGap) * s, y + i / columns * (TileHeight + TileGap) * s));
+                    DrawTile(skins[i], settings, account, text, tile, active);
+                }
+                var rows = (skins.Length + columns - 1) / columns;
+                y += (rows * (TileHeight + TileGap) - TileGap) * s;
+            }
+            revealPreview = false;
+        }
         ImGui.EndChild();
-
-        ImGui.SetCursorScreenPos(new Vector2(pageStart.X, footerY));
-        ImGui.Separator();
-        var selected = SkinCatalog.All.First(skin => skin.Id == PreviewSkinId);
-        var active = ActiveSkin(settings, account);
-        var available = Available(selected, settings, account);
-        ImGui.TextDisabled(!Discovered(selected, settings)
-            ? text.Get("继续探索客户端，揭晓这款配色。", "Explore the client to reveal this palette.")
-            : !available
-            ? text.Get("此皮肤尚未解锁，可以预览。", "Locked skins can be previewed.")
-            : active == PreviewSkinId ? text.Get("当前外观已保存。", "Your current look is saved.")
-            : text.Get("当前仅预览；点击应用后保存。", "Preview only. Apply to save."));
-        if (DactTheme.Button(text.Get("返回设置", "Back to settings"), new Vector2(150 * scale, 0))) Close();
-        ImGui.SameLine();
-        ImGui.BeginDisabled(!available || active == PreviewSkinId);
-        var changed = false;
-        if (DactTheme.Button(active == PreviewSkinId ? text.Get("正在使用", "In use") : text.Get("应用皮肤", "Apply skin"), new Vector2(150 * scale, 0)))
-        {
-            settings.SelectedSkin = PreviewSkinId;
-            changed = true;
-        }
-        ImGui.EndDisabled();
-        return changed;
+        ImGui.PopStyleColor();
+        ImGui.PopStyleVar();
     }
 
-    private void DrawCatalogue(UiSkinSettings settings, CloudClientSnapshot account, UiText text, float scale)
+    // Padding 6, thumbnail, name (16) and status (14) with 3 px between them.
+    private const float TilePadding = 6, ThumbnailWidth = TileWidth - TilePadding * 2,
+        TileHeight = TilePadding * 2 + ThumbnailWidth / SkinThumbnail.Aspect + 3 + 16 + 3 + 14;
+
+    // 节日限定 appears with the first gift; without one there is nothing to see or to wait for.
+    internal static IEnumerable<(string Label, SkinDefinition[] Skins)> Groups(UiSkinSettings settings, UiText text) =>
+        new (string Label, SkinDefinition[] Skins)[]
     {
-        ImGui.TextDisabled(text.Get("皮肤收藏", "Your collection"));
-        var active = ActiveSkin(settings, account);
-        foreach (var skin in SkinCatalog.All)
-        {
-            ImGui.PushID(skin.Id);
-            var min = ImGui.GetCursorScreenPos();
-            var size = new Vector2(ImGui.GetContentRegionAvail().X - 12 * scale, 108 * scale);
-            if (ImGui.InvisibleButton("skin-card", size)) PreviewSkinId = skin.Id;
-            var draw = ImGui.GetWindowDrawList();
-            var selected = PreviewSkinId == skin.Id;
-            draw.AddRectFilled(min, min + size, ImGui.GetColorU32(selected || ImGui.IsItemHovered() ? DactTheme.Palette.Hover : DactTheme.Palette.Raised), 8 * scale);
-            draw.AddRect(min, min + size, ImGui.GetColorU32(selected || ImGui.IsItemFocused() ? DactTheme.Palette.Accent : DactTheme.Palette.Border), 8 * scale);
-            var thumbnail = new Vector2(Math.Min(140 * scale, size.X * .38f), 82 * scale);
-            DrawPreview(Discovered(skin, settings) ? skin.Id : null, min + new Vector2(10, 13) * scale, thumbnail, text, true);
-            var labelX = thumbnail.X + 22 * scale;
-            var labelMin = min + new Vector2(labelX, 14 * scale);
-            var labelWidth = Math.Max(1, size.X - labelX - 8 * scale);
-            draw.AddText(ImGui.GetFont(), ImGui.GetFontSize(), labelMin, ImGui.GetColorU32(DactTheme.Palette.Text), Name(skin, settings, text), labelWidth);
-            var status = active == skin.Id ? text.Get("● 正在使用", "● In use")
-                : Available(skin, settings, account) ? text.Get("已解锁", "Unlocked")
-                : skin.Ultimate ? text.Get("通关任意绝境战解锁", "Clear any ultimate to unlock")
-                : skin.EasterEgg ? text.Get("等待发现", "Undiscovered") : text.Format($"赞助 {skin.SponsorTier} 级解锁", $"Sponsor tier {skin.SponsorTier}");
-            draw.AddText(ImGui.GetFont(), ImGui.GetFontSize() * .85f, min + new Vector2(labelX, 65 * scale),
-                ImGui.GetColorU32(active == skin.Id ? DactTheme.Palette.Accent : DactTheme.Palette.Muted), status, labelWidth);
-            ImGui.PopID();
-        }
+        (text.Get("基础", "Basics"), SkinCatalog.All.Where(skin => !skin.EasterEgg && !skin.Ultimate && !skin.Seasonal).ToArray()),
+        (text.Get("节日限定", "Seasonal"), SkinCatalog.All.Where(skin => skin.Seasonal && SkinCatalog.IsListed(skin, settings)).ToArray()),
+        (text.Get("探索配色", "Discoveries"), SkinCatalog.All.Where(skin => skin.EasterEgg).ToArray()),
+        (text.Get("绝境战", "Ultimates"), SkinCatalog.All.Where(skin => skin.Ultimate).ToArray()),
+    }.Where(group => group.Skins.Length > 0);
+
+    private void DrawTile(SkinDefinition skin, UiSkinSettings settings, CloudClientSnapshot account, UiText text, Vector2 size, string active)
+    {
+        var s = DactUi.S;
+        ImGui.PushID(skin.Id);
+        if (ImGui.InvisibleButton("skin-card", size)) PreviewSkinId = skin.Id;
+        var id = ImGuiP.GetItemID();
+        ImGui.PopID();
+        var selected = PreviewSkinId == skin.Id;
+        // Opening on a skin further down the list shows its card, not just its preview.
+        if (selected && revealPreview) ImGui.SetScrollHereY();
+        if (!ImGui.IsItemVisible()) return;
+        var min = ImGui.GetItemRectMin();
+        var hovered = ImGui.IsItemHovered();
+        var palette = DactTheme.Palette;
+        var draw = ImGui.GetWindowDrawList();
+        var fill = DactMotion.Color(id, selected || hovered ? palette.Hover : palette.Raised, DactMotion.Fast);
+        if (palette.Knit) KnitSkin.DrawPatchShadow(draw, min, min + size, s);
+        draw.AddRectFilled(min, min + size, DactUi.U32(fill), 8 * s);
+        // Drawn inside the tile, so the list's edge never cuts the outline of the outer cards.
+        if (palette.Knit) KnitSkin.DrawStitches(draw, min, min + size, s, selected);
+        else draw.AddRect(min + new Vector2(.5f), min + size - new Vector2(.5f), DactUi.U32(selected ? palette.Accent : DactUi.CardBorder), 8 * s,
+            ImDrawFlags.None, Math.Max(1, s) * (selected ? 1.5f : 1));
+        DactUi.FocusRing(min + new Vector2(2 * s), min + size - new Vector2(2 * s), 6);
+
+        var at = min + new Vector2(TilePadding * s);
+        var thumbnail = new Vector2(ThumbnailWidth, ThumbnailWidth / SkinThumbnail.Aspect) * s;
+        SkinThumbnail.Draw(draw, Discovered(skin, settings) ? skin.Id : null, at, thumbnail);
+        var name = Name(skin, settings, text);
+        var status = active == skin.Id ? text.Get("● 正在使用", "● In use")
+            : Available(skin, settings, account) ? text.Get("已解锁", "Unlocked")
+            : skin.Ultimate ? text.Get("通关任意绝境战解锁", "Clear any ultimate to unlock")
+            : skin.EasterEgg ? text.Get("等待发现", "Undiscovered") : text.Format($"赞助 {skin.SponsorTier} 级解锁", $"Sponsor tier {skin.SponsorTier}");
+        string shownName, shownStatus;
+        using (DactFonts.Push(DactFonts.Small)) shownName = DactUi.Fit(name, thumbnail.X);
+        using (DactFonts.Push(DactFonts.Tiny)) shownStatus = DactUi.Fit(status, thumbnail.X);
+        at.Y += thumbnail.Y + 3 * s;
+        DactUi.DrawText(draw, at, 16 * s, shownName, palette.Text, DactFonts.Small);
+        DactUi.DrawText(draw, at + new Vector2(0, 19 * s), 14 * s, shownStatus, active == skin.Id ? palette.Accent : palette.Muted, DactFonts.Tiny);
+        if (hovered && (shownName != name || shownStatus != status)) DactUi.Tooltip(name + "\n" + status);
     }
 
-    private void DrawDetail(UiSkinSettings settings, CloudClientSnapshot account, UiText text, Action refresh, float scale, bool compact = false)
+    // Narrow windows and large fonts have no room for the cards beside a preview.
+    private void DrawPicker(UiSkinSettings settings, CloudClientSnapshot account, UiText text)
     {
+        var top = ImGui.GetCursorPosY();
+        var skins = SkinCatalog.All.Where(skin => SkinCatalog.IsListed(skin, settings)).ToArray();
+        var labels = skins.Select(skin => Name(skin, settings, text) +
+            (Available(skin, settings, account) ? "" : text.Get(" · 未解锁", " · Locked"))).ToArray();
+        var index = skins.TakeWhile(skin => skin.Id != PreviewSkinId).Count();
+        if (DactUi.Select("compact-skin-picker", labels, ref index)) PreviewSkinId = skins[index].Id;
+        ImGui.SetCursorPosY(top + 40 * DactUi.S);
+    }
+
+    private bool DrawDetail(UiSkinSettings settings, CloudClientSnapshot account, UiText text, Action refresh, bool compact)
+    {
+        var s = DactUi.S;
         var skin = SkinCatalog.All.First(item => item.Id == PreviewSkinId);
-        if (!compact) DactTheme.TextColored(DactTheme.Palette.Gold, Name(skin, settings, text));
-        var size = new Vector2(ImGui.GetContentRegionAvail().X, Math.Min((compact ? 100 : 235) * scale, ImGui.GetContentRegionAvail().X * .6f));
-        DrawPreview(Discovered(skin, settings) ? skin.Id : null, ImGui.GetCursorScreenPos(), size, text, false);
+        var active = ActiveSkin(settings, account) == skin.Id;
+        var available = Available(skin, settings, account);
+        var discovered = Discovered(skin, settings);
+        var applied = false;
+        var padding = compact ? 10 : 14;
+        if (DactUi.BeginPanel("skin-detail", new Vector2(ImGui.GetContentRegionAvail().X, ImGui.GetContentRegionAvail().Y), padding, compact ? 8 : 12,
+                ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        {
+            var gap = ImGui.GetStyle().ItemSpacing.Y;
+            var left = ImGui.GetCursorPosX();
+            var inner = ImGui.GetContentRegionAvail();
+            var bottom = ImGui.GetCursorPosY() + inner.Y;
+            // The picker above already names the skin in a narrow window.
+            if (!compact)
+                DactUi.CardTitleRow(Name(skin, settings, text), () => DactUi.Pill(
+                    active ? text.Get("正在使用", "In use") : available ? text.Get("已解锁", "Unlocked")
+                        : discovered ? text.Get("未解锁", "Not unlocked") : text.Get("等待发现", "Undiscovered"),
+                    available ? PillTone.Ok : PillTone.Off));
+
+            var footer = !discovered ? text.Get("继续探索客户端，揭晓这款配色。", "Explore the client to reveal this palette.")
+                : !available ? text.Get("此皮肤尚未解锁，可以预览。", "Locked skins can be previewed.")
+                : active ? text.Get("当前外观已保存。", "Your current look is saved.")
+                : text.Get("当前仅预览；点击应用后保存。", "Preview only. Apply to save.");
+            var apply = text.Get("应用皮肤", "Apply skin");
+            var inUse = text.Get("正在使用", "In use");
+            // One width for both captions, so the button does not jump while browsing.
+            var applyWidth = Math.Max(DactUi.ButtonWidth(apply, ButtonKind.Primary), DactUi.ButtonWidth(inUse, ButtonKind.Primary));
+            // 返回 and 应用 sit side by side: users look for both in the same place. The gap stays
+            // constant and 返回 is the one shortened when a long translation leaves no room.
+            var back = text.Get("返回设置", "Back to settings");
+            var backWidth = Math.Min(DactUi.ButtonWidth(back), inner.X - applyWidth - 8 * s);
+            back = DactUi.Fit(back, backWidth - 28 * s);
+            var actionsWidth = backWidth + 8 * s + applyWidth;
+            // Too little room beside the buttons would break the hint into a column of single words.
+            var hintAbove = inner.X - actionsWidth - 12 * s < 130 * s;
+            var footerWidth = hintAbove ? inner.X : inner.X - actionsWidth - 12 * s;
+            int footerLines;
+            using (DactFonts.Push(DactFonts.Small)) footerLines = DactUi.WrapLines(footer, footerWidth).Count;
+            var footerText = footerLines * 16 * s;
+            var footerHeight = hintAbove ? footerText + 6 * s + 30 * s : Math.Max(30 * s, footerText);
+            var footerTop = bottom - footerHeight - gap - Math.Max(1, s);
+
+            // Its scrollbar appears in the card's padding, so it never changes the text's width.
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
+            ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, 5 * s);
+            if (ImGui.BeginChild("skin-detail-body", new Vector2(inner.X + (padding - 4) * s, Math.Max(1, footerTop - gap - ImGui.GetCursorPosY())), false))
+                DrawDescription(skin, settings, account, text, refresh, inner.X, compact);
+            ImGui.EndChild();
+            ImGui.PopStyleVar();
+            ImGui.PopStyleColor();
+
+            ImGui.SetCursorPos(new Vector2(left, footerTop));
+            DactUi.Divider();
+            var row = bottom - footerHeight;
+            ImGui.SetCursorPos(new Vector2(left, hintAbove ? row : row + (footerHeight - footerText) * .5f));
+            DactUi.Wrapped(footer, DactUi.HintColor, DactFonts.Small, footerWidth);
+            var buttons = hintAbove ? bottom - 30 * s : row + (footerHeight - 30 * s) * .5f;
+            ImGui.SetCursorPos(new Vector2(left + inner.X - actionsWidth, buttons));
+            if (DactUi.Button(back + "##skin-back", width: backWidth)) Close();
+            ImGui.SetCursorPos(new Vector2(left + inner.X - applyWidth, buttons));
+            if (DactUi.Button((active ? inUse : apply) + "##skin-apply", ButtonKind.Primary, width: applyWidth, disabled: !available || active))
+            {
+                settings.SelectedSkin = skin.Id;
+                applied = true;
+            }
+        }
+        DactUi.EndPanel();
+        // Nameplate skins mark a titled card on its left rim, as DactUi.EndCard does.
+        if (!compact && DactTheme.Palette.Ultimate is { } plate)
+            UltimateSkins.DrawCardMark(ImGui.GetWindowDrawList(), ImGui.GetItemRectMin() + new Vector2(0, (padding + 11) * s), s, plate);
+        return applied;
+    }
+
+    private static void DrawDescription(SkinDefinition skin, UiSkinSettings settings, CloudClientSnapshot account, UiText text, Action refresh,
+        float width, bool compact)
+    {
+        var s = DactUi.S;
+        // Beside the text in a narrow window; otherwise above it, leaving a low window room for the text.
+        var preview = compact ? 150 * s
+            : Math.Min(Math.Min(width, 520 * s), Math.Max(110 * s, ImGui.GetWindowHeight() * .62f) * SkinThumbnail.Aspect);
+        var size = new Vector2(preview, preview / SkinThumbnail.Aspect);
+        SkinThumbnail.Draw(ImGui.GetWindowDrawList(), Discovered(skin, settings) ? skin.Id : null, ImGui.GetCursorScreenPos(), size);
         ImGui.Dummy(size);
-        ImGui.Spacing();
-        ImGui.TextWrapped(Discovered(skin, settings) && skin.Id == SkinCatalog.RainyWindow
-            ? text.Get("灰蓝雨窗，朦胧景色映在水珠里，偶有雨滴沿着玻璃滑落。", "A blue-gray window with a misty view, refracting droplets and slow trails down the glass.")
-            : Discovered(skin, settings) && skin.Id == SkinCatalog.LiquidGlass
-            ? text.Get("偏白的半透玻璃与墨色文字，圆润边缘折射流光。", "Milky translucent glass, dark lettering and luminous refractive edges.")
-            : Discovered(skin, settings) && skin.Id == SkinCatalog.Obsidian
-            ? text.Get("纯黑底色与灰白细节，让内容安静而清晰。", "Pure black surfaces with quiet, clear grayscale details.")
-            : skin.Ultimate
-            ? text.Get("取自这一绝境战的冒险者铭牌：配色、徽记与按钮，控制中心背后显示铭牌背景。",
-                "Drawn from this ultimate's adventurer plate: colors, emblem and buttons, with the plate's backdrop behind the Control Center.")
-            : skin.SponsorTier > 0
-            ? text.Get("浅色面板，沿用游戏原版标签、按钮和图标。", "Light panels with original game tabs, buttons and icons.")
-            : skin.EasterEgg ? Discovered(skin, settings)
-                ? text.Get("探索所得的配色，保留熟悉的 DACT 布局。", "A discovered palette for the familiar DACT layout.")
-                : text.Get("继续探索客户端，发现属于你的隐藏配色。", "Keep exploring the client to discover this hidden palette.")
-            : text.Get("熟悉的深色界面，所有用户均可使用。", "The familiar dark interface, available to everyone."));
+        if (compact)
+        {
+            ImGui.SameLine(0, 12 * s);
+            width -= preview + 12 * s;
+        }
+        ImGui.BeginGroup();
+        void Hint(string value) => DactUi.Wrapped(value, DactUi.HintColor, DactFonts.Small, width);
+        void Unlock(bool unlocked, string value) => DactUi.Wrapped(value, unlocked ? DactTheme.Palette.Accent : DactTheme.Palette.Text, DactFonts.Small, width);
+        Hint(Describe(skin, Discovered(skin, settings), text));
+        var available = Available(skin, settings, account);
         if (skin.SponsorTier > 0)
         {
-            ImGui.TextWrapped(Available(skin, settings, account)
+            Unlock(available, available
                 ? text.Get("当前账号已永久解锁。", "Permanently unlocked for this account.")
                 : text.Format($"需要赞助 {skin.SponsorTier} 级。赞助后联系管理员核对账号并开通等级。", $"Requires sponsor tier {skin.SponsorTier}. Contact the administrator after sponsoring to activate your account benefit."));
-            ImGui.BeginDisabled(account.IsBusy || !SignedIn(account));
-            if (DactTheme.SmallButton(text.Get("刷新权益", "Refresh benefits"))) refresh();
-            ImGui.EndDisabled();
+            if (DactUi.Button(text.Get("刷新权益", "Refresh benefits") + "##skin-refresh", icon: "refresh", disabled: account.IsBusy || !SignedIn(account))) refresh();
         }
+        if (skin.Seasonal) Unlock(true, text.Get("星芒节限定外观，已永久解锁。", "A Starlight Celebration gift, yours to keep."));
         if (skin.Ultimate)
         {
-            ImGui.TextWrapped(Available(skin, settings, account)
+            Unlock(available, available
                 ? text.Get("当前账号已永久解锁。", "Permanently unlocked for this account.")
                 : text.Get("登录已通关任意绝境战的角色，即可为当前账号永久解锁全部六款。", "Log in with a character who has cleared any ultimate to permanently unlock all six for this account."));
             if (account.UltimateSkinSyncPending)
-                ImGui.TextWrapped(text.Get("已在本机解锁，正在同步到账号；完成后其他设备也可使用。", "Unlocked on this device. Syncing to your account for use on other devices."));
+                Hint(text.Get("已在本机解锁，正在同步到账号；完成后其他设备也可使用。", "Unlocked on this device. Syncing to your account for use on other devices."));
             if (account.SkinSyncError is not null)
-                ImGui.TextWrapped(text.Get("解锁记录暂未完成同步，将自动重试。", "The unlock has not finished syncing. It will retry automatically."));
+                Hint(text.Get("解锁记录暂未完成同步，将自动重试。", "The unlock has not finished syncing. It will retry automatically."));
         }
         if (ActiveSkin(settings, account) != settings.SelectedSkin)
-            ImGui.TextWrapped(text.Get("原选皮肤暂未获当前账号授权，现使用默认外观。", "Your saved skin is unavailable to this account; the default is active."));
+            Hint(text.Get("原选皮肤暂未获当前账号授权，现使用默认外观。", "Your saved skin is unavailable to this account; the default is active."));
+        ImGui.EndGroup();
     }
 
-    private static void DrawPreview(string? skinId, Vector2 min, Vector2 size, UiText text, bool miniature)
+    private static string Describe(SkinDefinition skin, bool discovered, UiText text) => skin switch
     {
-        var draw = ImGui.GetWindowDrawList();
-        var palette = skinId is null ? DactTheme.Palette : DactTheme.For(skinId);
-        var max = min + size;
-        draw.PushClipRect(min, max, true);
-        if (skinId is null)
-        {
-            // A mystery illustration reveals no undiscovered palette or title.
-            var center = min + size * .5f;
-            draw.AddRectFilled(min, max, ImGui.GetColorU32(palette.Raised), 7);
-            draw.AddCircle(center, size.Y * .29f, ImGui.GetColorU32(palette.Border), 32, 1.5f);
-            draw.AddCircle(center, size.Y * .37f, ImGui.GetColorU32(palette.Border with { W = .45f }), 32);
-            var fontSize = size.Y * .43f;
-            draw.AddText(ImGui.GetFont(), fontSize, center - new Vector2(fontSize * .25f, fontSize * .58f), ImGui.GetColorU32(palette.Accent), "?");
-            draw.PopClipRect();
-            return;
-        }
-
-        var unit = size.Y / 190f;
-        var game = palette.Light ? DactTheme.GameAssets : null;
-        if (palette.Rain) RainWindowRenderer.Draw(draw, min, max, unit, ImGui.GetTime());
-        else if (palette.Glass) DactTheme.DrawGlassSurface(draw, min, max, 10 * unit, palette.Surface);
-        else if (game?.Window(min, max, unit) != true)
-        {
-            draw.AddRectFilled(min, max, ImGui.GetColorU32(palette.Surface), 7 * unit);
-            draw.AddRect(min, max, ImGui.GetColorU32(palette.Border), 7 * unit);
-        }
-        var pad = 12 * unit;
-        var font = ImGui.GetFont();
-        var fontSizeNormal = Math.Clamp(14 * unit, 8, ImGui.GetFontSize());
-        var titleY = min.Y + 9 * unit;
-        if (palette.Ultimate is { } ultimate) UltimateSkins.DrawEmblem(draw, new Vector2(min.X + pad + 5 * unit, titleY + 7 * unit), 15 * unit, ultimate);
-        else draw.AddCircleFilled(new Vector2(min.X + pad + 5 * unit, titleY + 7 * unit), 5 * unit, ImGui.GetColorU32(palette.Accent));
-        draw.AddText(font, fontSizeNormal, new Vector2(min.X + pad + 16 * unit, titleY), ImGui.GetColorU32(palette.Text), "DACT");
-        var closeMin = new Vector2(max.X - 28 * unit, min.Y + 6 * unit);
-        if (game?.Icon(GameSkinIcon.Close, closeMin, 20 * unit) != true)
-        {
-            draw.AddLine(closeMin + new Vector2(6, 6) * unit, closeMin + new Vector2(14, 14) * unit, ImGui.GetColorU32(palette.Muted), unit);
-            draw.AddLine(closeMin + new Vector2(14, 6) * unit, closeMin + new Vector2(6, 14) * unit, ImGui.GetColorU32(palette.Muted), unit);
-        }
-        var tabY = min.Y + 35 * unit;
-        var tabWidth = (size.X - pad * 2) / 3;
-        var labels = new[] { text.Get("概览", "Overview"), text.Get("统计", "Meter"), text.Get("设置", "Settings") };
-        for (var i = 0; i < 3; i++)
-        {
-            var tabMin = new Vector2(min.X + pad + i * tabWidth, tabY);
-            var tabMax = tabMin + new Vector2(tabWidth - 3 * unit, 23 * unit);
-            var textured = game?.Tab(tabMin, tabMax, i == 0, false) == true;
-            if (palette.Glass) DactTheme.DrawGlassSurface(draw, tabMin, tabMax, 12 * unit, i == 0 ? palette.Hover : palette.Raised);
-            else if (!textured) draw.AddRectFilled(tabMin, tabMax, ImGui.GetColorU32(i == 0 ? palette.Hover : palette.Raised), 3 * unit);
-            if (!miniature) CenterPreviewText(labels[i], tabMin, tabMax, fontSizeNormal * .9f, textured ? Vector4.One : palette.Text);
-        }
-        var rowMin = new Vector2(min.X + pad, min.Y + 70 * unit);
-        draw.AddRectFilled(rowMin, new Vector2(max.X - pad, min.Y + 132 * unit), ImGui.GetColorU32(palette.Raised), 5 * unit);
-        for (var i = 0; i < 3; i++)
-        {
-            var p = rowMin + new Vector2(10, 10 + i * 17) * unit;
-            draw.AddCircleFilled(p + new Vector2(3 * unit), 3 * unit, ImGui.GetColorU32(i == 0 ? palette.Accent : palette.Muted));
-            draw.AddRectFilled(p + new Vector2(14, 0) * unit, p + new Vector2((size.X / unit - 65) * (i == 0 ? .78f : .53f), 5) * unit,
-                ImGui.GetColorU32(i == 0 ? palette.Accent : palette.Muted with { W = .55f }), 2 * unit);
-        }
-        var buttonMin = new Vector2(min.X + pad, min.Y + 150 * unit);
-        var buttonMax = buttonMin + new Vector2(Math.Min(size.X - pad * 2, 110 * unit), 28 * unit);
-        var gameButton = game?.Button(buttonMin, buttonMax, false, false) == true;
-        if (palette.Glass) DactTheme.DrawGlassSurface(draw, buttonMin, buttonMax, 14 * unit, palette.Hover);
-        else if (!gameButton) draw.AddRectFilled(buttonMin, buttonMax, ImGui.GetColorU32(palette.Hover), 5 * unit);
-        if (!miniature) CenterPreviewText(text.Get("按钮效果", "Button style"), buttonMin, buttonMax - new Vector2(0, gameButton ? 4 * unit : 0), fontSizeNormal * .9f, gameButton ? Vector4.One : palette.Text);
-        draw.PopClipRect();
-    }
-
-    private static void CenterPreviewText(string label, Vector2 min, Vector2 max, float fontSize, Vector4 color)
-    {
-        var labelSize = ImGui.CalcTextSize(label) * fontSize / ImGui.GetFontSize();
-        ImGui.GetWindowDrawList().AddText(ImGui.GetFont(), fontSize, (min + max - labelSize) * .5f, ImGui.GetColorU32(color), label);
-    }
+        _ when !discovered => text.Get("继续探索客户端，发现属于你的隐藏配色。", "Keep exploring the client to discover this hidden palette."),
+        { Id: SkinCatalog.RainyWindow } => text.Get("灰蓝雨窗，朦胧景色映在水珠里，偶有雨滴沿着玻璃滑落。", "A blue-gray window with a misty view, refracting droplets and slow trails down the glass."),
+        { Id: SkinCatalog.LiquidGlass } => text.Get("偏白的半透玻璃与墨色文字，圆润边缘折射流光。", "Milky translucent glass, dark lettering and luminous refractive edges."),
+        { Id: SkinCatalog.Obsidian } => text.Get("纯黑底色与灰白细节，让内容安静而清晰。", "Pure black surfaces with quiet, clear grayscale details."),
+        { Id: SkinCatalog.StarlightKnit } => text.Get("一件还挂在棒针上的毛衣。侧栏一针一针织满，窗外垂着线团，雪慢慢往下落。灯串亮着，解析器就在运行。",
+            "A sweater still on its needle. The sidebar knits itself stitch by stitch, a ball of yarn hangs outside and snow drifts down. While the lights glow, the parser is running."),
+        { Ultimate: true } => text.Get("取自这一绝境战的冒险者铭牌：配色、徽记与按钮，控制中心背后显示铭牌背景。",
+            "Drawn from this ultimate's adventurer plate: colors, emblem and buttons, with the plate's backdrop behind the Control Center."),
+        { SponsorTier: > 0 } => text.Get("浅色面板，沿用游戏原版标签、按钮和图标。", "Light panels with original game tabs, buttons and icons."),
+        { EasterEgg: true } => text.Get("探索所得的配色，保留熟悉的 DACT 布局。", "A discovered palette for the familiar DACT layout."),
+        _ => text.Get("熟悉的深色界面，所有用户均可使用。", "The familiar dark interface, available to everyone."),
+    };
 }

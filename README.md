@@ -209,19 +209,14 @@ dotnet restore DalamudActCompat.slnx
 dotnet build DalamudActCompat.slnx -c Release
 ```
 
-GitHub Actions 会在 Windows runner 上构建完整 solution，并执行 Package、Host 和 Legacy Resource smoke tests。正式发布还会在装有 XIVLauncher/Dalamud 开发文件的 Windows 环境中同步固定依赖、重新打包并校验发布物。
+本仓库每个发布版更新一次，内容是该版本的完整源码、编译脚本和打包脚本；开发和测试在别处进行。`tools/collect-release.ps1` 会把编译结果打包成发布用的压缩包；打包自己编译的版本时加 `-AllowUnsigned`，这样的版本不能使用账号功能。
 
-发布和实现细节：
-
-- [自定义仓库发布流程](docs/CUSTOM_REPOSITORY.md)
-- [Windows 自定义仓库测试](docs/WINDOWS_CUSTOM_REPO_TEST.md)
-- [ACT Host 隔离设计](docs/act-host-isolation.md)
-- [兼容层调查记录](docs/act-compat-phase2-investigation.md)
 - [账号程序与通信方式](docs/account-program.md)
 - [第三方许可证与告知](THIRD_PARTY_NOTICES.md)
+- [名称和图标](TRADEMARKS.md)
 
 ## 许可证
 
 Copyright (C) 2026 DalamudActCompat contributors.
 
-Dalamud ACT Compat 以 [GPL-3.0](LICENSE.md) 发布。登录、好友聊天和云备份由独立程序 `DactAccount.exe` 完成，它不开源，也不在 GPL-3.0 范围内，见[说明](docs/account-program.md)和它的[许可证](vendor/DactAccount/LICENSE.txt)。随包第三方组件分别遵循各自许可证；详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和发布包内的 `LICENSES/` 目录。
+Dalamud ACT Compat 以 [GPL-3.0](LICENSE.md) 发布。登录、好友聊天和云备份由独立程序 `DactAccount.exe` 完成，它不开源，也不在 GPL-3.0 范围内，见[说明](docs/account-program.md)和它的[许可证](vendor/DactAccount/LICENSE.txt)。许可证不授予 DACT 名称和图标的商标权利，修改版要和官方版本明显区分开，见[说明](TRADEMARKS.md)。随包第三方组件分别遵循各自许可证；详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和发布包内的 `LICENSES/` 目录。

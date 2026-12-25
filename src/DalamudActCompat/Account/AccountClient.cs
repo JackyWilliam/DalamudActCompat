@@ -5,7 +5,9 @@ using DalamudActCompat.Infrastructure.Logging;
 namespace DalamudActCompat.Account;
 
 // 服务器后台要显示的插件版本和区服。区服要等游戏加载完才能识别，所以每次发送前都重新取一次。
-internal sealed record AccountHello(string PluginVersion, string? GameRegion, string ConfigDirectory, string RollbackDirectory)
+// PluginFile 和 PluginSignature 用来证明这是官方发布的插件，发布版账号程序只接受签过名的。
+internal sealed record AccountHello(string PluginVersion, string? GameRegion, string ConfigDirectory, string RollbackDirectory,
+    string? PluginFile = null, string? PluginSignature = null)
 {
     public AccountRequest ToRequest() => new()
     {
@@ -15,6 +17,8 @@ internal sealed record AccountHello(string PluginVersion, string? GameRegion, st
         GameRegion = GameRegion,
         ConfigDirectory = ConfigDirectory,
         RollbackDirectory = RollbackDirectory,
+        PluginFile = PluginFile,
+        PluginSignature = PluginSignature,
     };
 
     public static string CurrentPluginVersion => Assembly.GetExecutingAssembly().GetName().Version?.ToString(4) ?? "0.0.0.0";
@@ -35,7 +39,9 @@ internal sealed class AccountClient : IDisposable
     private const int MaximumUnreadyStarts = 4;
     private const string BlockedMessage = "账号程序多次启动失败，可能被杀毒软件拦截。请把 DACT 加入信任区，然后点“重试”。";
 
-    private readonly Func<string> prepareExecutable;
+    private const string UnofficialMessage = "这个 DACT 不是官方发布的版本，不能使用账号功能。请从官方插件库重新安装 DACT。";
+
+    private readonly Func<FileStream> prepareExecutable;
     private readonly Func<AccountHello> describe;
     private readonly PluginLogger? logger;
     private readonly string? loopbackSite;
@@ -59,8 +65,8 @@ internal sealed class AccountClient : IDisposable
     private int stopping;
     private int unreadyStarts;
 
-    // prepareExecutable 返回校验过的程序路径，或抛出 AccountProgramException。loopbackSite 只供测试。
-    public AccountClient(Func<string> prepareExecutable, Func<AccountHello> describe, PluginLogger? logger = null,
+    // prepareExecutable 返回校验过的程序，或抛出 AccountProgramException。loopbackSite 只供测试。
+    public AccountClient(Func<FileStream> prepareExecutable, Func<AccountHello> describe, PluginLogger? logger = null,
         string? loopbackSite = null, TimeSpan? watchIdleLimit = null, AccountGate? gate = null)
     {
         this.prepareExecutable = prepareExecutable;
@@ -218,6 +224,7 @@ internal sealed class AccountClient : IDisposable
             var response = await target.SendAsync(hello.ToRequest(), cancellationToken).ConfigureAwait(false);
             if (response.Error == AccountProtocol.ErrorProtocolVersion || (response.Ok && response.ProtocolVersion != AccountProtocol.Version))
                 throw new AccountProgramException("账号程序与插件版本不一致，请重新安装 DACT。", retry: false);
+            if (response.Error == AccountProtocol.ErrorUnofficialPlugin) throw new AccountProgramException(UnofficialMessage, retry: false);
             if (!response.Ok) throw new InvalidDataException("账号程序拒绝了握手：" + response.Error);
             Apply(target, response.State);
             sentHello = hello;
@@ -282,9 +289,16 @@ internal sealed class AccountClient : IDisposable
         }
     }
 
+    // 启动之前一直占着校验过的文件，否则刚校验完就可能被换成别的程序。
+    private AccountProgram Launch()
+    {
+        using var verified = prepareExecutable();
+        return AccountProgram.Start(verified.Name, logger, loopbackSite);
+    }
+
     private async Task RunProgramAsync()
     {
-        using var running = AccountProgram.Start(prepareExecutable(), logger, loopbackSite);
+        using var running = Launch();
         unreadyStarts++;
         try
         {

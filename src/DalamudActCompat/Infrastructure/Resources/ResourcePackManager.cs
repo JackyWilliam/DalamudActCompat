@@ -1,4 +1,5 @@
 using DalamudActCompat.Infrastructure.Logging;
+using DalamudActCompat.Infrastructure.Storage;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
@@ -13,6 +14,10 @@ public sealed class ResourcePackManager : IDisposable
     public const string ManifestFileName = "resource-packs.json";
     private const int DownloadAttemptsPerSource = 2;
     private const int InstallLockAttempts = 1200;
+    private const string InstallLockFileName = ".install.lock";
+    private const string CorruptSuffix = ".corrupt-";
+    private const int Sha256NameLength = 64;
+    private const string HexDigits = "0123456789abcdefABCDEF";
     private readonly string pluginDirectory;
     private readonly string cacheDirectory;
     private readonly PluginLogger logger;
@@ -190,6 +195,65 @@ public sealed class ResourcePackManager : IDisposable
         directory = allowPreviousVersion ? TryResolvePrevious(entry.Id, entry.Sha256) ?? string.Empty : string.Empty;
         return directory.Length > 0;
     }
+
+    // Only packs listed in this version's manifest are cleaned. Pinned archives
+    // (ResolvePinnedAsync) are not in it: they are shared by every DACT version.
+    public void RemoveOldVersions(CancellationToken cancellationToken)
+    {
+        foreach (var entry in catalog?.Packs ?? [])
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var idRoot = Path.Combine(cacheDirectory, Sanitize(entry.Id));
+            // Holding the install lock keeps another window from installing, or falling back to,
+            // a version while this one is choosing what to remove.
+            OldVersionDirectories.RemoveUnused(
+                idRoot,
+                InstallLockFileName,
+                () => SelectUnusedVersions(entry, idRoot),
+                logger,
+                cancellationToken);
+        }
+    }
+
+    private IEnumerable<DirectoryInfo> SelectUnusedVersions(ResourcePackEntry entry, string idRoot)
+    {
+        var state = LoadState(idRoot);
+        if (!string.Equals(state?.CurrentSha, entry.Sha256, StringComparison.OrdinalIgnoreCase) ||
+            LoadCompletionMarker(GetContentDirectory(entry)) is null)
+        {
+            // Until this version's own pack is installed, any older one may still be needed as
+            // the fallback (TryResolvePrevious).
+            return [];
+        }
+
+        var others = new DirectoryInfo(idRoot).GetDirectories()
+            .Where(directory =>
+                IsVersionDirectoryName(directory.Name) &&
+                !string.Equals(directory.Name, entry.Sha256, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        // state.json can name a version that is damaged or no longer on disk, or none at all after
+        // it was lost and written anew. The newest intact pack is then the one to fall back to.
+        var previous = others
+            .Where(directory => directory.Name.Length == Sha256NameLength)
+            .OrderByDescending(directory => string.Equals(
+                directory.Name,
+                state!.PreviousSha,
+                StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(directory => directory.LastWriteTimeUtc)
+            .FirstOrDefault(directory => FindVerifiedContent(directory.FullName, entry.Id) is not null);
+        return others.Where(directory => directory != previous);
+    }
+
+    // "<sha256>", or "<sha256>.corrupt-..." for a damaged pack CommitStaging moved aside.
+    private static bool IsVersionDirectoryName(string name)
+        => name.Length >= Sha256NameLength &&
+           name.AsSpan(0, Sha256NameLength).IndexOfAnyExcept(HexDigits) < 0 &&
+           (name.Length == Sha256NameLength ||
+            name.AsSpan(Sha256NameLength).StartsWith(CorruptSuffix, StringComparison.Ordinal));
 
     private async Task DownloadAndInstallAsync(
         ResourcePackEntry entry,
@@ -408,7 +472,7 @@ public sealed class ResourcePackManager : IDisposable
                 return;
             }
 
-            var quarantine = target + $".corrupt-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
+            var quarantine = target + $"{CorruptSuffix}{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
             Directory.Move(target, quarantine);
         }
         Directory.Move(staging, target);
@@ -432,22 +496,30 @@ public sealed class ResourcePackManager : IDisposable
             .Where(value => !string.Equals(value, expectedSha, StringComparison.OrdinalIgnoreCase));
         foreach (var sha in candidates)
         {
-            var root = Path.Combine(idRoot, sha!);
-            var marker = LoadCompletionMarker(root);
-            if (marker is null || !string.Equals(marker.Id, packId, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            var content = Path.Combine(root, marker.ContentDirectory);
-            if (Directory.Exists(content) && string.Equals(
-                    ComputeDirectoryHash(content),
-                    marker.ContentSha256,
-                    StringComparison.OrdinalIgnoreCase))
+            if (FindVerifiedContent(Path.Combine(idRoot, sha!), packId) is { } content)
             {
                 return content;
             }
         }
         return null;
+    }
+
+    // Shared by the fallback and the cleanup, so the version that is kept is one the fallback accepts.
+    private static string? FindVerifiedContent(string root, string packId)
+    {
+        var marker = LoadCompletionMarker(root);
+        if (marker is null || !string.Equals(marker.Id, packId, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var content = Path.Combine(root, marker.ContentDirectory);
+        return Directory.Exists(content) && string.Equals(
+            ComputeDirectoryHash(content),
+            marker.ContentSha256,
+            StringComparison.OrdinalIgnoreCase)
+            ? content
+            : null;
     }
 
     private bool IsInstalledPackValid(ResourcePackEntry entry, string root)
@@ -497,7 +569,7 @@ public sealed class ResourcePackManager : IDisposable
     {
         var idRoot = Path.Combine(cacheDirectory, Sanitize(packId));
         Directory.CreateDirectory(idRoot);
-        var lockPath = Path.Combine(idRoot, ".install.lock");
+        var lockPath = Path.Combine(idRoot, InstallLockFileName);
         for (var attempt = 0; attempt < InstallLockAttempts; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -271,7 +271,6 @@ public sealed partial class MeterStyleEditorWindow
         if (clicked && !disabled) value = !value;
         var key = ImGuiP.GetItemID();
         var hover = DactMotion.Float(ImGui.GetID("##chip-hover-" + id), ImGui.IsItemHovered() && !disabled ? 1 : 0, DactMotion.Fast);
-        var on = DactMotion.Float(key, value ? 1 : 0, DactMotion.Normal);
         var draw = ImGui.GetWindowDrawList();
         var palette = DactTheme.Palette;
         var alpha = disabled ? .45f : 1;
@@ -279,7 +278,7 @@ public sealed partial class MeterStyleEditorWindow
         var border = Vector4.Lerp(DactUi.FieldBorder, palette.Accent with { W = .45f }, hover * .6f);
         draw.AddRectFilled(min, min + new Vector2(width, 28 * s), DactUi.U32(fill with { W = fill.W * alpha }), 14 * s);
         draw.AddRect(min, min + new Vector2(width, 28 * s), DactUi.U32(border with { W = border.W * alpha }), 14 * s, ImDrawFlags.None, Math.Max(1, s));
-        DactUi.DrawToggle(draw, min + new Vector2(8 * s, 4 * s), on, hover, disabled);
+        DactUi.DrawToggle(draw, min + new Vector2(8 * s, 4 * s), key, value, hover, disabled);
         DactUi.DrawText(draw, min + new Vector2(50 * s, 0), 28 * s, label, palette.Text with { W = alpha });
         return clicked && !disabled;
     }

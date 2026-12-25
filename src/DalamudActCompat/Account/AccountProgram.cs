@@ -188,6 +188,8 @@ internal sealed record AccountPackage(string Archive, string ExecutableSha256)
 {
     private const string ExecutableName = "DactAccount.exe";
     public const string LockFileName = "account.lock.json";
+    // 发布时由 tools/sign-plugin.ps1 生成；自己编译的版本没有它。
+    public const string PluginSignatureFileName = "plugin.sig";
     private const int InstallAttempts = 5;
 
     // 解压到这里而不是插件目录或配置目录：运行中的 exe 会锁住所在目录，
@@ -211,17 +213,36 @@ internal sealed record AccountPackage(string Archive, string ExecutableSha256)
         }
     }
 
-    // 返回校验过的 exe 路径。已经解压过且内容没变就直接用。
-    public string Install(string installRoot)
+    public static string? ReadPluginSignature(string directory)
+    {
+        try
+        {
+            return File.ReadAllText(Path.Combine(directory, PluginSignatureFileName)).Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 没有签名不在这里报错，由账号程序决定接不接受。
+            return null;
+        }
+    }
+
+    // 返回校验过的 exe，已经解压过且内容没变就直接用。返回的文件关闭之前，别的程序不能改写或替换它。
+    public FileStream Install(string installRoot)
     {
         // 目录名带校验值：两个游戏窗口可能正运行着不同版本，不能互相覆盖。
         var directory = Path.Combine(installRoot, ExecutableSha256[..16]);
         var executable = Path.Combine(directory, ExecutableName);
+        FileStream? verified;
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                if (!Matches(executable)) Extract(directory, executable);
+                verified = OpenVerified(executable);
+                if (verified is null)
+                {
+                    Extract(directory, executable);
+                    verified = OpenVerified(executable) ?? throw new IOException("账号程序解压后被改动了。");
+                }
                 break;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < InstallAttempts)
@@ -236,7 +257,7 @@ internal sealed record AccountPackage(string Archive, string ExecutableSha256)
             }
         }
         RemoveOtherVersions(installRoot, directory);
-        return executable;
+        return verified;
     }
 
     private void Extract(string directory, string executable)
@@ -251,7 +272,10 @@ internal sealed record AccountPackage(string Archive, string ExecutableSha256)
                 var entry = archive.GetEntry(ExecutableName) ?? throw new InvalidDataException("压缩包里没有账号程序。");
                 entry.ExtractToFile(temporary);
             }
-            if (!Matches(temporary)) throw new InvalidDataException("账号程序的校验值不对。");
+            using (var extracted = OpenVerified(temporary))
+            {
+                if (extracted is null) throw new InvalidDataException("账号程序的校验值不对。");
+            }
             File.Move(temporary, executable, overwrite: true);
         }
         finally
@@ -260,11 +284,22 @@ internal sealed record AccountPackage(string Archive, string ExecutableSha256)
         }
     }
 
-    private bool Matches(string path)
+    // 文件不存在或内容不对时返回 null。
+    private FileStream? OpenVerified(string path)
     {
-        if (!File.Exists(path)) return false;
-        using var stream = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(stream)).Equals(ExecutableSha256, StringComparison.OrdinalIgnoreCase);
+        if (!File.Exists(path)) return null;
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            if (Convert.ToHexString(SHA256.HashData(stream)).Equals(ExecutableSha256, StringComparison.OrdinalIgnoreCase)) return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+        stream.Dispose();
+        return null;
     }
 
     private static void RemoveOtherVersions(string installRoot, string current)

@@ -1,4 +1,0 @@
-MapViewOfFile
-UnmapViewOfFile
-CreateFileMappingW
-CreateFileW
