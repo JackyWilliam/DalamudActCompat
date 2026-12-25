@@ -254,7 +254,7 @@ internal static class HostLifecycleSmokeTests
         client.Faulted += (_, _) => fault.TrySetResult();
         try
         {
-            await client.ConnectAsync(pipe, session, CancellationToken.None);
+            await client.ConnectAsync(pipe, session, host.Id, CancellationToken.None);
             await Task.Delay(1500);
             // A plugin callback stuck on the Host reader thread: heartbeats continue, and the
             // next frame cannot be read, so written and acknowledged sequences stay equal.
@@ -822,7 +822,7 @@ internal static class HostLifecycleSmokeTests
                 new NamedPipeServerStream(name + "-g2h", PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly),
                 new NamedPipeServerStream(name + "-h2g", PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly), combatLogDirectory);
             await Task.WhenAll(peer.input.WaitForConnectionAsync(), peer.output.WaitForConnectionAsync(),
-                peer.Client.ConnectAsync(name, "fixture", CancellationToken.None)).WaitAsync(TimeSpan.FromSeconds(10));
+                peer.Client.ConnectAsync(name, "fixture", Environment.ProcessId, CancellationToken.None)).WaitAsync(TimeSpan.FromSeconds(10));
             await peer.ReadUntilAsync(HostMessageTypes.Permissions);
             return peer;
         }

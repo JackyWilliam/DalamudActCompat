@@ -6,6 +6,7 @@ using System.Text.Json;
 using DalamudActCompat.Core.Models;
 using DalamudActCompat.Core.State;
 using DalamudActCompat.Infrastructure.Logging;
+using DalamudActCompat.Infrastructure.Processes;
 using DalamudActCompat.Protocol;
 
 [assembly: InternalsVisibleTo("DalamudActCompat.PackageSmokeTests")]
@@ -131,6 +132,7 @@ public sealed class HostIpcClient : IAsyncDisposable
     public async Task ConnectAsync(
         string pipeName,
         string expectedSessionId,
+        int hostProcessId,
         CancellationToken cancellationToken)
     {
         await lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -168,6 +170,8 @@ public sealed class HostIpcClient : IAsyncDisposable
                     bridgeInput.ConnectAsync(TimeSpan.FromSeconds(10), cancellationToken),
                     bridgeOutput.ConnectAsync(TimeSpan.FromSeconds(10), cancellationToken))
                 .ConfigureAwait(false);
+            PipeServerIdentity.Require(bridgeInput, hostProcessId);
+            PipeServerIdentity.Require(bridgeOutput, hostProcessId);
             sessionCancellation = new CancellationTokenSource();
             // A quick stop/reconnect may replace the fields before Task.Run starts.
             // Each loop must retain the stream and token of its own session.

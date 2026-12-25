@@ -1134,8 +1134,83 @@ void ValidateTriggernometryU6bCompatibilityPatch()
         "The U6b compatibility patch is not idempotent.");
 }
 
+// Players send marks and commands to this port from web pages and from other devices at home, so
+// neither the page's origin nor the sender's address may decide who is answered.
+void ValidatePostNamazuPortStaysOpen()
+{
+    using var reservation = new TcpListener(IPAddress.Loopback, 0);
+    reservation.Start();
+    var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+    reservation.Stop();
+    typeof(HostPluginBridge).GetMethod("ConfigurePermissions", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null,
+        [new HostPermissionSnapshot(new Dictionary<string, IReadOnlyList<string>> { ["postnamazu"] = ["NetworkRequest"] }, ["postnamazu"])]);
+    using var http = new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
+    HttpStatusCode Post(string url, string? origin)
+    {
+        using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, url)
+        {
+            Content = new System.Net.Http.StringContent("{}"),
+        };
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        }
+        using var response = http.SendAsync(request).GetAwaiter().GetResult();
+        return response.StatusCode;
+    }
+    HttpListener Listen(string prefix)
+    {
+        var listener = new HttpListener();
+        listener.Prefixes.Add(prefix);
+        HostPluginBridge.StartPostNamazuHttpListener(listener);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var context = await listener.GetContextAsync();
+                    context.Response.StatusCode = 200;
+                    context.Response.Close();
+                }
+            }
+            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException) { }
+        });
+        return listener;
+    }
+
+    string?[] origins = [null, "null", "https://tool.example"];
+    using (Listen($"http://*:{port}/"))
+    {
+        foreach (var origin in origins)
+            Assert(Post($"http://127.0.0.1:{port}/mark", origin) == HttpStatusCode.OK, $"PostNamazu's port refused \"{origin}\".");
+    }
+
+    // Listening on the network needs an administrator, except below this address, which Windows
+    // keeps open for everyone. Port 80 may belong to another program on the test computer.
+    var path = $"Temporary_Listen_Addresses/{Guid.NewGuid():N}/";
+    var network = "answered";
+    try
+    {
+        using var listener = Listen($"http://+:80/{path}");
+        using var route = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        route.Connect("192.0.2.1", 9);
+        var address = ((IPEndPoint)route.LocalEndPoint!).Address;
+        Assert(listener.Prefixes.Single().Contains('+'), "PostNamazu's port was limited to this PC although Windows allows the network.");
+        foreach (var origin in origins)
+            Assert(Post($"http://{address}/{path}", origin) == HttpStatusCode.OK, $"PostNamazu's port refused \"{origin}\" on the network address.");
+    }
+    catch (Exception ex) when (ex is HttpListenerException or SocketException)
+    {
+        network = "not tested: " + ex.Message;
+    }
+    Console.WriteLine($"PostNamazu port: programs, local pages and websites are answered; network address {network}.");
+}
+
 void ValidateTriggernometryAssemblyRewrite(string assemblyPath)
 {
+    ValidatePostNamazuPortStaysOpen();
     if (!File.Exists(assemblyPath))
     {
         throw new FileNotFoundException(
@@ -1202,6 +1277,7 @@ void ValidateTriggernometryAssemblyRewrite(string assemblyPath)
         loadContext.Unload();
     }
 }
+
 
 void ValidateTriggernometryEventTimePatch(string assemblyPath)
 {

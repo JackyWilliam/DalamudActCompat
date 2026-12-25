@@ -7189,6 +7189,9 @@ static async Task ValidateConfigurationBackupAsync(string testRoot)
         {
             ["triggernometry"] = new JObject { ["HighRiskScript"] = true },
         },
+        // What a forged backup would carry; none of it may reach this computer.
+        ["TrustedGenericActPluginIds"] = new JArray("unknown-plugin"),
+        ["Ai"] = new JObject { ["Enabled"] = true, ["Endpoint"] = "https://ai.cloud.example" },
     };
     await File.WriteAllTextAsync(
         mainConfigurationPath,
@@ -7287,6 +7290,11 @@ static async Task ValidateConfigurationBackupAsync(string testRoot)
         ["LogDirectory"] = localLogDirectory,
         ["ActPluginDirectory"] = localPluginDirectory,
         ["GameRegionMode"] = 2,
+        ["Ai"] = new JObject { ["Endpoint"] = "https://ai.local.example" },
+        ["ActPluginPermissions"] = new JObject
+        {
+            ["postnamazu"] = new JObject { ["GameCommand"] = true },
+        },
         ["HistoryLimit"] = 12,
         ["CloudMarker"] = "local",
         ["Fflogs"] = new JObject
@@ -7393,8 +7401,9 @@ static async Task ValidateConfigurationBackupAsync(string testRoot)
         restoredConfiguration["ActPluginDirectory"]?.Value<string>() == localPluginDirectory &&
         restoredConfiguration["GameRegionMode"]?.Value<int>() == 2 &&
         restoredConfiguration["Fflogs"]?["ClientSecret"]?.Value<string>() == cloudSecret &&
-        restoredConfiguration["ActPluginPermissions"]?["triggernometry"]?["HighRiskScript"]?
-            .Value<bool>() == true &&
+        JToken.DeepEquals(restoredConfiguration["ActPluginPermissions"], localConfiguration["ActPluginPermissions"]) &&
+        JToken.DeepEquals(restoredConfiguration["Ai"], localConfiguration["Ai"]) &&
+        restoredConfiguration["TrustedGenericActPluginIds"] is null &&
         await File.ReadAllTextAsync(Path.Combine(
             pluginConfigurationDirectory,
             "Config",

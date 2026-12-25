@@ -237,8 +237,8 @@ internal sealed class PortableConfigurationBackupService
                     .ConfigureAwait(false));
         }
 
-        // Absolute paths belong to the current computer. Everything else remains the
-        // exact authenticated cloud snapshot, including third-party credentials.
+        // Absolute paths and what the player allowed on this computer stay here. Everything
+        // else remains the exact authenticated cloud snapshot, including third-party credentials.
         SetStringProperty(
             restoredConfiguration,
             "LogDirectory",
@@ -252,6 +252,13 @@ internal sealed class PortableConfigurationBackupService
         // beside a CN client must not pin an international one to the CN parser tables, or
         // the other way round; without a local choice the backup's override is dropped (Auto).
         KeepLocalProperty(restoredConfiguration, currentConfiguration, "GameRegionMode");
+        // Whoever controls the account or the server could otherwise use a backup to send this
+        // computer's AI key to another address, or to let an ACT plugin run scripts and game
+        // commands the player never allowed here. The AI key itself is never backed up, so a
+        // new computer has to set the AI assistant up again anyway.
+        KeepLocalProperty(restoredConfiguration, currentConfiguration, "Ai");
+        KeepLocalProperty(restoredConfiguration, currentConfiguration, "ActPluginPermissions");
+        KeepLocalProperty(restoredConfiguration, currentConfiguration, "TrustedGenericActPluginIds");
 
         await File.WriteAllTextAsync(
                 restoredConfigurationPath,
