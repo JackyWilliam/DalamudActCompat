@@ -115,10 +115,14 @@ internal sealed partial class CloudClientService : IDisposable, ICloudFriendsSes
         activeBan = TryLoadBan();
         // A protected token is only a candidate for auto-login. DACT must remain locked
         // until the server has validated that token and its current ban state.
+        // While banned there is no startup sign-in to end a busy state, and a busy ban window
+        // would keep 重新验证解封 disabled for good once the server drops the saved login.
+        var validating = credentials is not null && activeBan is null;
         snapshot = CloudClientSnapshot.SignedOut(
-            credentials is null ? "请登录或注册账号。" : "正在验证已保存的登录状态…") with
+            activeBan is not null ? FormatBanMessage(activeBan) :
+            validating ? "正在验证已保存的登录状态…" : "请登录或注册账号。") with
         {
-            IsBusy = credentials is not null,
+            IsBusy = validating,
             Username = credentials?.Username,
             SessionExpiresAt = credentials?.ExpiresAt,
             LastRollbackPath = FindLatestRollbackPath(),
