@@ -64,12 +64,13 @@ var clearProbe = string.Equals(focusedProbe, "--probe-u7b-clear-effects", String
 var drawingSoakProbe = string.Equals(focusedProbe, "--probe-drawing-soak", StringComparison.Ordinal);
 var timingProbe = string.Equals(focusedProbe, "--probe-triggernometry-timing", StringComparison.Ordinal);
 var shutdownSaveProbe = string.Equals(focusedProbe, "--probe-triggernometry-shutdown-save", StringComparison.Ordinal);
-var effectiveArgs = entityTimingProbe || mapEffectProbe || u7bProbe || u7bOrderingProbe || u7bTetherProbe || drawingProbe || drawingSoakProbe || timingProbe || clearProbe || shutdownSaveProbe ? args[1..] : args;
+var startupFilesProbe = string.Equals(focusedProbe, "--probe-triggernometry-startup-files", StringComparison.Ordinal);
+var effectiveArgs = entityTimingProbe || mapEffectProbe || u7bProbe || u7bOrderingProbe || u7bTetherProbe || drawingProbe || drawingSoakProbe || timingProbe || clearProbe || shutdownSaveProbe || startupFilesProbe ? args[1..] : args;
 if (effectiveArgs.Length is not (1 or 2 or 3))
 {
     throw new ArgumentException(
         "Pass Host.exe and optionally <triggernometry.dll>, or <plugin-root> <config-root>. " +
-        "Use --probe-triggernometry-entity-timing, --probe-triggernometry-mapeffect, --probe-triggernometry-u7b, --probe-triggernometry-u7b-ordering, --probe-triggernometry-u7b-tether, --probe-triggernometry-timing, --probe-triggernometry-shutdown-save, --probe-drawing-diagnostics, --probe-drawing-soak or --probe-u7b-clear-effects " +
+        "Use --probe-triggernometry-entity-timing, --probe-triggernometry-mapeffect, --probe-triggernometry-u7b, --probe-triggernometry-u7b-ordering, --probe-triggernometry-u7b-tether, --probe-triggernometry-timing, --probe-triggernometry-shutdown-save, --probe-triggernometry-startup-files, --probe-drawing-diagnostics, --probe-drawing-soak or --probe-u7b-clear-effects " +
         "with the three-path form for a focused probe.");
 }
 
@@ -105,6 +106,12 @@ if (clearProbe)
 if (shutdownSaveProbe)
 {
     await ValidateTriggernometryShutdownSaveAsync();
+    return;
+}
+
+if (startupFilesProbe)
+{
+    await ValidateTriggernometryStartupFilesAsync();
     return;
 }
 
@@ -1149,6 +1156,7 @@ void ValidateTriggernometryAssemblyRewrite(string assemblyPath)
         DrawingDiagnosticTests.ValidateRewrittenAssembly(implementation);
         ValidateTriggernometryEventTimePatch(patchedTriggernometryAssemblyPath);
         ValidateTriggernometryFallbackDnsPatch(patchedTriggernometryAssemblyPath);
+        ValidateTriggernometryStartupPatch(patchedTriggernometryAssemblyPath);
         ValidateTriggernometryDrawingObserverIsOptional(assemblyPath);
         // Run one rewritten constructor for real: TN references the .NET Framework System.Net.Http,
         // the factory returns the runtime's; the static field must accept it.
@@ -1275,6 +1283,32 @@ void ValidateTriggernometryFallbackDnsPatch(string assemblyPath)
     Assert(plainClients == 0 && fallbackClients >= 3,
         $"Triggernometry still creates {plainClients} HttpClient(s) with the system resolver only ({fallbackClients} use the fallback).");
     Console.WriteLine($"Triggernometry HTTP clients use the DNS fallback: {fallbackClients}.");
+}
+
+// Upstream opens its translation and configuration without sharing and reports a failure in a
+// modal dialog while the Host is still loading it. Neither may survive in the startup classes.
+void ValidateTriggernometryStartupPatch(string assemblyPath)
+{
+    using var module = ModuleDefinition.ReadModule(assemblyPath);
+    var calls = module.Types.Where(type => type.Name is "RealPlugin" or "Configuration")
+        .SelectMany(EnumerateCecilTypes)
+        .SelectMany(type => type.Methods)
+        .Where(method => method.HasBody)
+        .SelectMany(method => method.Body.Instructions)
+        .Select(instruction => instruction.Operand)
+        .OfType<MethodReference>()
+        .ToArray();
+    int Bridged(string name) => calls.Count(call => call.DeclaringType.Name == nameof(HostPluginBridge) && call.Name == name);
+    var exclusiveOpens = calls.Count(call => call.DeclaringType.FullName == "System.IO.File" && call.Name == "Open" && call.Parameters.Count == 3);
+    // The one-argument overload only confirms a menu click the player just made.
+    var dialogs = calls.Count(call => call.DeclaringType.FullName == "System.Windows.Forms.MessageBox" && call.Parameters.Count > 1);
+    var files = Bridged(nameof(HostPluginBridge.OpenTriggernometryFile));
+    var texts = Bridged(nameof(HostPluginBridge.OpenTriggernometryText));
+    var notices = Bridged(nameof(HostPluginBridge.ShowTriggernometryMessage));
+    Assert(exclusiveOpens == 0 && dialogs == 0 && files == 3 && texts == 1 && notices == 3,
+        "Triggernometry can still block Host startup: " +
+        $"exclusive opens={exclusiveOpens}, dialogs={dialogs}; bridged files={files}, texts={texts}, notices={notices}.");
+    Console.WriteLine("Triggernometry startup files are shared and startup notices cannot block the Host.");
 }
 
 async Task ValidateSequenceRegressionTerminatesHostAsync()
@@ -3206,6 +3240,88 @@ async Task ValidateTriggernometryShutdownSaveAsync()
             if (!host.HasExited) { host.Kill(entireProcessTree: true); await host.WaitForExitAsync(); }
         }
     }
+}
+
+// The Host used to stop for fifteen seconds, then exit, when any other process had
+// Triggernometry's translation or configuration open at the moment it was read.
+async Task ValidateTriggernometryStartupFilesAsync()
+{
+    await PrepareLegacySmokeConfigurationAsync();
+    var preparedConfiguration = Path.Combine(configRoot!, "Config", "Triggernometry.config.xml");
+
+    async Task<string> RunAsync(string name, FileShare translationShare, FileShare configurationShare, string expectedState)
+    {
+        // Every case locks its own copies, so the three Hosts can start at the same time.
+        var root = Path.Combine(configRoot!, "startup-files-" + name);
+        var plugins = Path.Combine(root, "plugins");
+        var configuration = Path.Combine(root, "Config", "Triggernometry.config.xml");
+        Directory.CreateDirectory(Path.Combine(plugins, "triggernometry"));
+        Directory.CreateDirectory(Path.GetDirectoryName(configuration)!);
+        foreach (var file in Directory.GetFiles(Path.Combine(pluginRoot!, "triggernometry")))
+            File.Copy(file, Path.Combine(plugins, "triggernometry", Path.GetFileName(file)));
+        File.Copy(preparedConfiguration, configuration);
+        try
+        {
+            using var translationLock = new FileStream(
+                Path.Combine(plugins, "triggernometry", "zh-CN.triglations.xml"), FileMode.Open, FileAccess.Read, translationShare);
+            using var configurationLock = new FileStream(configuration, FileMode.Open, FileAccess.Read, configurationShare);
+            var timer = Stopwatch.StartNew();
+            var (host, pipe, session) = await StartConnectedHostAsync(
+                loadPlugins: true, pluginRootOverride: plugins, configRootOverride: root);
+            await using (pipe)
+            using (host)
+            {
+                try
+                {
+                    _ = await ReadWithTimeoutAsync(pipe);
+                    await HostFrameCodec.WriteAsync(pipe.Writer, HostEnvelope.Create(session, 1, HostMessageTypes.Permissions,
+                        HostMessagePriority.Control, new HostPermissionSnapshot(new Dictionary<string, IReadOnlyList<string>>
+                        {
+                            ["triggernometry"] = ["ReadCombatLogs", "ReadLocalConfiguration"],
+                        }, ["triggernometry"])), CancellationToken.None);
+                    // Before the fix this never arrived: the Host exited at its fifteen-second limit.
+                    var health = (await ReadUntilAsync(pipe, HostMessageTypes.Health, 90)).Payload.Deserialize<HostHealth>();
+                    Assert(health?.State == expectedState,
+                        $"Startup with {name} files ended as '{health?.State}' instead of '{expectedState}': {health?.Detail}");
+                    Console.WriteLine($"Triggernometry startup with {name} files: {health!.State} after {timer.ElapsedMilliseconds} ms.");
+                }
+                catch
+                {
+                    var failed = processLogs[host.Id].Snapshot();
+                    Console.Error.WriteLine($"Startup files probe ({name}) output:\n{failed.Output}\n{failed.Error}");
+                    throw;
+                }
+                finally
+                {
+                    if (!host.HasExited) host.Kill(entireProcessTree: true);
+                    await host.WaitForExitAsync();
+                }
+                return ReadProcessLog(host).Error;
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    const string notice = "Triggernometry startup notice (dialog not shown)";
+    var errors = await Task.WhenAll(
+        // What scanners, backups and a second game client do: read the file while TN reads it.
+        RunAsync("shared", FileShare.Read, FileShare.Read, "plugins.ready"),
+        // Never released: TN continues without its translation and the reason is reported.
+        RunAsync("locked-translation", FileShare.None, FileShare.Read, "plugins.ready"),
+        // TN cannot run without its configuration, but the other plugins still can.
+        RunAsync("locked-configuration", FileShare.Read, FileShare.None, "plugins.degraded"));
+    // plugins.ready already proves the configuration was read. TN also rewrites it during startup
+    // after a version change; replacing a file somebody holds open fails, which is only a notice now.
+    Assert(!errors[0].Contains("zh-CN.triglations.xml", StringComparison.Ordinal),
+        "A shared translation was still not readable: " + errors[0]);
+    Assert(errors[1].Contains(notice, StringComparison.Ordinal) && errors[1].Contains("zh-CN.triglations.xml", StringComparison.Ordinal),
+        "A locked translation was not reported: " + errors[1]);
+    Assert(errors[2].Contains(notice, StringComparison.Ordinal) && errors[2].Contains("Triggernometry.config.xml", StringComparison.Ordinal),
+        "A locked configuration was not reported: " + errors[2]);
+    Console.WriteLine("Triggernometry startup files: shared and locked translation/configuration never block the Host.");
 }
 
 async Task ValidateDrawingDiagnosticProbeAsync()
