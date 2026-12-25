@@ -51,7 +51,7 @@ internal static partial class OverlayManagerSmokeTests
             // The 1.0 home page shows extension, cloud and quick-action tiles beside the general settings.
             Set(f.Window, "discoverPlugins", (Func<IReadOnlyList<DalamudActCompat.Compatibility.PluginHost.InstalledActPlugin>>)(() => []));
             Set(f.Window, "cloud", new DalamudActCompat.Infrastructure.Cloud.CloudUiBridge(
-                () => DalamudActCompat.Infrastructure.Cloud.CloudClientSnapshot.SignedOut(), _ => { }, _ => { }, _ => { }, () => { }, () => { },
+                () => CloudClientSnapshot.SignedOut(), _ => { }, _ => { }, _ => { }, () => { }, () => { },
                 _ => { }, () => { }, _ => { }, _ => { }, () => { }));
             Set(f.Window, "setStatusVisible", (Action<bool>)(_ => { }));
             Set(f.Window, "setMeterVisible", (Action<bool>)(_ => { }));

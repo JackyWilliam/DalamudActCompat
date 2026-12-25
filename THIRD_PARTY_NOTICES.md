@@ -156,3 +156,10 @@ project's GPL-3.0 license. Their use is subject to the current FINAL FANTASY XIV
 Materials Usage License, including its non-commercial-use, attribution,
 no-material-alteration, and removal-request conditions. Gamer Escape's wiki
 license does not grant rights to third-party Square Enix material.
+
+## DactAccount
+
+`account/DactAccount-*.zip` contains `DactAccount.exe`, the account program by Raynor.
+It is closed source, runs as a separate process and is not covered by this
+project's GPL-3.0 license; see `account/LICENSE.txt`. The message definitions
+under `src/DalamudActCompat/Account/Protocol/` are MIT licensed.

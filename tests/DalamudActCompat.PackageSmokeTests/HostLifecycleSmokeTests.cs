@@ -676,12 +676,12 @@ internal static class HostLifecycleSmokeTests
             Set("backgroundOperationLock", new object());
             Set("backgroundOperations", BackgroundOperations);
             Set("cloudRuntimeAuthorized", 1);
-            Account = DiscordBindingSmokeTests.BoundFixture(Paths);
-            Set("cloudClient", Account);
+            Account = DiscordBindingSmokeTests.BoundFixture();
+            Set("accountClient", Account);
         }
 
         private readonly CancellationTokenSource unload = new();
-        private DalamudActCompat.Infrastructure.Cloud.CloudClientService Account { get; }
+        private DalamudActCompat.Account.AccountClient Account { get; }
         public Plugin Plugin { get; } = (Plugin)RuntimeHelpers.GetUninitializedObject(typeof(Plugin));
         public PluginPaths Paths { get; }
         public PluginConfiguration Configuration { get; } = new();

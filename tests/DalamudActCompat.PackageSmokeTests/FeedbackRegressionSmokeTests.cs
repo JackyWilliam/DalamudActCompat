@@ -20,7 +20,6 @@ using DalamudActCompat.Meter;
 using DalamudActCompat.Parser;
 using DalamudActCompat.Plugin;
 using DalamudActCompat.UI;
-using Raynording.Accounts;
 
 internal static class FeedbackRegressionSmokeTests
 {
@@ -28,16 +27,13 @@ internal static class FeedbackRegressionSmokeTests
     private static readonly DateTimeOffset At = DateTimeOffset.Parse("2026-09-22T16:21:28.219+08:00");
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
 
-    internal static async Task RunAsync(string root, bool native = false)
+    internal static void Run(bool native = false)
     {
         Clock();
         StrikingDummyWithoutEffectResults();
         foreach (var offset in new[] { -90d, 30.325, 3600 }) RuntimeClock(offset);
-        SharedStore(root);
-        foreach (var mode in new[] { "success", "wrong-password", "cancel", "concurrent-login" })
-            await SharedLoginAsync(root, mode);
         if (native) NativeMeter();
-        Console.WriteLine("Feedback regression: skewed clocks, live/header/history/reset timing and shared-session recovery passed.");
+        Console.WriteLine("Feedback regression: skewed clocks, live/header/history/reset timing passed.");
     }
 
     private static void Clock()
@@ -200,88 +196,6 @@ internal static class FeedbackRegressionSmokeTests
         finally { ActGlobals.oFormActMain = previous; }
     }
 
-    private static void SharedStore(string root)
-    {
-        var directory = Path.Combine(root, "shared-store"); Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "session.dat");
-        var store = new SharedAccountStore(path);
-        var account = new SharedAccount("new", "new-token", DateTimeOffset.UtcNow.AddDays(1), "new-key");
-        // Include a valid DPAPI envelope with invalid JSON as well as undecryptable
-        // bytes: both must preserve evidence and demand fresh authentication.
-        foreach (var corrupt in new[] { "broken-dpapi"u8.ToArray(), ProtectedData.Protect("not-json"u8.ToArray(), Encoding.UTF8.GetBytes("Raynording.SharedAccount.v1"), DataProtectionScope.CurrentUser) })
-        {
-            File.WriteAllBytes(path, corrupt);
-            var expected = store.PrepareAuthentication();
-            Check(File.ReadAllBytes(path).SequenceEqual(corrupt) && expected.UnreadableFingerprint is not null, "Preparation changed unreadable credentials.");
-            var recovered = store.PublishAuthenticated(expected, account, true);
-            Check(store.Read().UsableAccount == account && recovered.Revision > 1, "Recovered shared session cannot be read by the existing v1 contract.");
-            Check(Directory.GetFiles(directory, "*.bak").Any(file => File.ReadAllBytes(file).SequenceEqual(corrupt)), "Recovery lost the original encrypted bytes.");
-            try { store.PublishAuthenticated(expected, account with { Token = "late" }, true); throw new Exception("Stale recovery overwrote the newer login."); }
-            catch (OperationCanceledException) { }
-            var tombstone = store.Publish(recovered.Revision, null, false);
-            try { store.Publish(recovered.Revision, account, true); throw new Exception("Late writer undid logout."); }
-            catch (OperationCanceledException) { }
-            Check(store.Read().Account is null && store.Read().Revision == tombstone.Revision, "Logout did not remain authoritative.");
-        }
-        File.WriteAllBytes(path, "broken"u8.ToArray());
-        var ticket = store.PrepareAuthentication();
-        File.WriteAllBytes(path, "changed-broken"u8.ToArray());
-        try { store.PublishAuthenticated(ticket, account, true); throw new Exception("Changed unreadable file was overwritten."); }
-        catch (OperationCanceledException) { }
-    }
-
-    private static async Task SharedLoginAsync(string root, string mode)
-    {
-        var paths = new PluginPaths(Path.Combine(root, "shared-login-" + mode)); paths.EnsureCreated();
-        var file = Path.Combine(paths.ConfigDirectory, "session.dat");
-        var corrupt = "unreadable-login"u8.ToArray(); File.WriteAllBytes(file, corrupt);
-        var shared = new SharedAccountStore(file);
-        var backup = new PortableConfigurationBackupService(); var envelopes = new CloudKeyEnvelopeService();
-        var recovery = backup.GenerateRecoveryKey(); var envelope = envelopes.Create(recovery, "password");
-        var loginRequests = 0; using var cancel = new CancellationTokenSource();
-        using var http = new HttpClient(new Handler(request =>
-        {
-            var path = request.RequestUri!.AbsolutePath;
-            if (path.EndsWith("/auth/login"))
-            {
-                loginRequests++;
-                if (mode == "cancel") { cancel.Cancel(); throw new OperationCanceledException(cancel.Token); }
-                if (mode == "wrong-password") return Json(new { error = "invalid_credentials", message = "wrong password" }, HttpStatusCode.Unauthorized);
-                if (mode == "concurrent-login")
-                    shared.PublishAuthenticated(shared.PrepareAuthentication(), new("other", "other-token", DateTimeOffset.UtcNow.AddDays(1), recovery), true);
-                return Json(new { token = "fresh-token", expiresAt = DateTimeOffset.UtcNow.AddDays(1), user = new { id = "id", username = "new" }, keyEnvelope = envelope });
-            }
-            if (path.EndsWith("/backups")) return Json(new { backups = Array.Empty<object>() });
-            if (path.EndsWith("/invitations")) return Json(new { quota = 3, used = 0, remaining = 3, invitations = Array.Empty<object>() });
-            if (path.EndsWith("/auth/me")) return Json(new { username = "new" });
-            return Json(new { });
-        })) { BaseAddress = new("https://isolated.test/") };
-        using var api = new CloudApiClient(http);
-        var credentialStore = new CloudCredentialStore(paths.CloudCredentialFile);
-        credentialStore.Save(new("obsolete", "obsolete-token", DateTimeOffset.UtcNow.AddDays(1), recovery));
-        using var service = new CloudClientService(paths, api, credentialStore, new(paths.CloudBanFile), new(paths.CloudDeviceFile), envelopes, backup, shared);
-        await service.InitializeAsync(CancellationToken.None);
-        Check(!service.Snapshot.IsSignedIn && !service.Snapshot.IsBusy && File.ReadAllBytes(file).SequenceEqual(corrupt),
-            "Startup imported stale credentials, changed unreadable state, or left the login UI busy.");
-        await service.LoginAsync("new", "password", "", true, cancel.Token);
-        Check(loginRequests == 1 && !service.Snapshot.IsBusy, "Recovery login never reached authentication or retained its operation gate.");
-        if (mode == "success")
-        {
-            // Let the existing one-second shared monitor read the rebuilt state;
-            // a one-shot successful login is insufficient for this regression.
-            await Task.Delay(1100);
-            Check(service.Snapshot.IsSignedIn && shared.Read().Account?.Token == "fresh-token", "Authenticated recovery did not survive the shared monitor.");
-        }
-        else if (mode == "concurrent-login") Check(!service.Snapshot.IsSignedIn && shared.Read().Account?.Token == "other-token", "Late login replaced another plugin's session.");
-        else Check(!service.Snapshot.IsSignedIn && File.ReadAllBytes(file).SequenceEqual(corrupt) && Directory.GetFiles(paths.ConfigDirectory, "session.dat*.bak").Length == 0,
-            "Failed/cancelled authentication replaced the unreadable credentials.");
-    }
-
-    private static HttpResponseMessage Json(object body, HttpStatusCode code = HttpStatusCode.OK) => new(code) { Content = JsonContent.Create(body) };
-    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> send) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(send(request));
-    }
     private sealed class TestTime : TimeProvider
     {
         public DateTimeOffset Wall = At;

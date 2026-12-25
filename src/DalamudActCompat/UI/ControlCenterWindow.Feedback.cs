@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using DalamudActCompat.Account;
 using DalamudActCompat.Infrastructure.Cloud;
 using DalamudActCompat.UI.Kit;
 
@@ -243,9 +244,9 @@ public sealed partial class ControlCenterWindow
     private string FeedbackErrorText(Exception? error) => error switch
     {
         InvalidDataException bad => text.Format($"截图 {bad.Message} 不存在或超过 2 MB。", $"Screenshot {bad.Message} is missing or larger than 2 MB."),
-        CloudApiException { StatusCode: System.Net.HttpStatusCode.NotFound } => text.Get("服务器暂不支持反馈，请稍后再试。", "The server does not accept feedback yet; please try again later."),
-        CloudApiException api => text.SystemMessage(api.Message),
-        _ => text.Format($"发送失败：{error?.Message}", $"Sending failed: {error?.Message}"),
+        AccountRequestException { Code: AccountProtocol.ErrorUnsupported } => text.Get("服务器暂不支持反馈，请稍后再试。", "The server does not accept feedback yet; please try again later."),
+        AccountRequestException { Code: AccountProtocol.ErrorRefused } refused => text.SystemMessage(refused.Message),
+        _ => text.Format($"发送失败：{text.SystemMessage(error?.Message ?? "")}", $"Sending failed: {text.SystemMessage(error?.Message ?? "")}"),
     };
 
     // 我的反馈 row in 解析器与诊断 (Figma 设置).

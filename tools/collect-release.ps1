@@ -389,7 +389,9 @@ $requiredRuntimeFiles = @(
 ) + $bundledPluginArtifactPaths + @(
     $cactbotLockRelativePath,
     $cactbotArchiveRelativePath,
-    "BundledCactbot/LICENSE.txt"
+    "BundledCactbot/LICENSE.txt",
+    "account/account.lock.json",
+    "account/LICENSE.txt"
 )
 $missingRuntimeFiles = @($requiredRuntimeFiles | Where-Object {
     -not (Test-Path (Join-Path $validationDir $_))
@@ -479,6 +481,34 @@ if ($cactbotArchiveSha256 -ne $cactbotLock.sha256) {
     throw "Bundled Cactbot archive does not match its locked SHA-256."
 }
 
+# The account program cannot be rebuilt from this repository, so the package must carry exactly
+# the archive that was tested, and the plugin must accept the program inside it.
+$accountDirectory = Join-Path $validationDir "account"
+$accountLock = Get-Content -LiteralPath (Join-Path $accountDirectory "account.lock.json") -Raw | ConvertFrom-Json
+$accountArchivePath = Join-Path $accountDirectory ([string] $accountLock.relativeArchive)
+if (-not (Test-Path -LiteralPath $accountArchivePath) -or
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $accountArchivePath).Hash -ine [string] $accountLock.sha256) {
+    throw "Account program archive is missing or does not match its locked SHA-256."
+}
+$accountArchive = [IO.Compression.ZipFile]::OpenRead($accountArchivePath)
+try {
+    $accountEntry = $accountArchive.GetEntry("DactAccount.exe")
+    if ($null -eq $accountEntry) {
+        throw "Account program archive does not contain DactAccount.exe."
+    }
+    $accountStream = $accountEntry.Open()
+    try {
+        if ((Get-FileHash -InputStream $accountStream -Algorithm SHA256).Hash -ine [string] $accountLock.executableSha256) {
+            throw "Account program does not match its locked SHA-256."
+        }
+    } finally {
+        $accountStream.Dispose()
+    }
+} finally {
+    $accountArchive.Dispose()
+}
+
+Write-Host "Validated account program: $($accountLock.version)"
 Write-Host "Validated self-hosted ACT runtime files: $($requiredRuntimeFiles.Count)"
 Write-Host "Validated bundled ACT plugin hashes: $(@($bundledPluginLock.plugins).Count)"
 Write-Host "Validated parser runtime versions: IINACT $ExpectedIinactVersion, OverlayPlugin Core $ExpectedOverlayPluginVersion, Unscrambler.XIV $ExpectedUnscramblerVersion, FFXIV_ACT_Plugin $ExpectedFfxivActPluginVersion, Machina $ExpectedMachinaVersion, Machina.FFXIV $ExpectedMachinaFfxivVersion"

@@ -25,6 +25,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Account and friends data types, shared with the closed-source account program. -->
+    <Using Include="DactAccount.Protocol" />
     <Reference Include="TerraFX.Interop.Windows">
       <HintPath>$(DalamudLibPath)TerraFX.Interop.Windows.dll</HintPath>
       <Private>false</Private>
@@ -53,6 +55,11 @@
              CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../vendor/BundledCactbot/**/*"
              Link="BundledCactbot/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <!-- The account program is shipped as the zip that was tested, with its hash beside it, and is
+         unpacked at run time: antivirus software can remove a loose exe from the package. -->
+    <Content Include="../../vendor/DactAccount/*"
+             Link="account/%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../LICENSE.md" Link="LICENSE.md" CopyToOutputDirectory="PreserveNewest" />

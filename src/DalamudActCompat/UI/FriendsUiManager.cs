@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Textures;
+using DalamudActCompat.Account;
 using DalamudActCompat.Infrastructure.Cloud;
 using DalamudActCompat.Plugin;
 using DalamudActCompat.UI.Kit;
@@ -43,7 +44,7 @@ internal sealed partial class FriendsUiManager : IDisposable
     private static Vector4 Navy => DactTheme.Tone(ControlCenterWindow.Navy, DactTheme.Palette.Surface);
     private static Vector4 Gold => DactTheme.Tone(ControlCenterWindow.Gold, DactTheme.Palette.Gold);
     private static Vector4 Blue => DactTheme.Tone(ControlCenterWindow.IceBlue, DactTheme.Palette.Accent);
-    private readonly FriendsChatController controller;
+    private readonly AccountFriends controller;
     private readonly Action openMain;
     private readonly PluginConfiguration configuration;
     private readonly UiText uiText;
@@ -74,7 +75,7 @@ internal sealed partial class FriendsUiManager : IDisposable
     private int notifiedRequests;
     private long toastUntil;
 
-    public FriendsUiManager(FriendsChatController controller, Action openMain, PluginConfiguration? configuration = null,
+    public FriendsUiManager(AccountFriends controller, Action openMain, PluginConfiguration? configuration = null,
         Func<long>? clock = null, Action? playNotificationSound = null, Action? stopNotificationSound = null,
         ISharedImmediateTexture? administratorIcon = null, ISharedImmediateTexture? sponsorIcon = null)
     {
@@ -86,9 +87,6 @@ internal sealed partial class FriendsUiManager : IDisposable
         this.playNotificationSound = playNotificationSound; this.stopNotificationSound = stopNotificationSound;
         // Recreating a view against an already-live controller is not a new arrival.
         incoming.Update(controller.Snapshot, false, this.clock());
-        // This live component owns the bounded message model even while its windows
-        // are closed. Only its lifetime enables delivery acknowledgements.
-        controller.AttachConsumer();
     }
     public FriendsChatSnapshot Snapshot => controller.Snapshot;
     public void DrawAccountName(CloudClientSnapshot account)
@@ -355,5 +353,5 @@ internal sealed partial class FriendsUiManager : IDisposable
         ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 9); ImGui.PushStyleVar(ImGuiStyleVar.PopupRounding, 9);
     }
     private static void PopTheme() { ImGui.PopStyleVar(2); ImGui.PopStyleColor(2); ControlCenterWindow.PopTheme(); }
-    public void Dispose() { controller.DetachConsumer(); Hide(); }
+    public void Dispose() => Hide();
 }
