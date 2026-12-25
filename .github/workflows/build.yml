@@ -130,6 +130,15 @@ jobs:
             "vendor/BundledActPlugins" (Join-Path $env:RUNNER_TEMP "triggernometry-shutdown-save-smoke")
           if ($LASTEXITCODE -ne 0) { throw "Triggernometry shutdown save regression." }
 
+      - name: Run Triggernometry startup file sharing regression
+        shell: pwsh
+        run: |
+          & "tests/DalamudActCompat.HostSmokeTests/bin/Release/net10.0-windows/DalamudActCompat.HostSmokeTests.exe" `
+            --probe-triggernometry-startup-files `
+            "tests/DalamudActCompat.HostSmokeTests/bin/Release/net10.0-windows/DalamudActCompat.Host.exe" `
+            "vendor/BundledActPlugins" (Join-Path $env:RUNNER_TEMP "triggernometry-startup-files-smoke")
+          if ($LASTEXITCODE -ne 0) { throw "Triggernometry startup file sharing regression." }
+
       - name: Run encounter drawing diagnostics regression
         shell: pwsh
         run: |
