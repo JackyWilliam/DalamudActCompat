@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Dalamud.Bindings.ImGui;
+using DalamudActCompat.Account;
 using DalamudActCompat.Infrastructure.Cloud;
 using DalamudActCompat.Plugin;
 using DalamudActCompat.UI;
@@ -12,7 +13,7 @@ internal static partial class FriendsUiSmokeTests
 {
     private static void NotificationModel()
     {
-        var api = new Fake(); var model = new FriendsIncomingNotifications();
+        var api = new FakeAccountFriends(); var model = new FriendsIncomingNotifications();
         CloudChatMessage Message(long id, bool own = false) => new(id, api.Id,
             new("user", own ? api.Self.Id : api.Peer.Id, "sender"), own ? api.Peer.Id : api.Self.Id, id, Guid.NewGuid(), "消息 " + id, null, "history", DateTimeOffset.UtcNow, null);
         var state = FriendsChatSnapshot.Empty(api.FriendsSession) with { Friends = new([], 0, [], CloudChatPolicy.Notice, api.Self),
@@ -82,7 +83,7 @@ internal static partial class FriendsUiSmokeTests
         Console.WriteLine("Friends notifications: bootstrap/ACK/account/mute dedupe, bounded lifetime, quick metadata, local preferences and four decoded audio assets passed (no audio played).");
     }
 
-    private static unsafe void NotificationFrames(Fake api, FriendsChatController controller, NativeUiRasterizer raster, string? output)
+    private static unsafe void NotificationFrames(FakeAccountFriends api, AccountFriends controller, NativeUiRasterizer raster, string? output)
     {
         var io = ImGui.GetIO(); io.DisplaySize = new(1440, 1000); io.FontGlobalScale = 1; io.DeltaTime = 1f / 60;
         var context = ImGui.GetCurrentContext(); var configuration = new PluginConfiguration(); long now = 10000; var sounds = 0;

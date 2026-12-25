@@ -18,6 +18,7 @@ using DalamudActCompat.Encounters;
 using DalamudActCompat.Fflogs;
 using DalamudActCompat.Fflogs.Upload;
 using DalamudActCompat.Infrastructure.Diagnostics;
+using DalamudActCompat.Account;
 using DalamudActCompat.Infrastructure.Cloud;
 using DalamudActCompat.Infrastructure.Ipc;
 using DalamudActCompat.Infrastructure.Logging;
@@ -104,8 +105,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly CloudRoleNotice cloudSponsorNotice;
     private readonly FactoryResetService factoryResetService;
     private readonly FactoryResetOperationCoordinator factoryResetOperations;
-    private readonly CloudClientService cloudClient;
-    private readonly FriendsChatController friendsController;
+    private readonly AccountClient accountClient;
+    private readonly AccountBackups accountBackups;
     private readonly FriendsUiManager friendsUi;
     private readonly FriendsNotificationSound friendsNotificationSound;
     private readonly NativeAudioManager nativeAudioManager;
@@ -312,10 +313,16 @@ public sealed class Plugin : IDalamudPlugin
                 ? CloudBackupRegions.Chinese
                 : CloudBackupRegions.Global;
         };
-        cloudClient = new CloudClientService(paths);
-        friendsController = new FriendsChatController(cloudClient,
-            new FriendsLocalStateStore(Path.Combine(paths.ConfigDirectory, "friends-state")));
-        enforcedCloudBan = cloudClient.ActiveBan;
+        // Sign-in, friends and cloud backup live in a separate program (docs/account-program.md).
+        // It starts at the end of this constructor, once everything that listens to it exists.
+        var accountPackageDirectory = Path.Combine(
+            pluginInterface.AssemblyLocation.Directory?.FullName ?? AppContext.BaseDirectory, "account");
+        accountClient = new AccountClient(
+            () => AccountPackage.Read(accountPackageDirectory).Install(AccountPackage.DefaultInstallRoot),
+            () => new AccountHello(AccountHello.CurrentPluginVersion, CloudBackupRegions.Current,
+                paths.ConfigDirectory, paths.CloudRollbackDirectory),
+            logger);
+        accountBackups = new AccountBackups(accountClient, new PortableConfigurationBackupService(), paths.ConfigDirectory);
         var configuredLogDirectory = string.IsNullOrWhiteSpace(configuration.LogDirectory)
             ? paths.CombatLogDirectory
             : configuration.LogDirectory;
@@ -590,7 +597,7 @@ public sealed class Plugin : IDalamudPlugin
         DactTheme.UltimateAssets = new UltimateSkinAssets(icon =>
             textureProvider.GetFromGameIcon(new GameIconLookup(icon)).TryGetWrap(out var wrap, out _) ? wrap : null);
         ultimateClearState = new UltimateClearState(clientState, playerState);
-        SkinCatalog.UltimateUnlocked = () => cloudClient.Snapshot is { IsSignedIn: true, ActiveBan: null, UltimateSkinsUnlocked: true };
+        SkinCatalog.UltimateUnlocked = () => accountClient.Snapshot is { IsSignedIn: true, ActiveBan: null, UltimateSkinsUnlocked: true };
         liquidGlass = new LiquidGlassRenderer(error => logger.Error(error, "Liquid glass rendering failed; using the fallback surface."));
         DactTheme.GlassRenderer = liquidGlass;
         inGameOverlayRenderer = new InGameOverlayRenderer(textureProvider, text, SaveConfiguration, log);
@@ -801,41 +808,54 @@ public sealed class Plugin : IDalamudPlugin
             parserEngine.ResetCurrentEncounter,
             name => _ = actRuntime.ApplyOverlayWindowSettings(name),
             new CloudUiBridge(
-                () => cloudOperationGuard.GetUiSnapshot(cloudClient.Snapshot),
-                request => StartCloudOperation(token => cloudClient.RegisterAsync(
-                    request.Username,
-                    request.Password,
-                    request.ActivationKey,
-                    request.RememberLogin,
-                    token)),
-                request => StartCloudOperation(token => cloudClient.LoginAsync(
-                    request.Username,
-                    request.Password,
-                    request.RecoveryKey,
-                    request.RememberLogin,
-                    token)),
-                request => StartCloudOperation(token => cloudClient.ResetPasswordAsync(
-                    request.Username,
-                    request.ResetCode,
-                    request.NewPassword,
-                    request.RecoveryKey,
-                    request.RememberLogin,
-                    request.Method,
-                    token)),
-                () => StartCloudOperation(cloudClient.LogoutAsync),
-                () => StartCloudOperation(cloudClient.RefreshBackupsAsync),
-                inviteeContact => StartCloudOperation(
-                    token => cloudClient.CreateInvitationAsync(inviteeContact, token)),
+                () => cloudOperationGuard.GetUiSnapshot(accountClient.Snapshot),
+                request => StartAccountRequest(new AccountRequest
+                {
+                    Operation = AccountProtocol.Register,
+                    Username = request.Username,
+                    Password = request.Password,
+                    ActivationKey = request.ActivationKey,
+                    RememberLogin = request.RememberLogin,
+                }),
+                request => StartAccountRequest(new AccountRequest
+                {
+                    Operation = AccountProtocol.Login,
+                    Username = request.Username,
+                    Password = request.Password,
+                    RecoveryKey = request.RecoveryKey,
+                    RememberLogin = request.RememberLogin,
+                }),
+                request => StartAccountRequest(new AccountRequest
+                {
+                    Operation = AccountProtocol.ResetPassword,
+                    Username = request.Username,
+                    ResetCode = request.ResetCode,
+                    Password = request.NewPassword,
+                    RecoveryKey = request.RecoveryKey,
+                    UseRecoveryKey = request.Method == CloudPasswordResetMethod.RecoveryKey,
+                    RememberLogin = request.RememberLogin,
+                }),
+                () => StartAccountRequest(new AccountRequest { Operation = AccountProtocol.Logout }),
+                () =>
+                {
+                    accountBackups.ForgetPreview();
+                    StartAccountRequest(new AccountRequest { Operation = AccountProtocol.RefreshBackups });
+                },
+                inviteeContact => StartAccountRequest(new AccountRequest
+                    { Operation = AccountProtocol.CreateInvitation, Text = inviteeContact }),
                 StartCloudUpload,
-                backupId => StartCloudOperation(
-                    token => cloudClient.PreviewRestoreAsync(backupId, token)),
+                backupId => StartCloudOperation(token => accountBackups.PreviewAsync(backupId, token)),
                 StartCloudRestore,
                 StartCloudRollback,
-                () => StartCloudOperation(cloudClient.CreateDiscordLinkCodeAsync),
-                cloudClient.HasRecoveryKeyFor,
-                () => StartCloudOperation(cloudClient.RefreshRecoveryStatusAsync),
-                (deviceIds, all) => StartCloudOperation(token => cloudClient.ResolveDeviceLimitAsync(deviceIds, all, token)),
-                cloudClient.CancelDeviceLimit));
+                () => StartAccountRequest(new AccountRequest { Operation = AccountProtocol.CreateDiscordCode }),
+                accountClient.HasRecoveryKeyFor,
+                () => StartAccountRequest(new AccountRequest { Operation = AccountProtocol.RefreshRecovery }),
+                (deviceIds, all) => StartAccountRequest(new AccountRequest
+                    { Operation = AccountProtocol.ResolveDeviceLimit, DeviceIds = deviceIds, SignOutAll = all }),
+                accountClient.CancelDeviceLimit,
+                () => accountBackups.RestorePreview,
+                () => accountClient.Problem is not null,
+                accountClient.Retry));
         friendsNotificationSound = new FriendsNotificationSound(
             pluginAssemblyDirectory,
             message => logger.Warning(message),
@@ -851,7 +871,7 @@ public sealed class Plugin : IDalamudPlugin
                 $"friend-message-{soundIndex + 1}.mp3");
             nativeAudioManager.PlaySoundFile(soundPath, 100, "ui-test");
         };
-        friendsUi = new FriendsUiManager(friendsController, settingsWindow.OpenFriends, configuration,
+        friendsUi = new FriendsUiManager(accountClient.Friends, settingsWindow.OpenFriends, configuration,
             playNotificationSound: () => friendsNotificationSound.Play(configuration.FriendNotificationSound, configuration.FriendNotificationSoundVolume),
             stopNotificationSound: friendsNotificationSound.Stop,
             administratorIcon: administratorIcon, sponsorIcon: sponsorIcon);
@@ -878,8 +898,8 @@ public sealed class Plugin : IDalamudPlugin
         scenePresets = new ScenePresetController(configuration, clientState, condition, dataManager,
             SetMeterVisible, OpenHtmlOverlay, CloseHtmlOverlay, SaveConfiguration);
         settingsWindow.ScenePresets = scenePresets;
-        settingsWindow.SubmitFeedback = request => cloudClient.SubmitFeedbackAsync(request, CancellationToken.None);
-        settingsWindow.ListFeedback = () => cloudClient.ListFeedbackAsync(CancellationToken.None);
+        settingsWindow.SubmitFeedback = accountClient.SubmitFeedbackAsync;
+        settingsWindow.ListFeedback = accountClient.ListFeedbackAsync;
         // Always answered (empty when cancelled): the feedback dialog waits for it to come back.
         settingsWindow.PickScreenshots = done => filePicker.OpenFile("screenshots",
             text.Get("选择截图", "Choose screenshots"), [".png", ".jpg", ".jpeg"],
@@ -959,15 +979,17 @@ public sealed class Plugin : IDalamudPlugin
             StartHostResourceDownload,
             CancelHostResourceDownload);
         cloudBanNoticeWindow = new CloudBanNoticeWindow(text, logoTexture,
-            () => cloudClient.Snapshot, cloudClient.BeginBanRecheck);
+            () => accountClient.Snapshot, accountClient.RecheckBan);
         day0HookNoticeWindow = new Day0HookNoticeWindow(
             text,
             logoTexture,
             AcknowledgeDay0FallbackNotice);
         cloudAdministratorNotice = new CloudRoleNotice(text, administratorIcon, (username, grantId) =>
-            StartCloudOperation(token => cloudClient.AcknowledgeAdministratorAsync(username, grantId, token)));
+            StartAccountRequest(new AccountRequest
+                { Operation = AccountProtocol.AcknowledgeAdministrator, Username = username, Id = grantId }));
         cloudSponsorNotice = new CloudRoleNotice(text, sponsorIcon, (username, grantId) =>
-            StartCloudOperation(token => cloudClient.AcknowledgeSponsorAsync(username, grantId, token)), kind: CloudRoleNoticeKind.Sponsor);
+            StartAccountRequest(new AccountRequest
+                { Operation = AccountProtocol.AcknowledgeSponsor, Username = username, Id = grantId }), kind: CloudRoleNoticeKind.Sponsor);
         launcherWindow = new LauncherWindow(
             configuration,
             logoTexture,
@@ -1026,26 +1048,20 @@ public sealed class Plugin : IDalamudPlugin
             configuration,
             logger,
             canStartParser: IsDactAccessAllowed);
-        cloudClient.BanReceived += OnCloudBanReceived;
-        cloudClient.BanLifted += OnCloudBanLifted;
+        accountClient.BanReceived += OnCloudBanReceived;
+        accountClient.BanLifted += OnCloudBanLifted;
         // Framework updates were subscribed before parser consumers to preserve frame
         // ordering. They may run during construction, so expose UI state only now.
         Volatile.Write(ref pluginInitialized, 1);
-        if (enforcedCloudBan is { } startupBan)
+        StartInitialResourcePreparation();
+        // A ban saved on this computer arrives in the program's first state, as BanReceived;
+        // until then the account counts as signed out, so nothing it gates can start.
+        accountClient.Start();
+        StartBackgroundOperation(() =>
         {
-            OnCloudBanReceived(startupBan);
-            // The marker monitor starts with the cloud client and can confirm an unban
-            // while this comparatively large constructor is still wiring its subscribers.
-            if (cloudClient.ActiveBan is null)
-            {
-                OnCloudBanLifted(startupBan);
-            }
-        }
-        else
-        {
-            StartInitialResourcePreparation();
-            StartCloudOperation(cloudClient.InitializeAsync);
-        }
+            AccountBackups.RemoveLeftovers();
+            return Task.CompletedTask;
+        });
     }
 
     public string Name => "DACT";
@@ -1105,8 +1121,8 @@ public sealed class Plugin : IDalamudPlugin
         DalamudActCompat.UI.Kit.DactFonts.Dispose();
         services.PluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
         services.PluginInterface.UiBuilder.OpenMainUi -= OpenMainUi;
-        cloudClient.BanReceived -= OnCloudBanReceived;
-        cloudClient.BanLifted -= OnCloudBanLifted;
+        accountClient.BanReceived -= OnCloudBanReceived;
+        accountClient.BanLifted -= OnCloudBanLifted;
         triggernometryNativeBridge.Dispose();
         inGameOverlayRenderer.Dispose();
         pictoActOverlay.Dispose();
@@ -1164,7 +1180,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void DrawCore()
     {
-        var appearanceAccount = cloudClient.Snapshot;
+        var appearanceAccount = accountClient.Snapshot;
         DactTheme.SetCurrent(configuration.Appearance, appearanceAccount.IsSignedIn && appearanceAccount.ActiveBan is null, appearanceAccount.Sponsor?.Tier ?? 0);
         liquidGlass.BeginFrame(services.PluginInterface.UiBuilder.DeviceHandle, DactTheme.Palette.Glass || DactTheme.Palette.Rain || settingsWindow.NeedsGlassPreview);
         // Dalamud releases a shared texture ~2 s after its last use. Touch the ones DACT's windows
@@ -1186,7 +1202,7 @@ public sealed class Plugin : IDalamudPlugin
             windowSystem.Draw();
             return;
         }
-        if (!cloudClient.Snapshot.CanUseDact)
+        if (!accountClient.Snapshot.CanUseDact)
         {
             // Authentication can be revoked by a network callback between Framework frames.
             // Close every functional window before this same UI frame is rendered.
@@ -1241,17 +1257,17 @@ public sealed class Plugin : IDalamudPlugin
         using var appearanceFrame = DactTheme.PushFrame();
         windowSystem.Draw();
         friendsUi.Draw(settingsWindow.IsOpen, services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat]);
-        cloudAdministratorNotice.Draw(cloudClient.Snapshot);
-        if (!cloudAdministratorNotice.IsOpen) cloudSponsorNotice.Draw(cloudClient.Snapshot);
+        cloudAdministratorNotice.Draw(accountClient.Snapshot);
+        if (!cloudAdministratorNotice.IsOpen) cloudSponsorNotice.Draw(accountClient.Snapshot);
     }
 
     private bool IsDactAccessAllowed()
         => Volatile.Read(ref cloudAccessBlocked) == 0 &&
-           Volatile.Read(ref cloudRuntimeAuthorized) != 0 && cloudClient.Snapshot.CanUseDact;
+           Volatile.Read(ref cloudRuntimeAuthorized) != 0 && accountClient.Snapshot.CanUseDact;
 
     private void SynchronizeCloudAuthenticationState()
     {
-        var account = cloudClient.Snapshot;
+        var account = accountClient.Snapshot;
         ShowDiscordBindingNotification(account);
         var authenticated = account.CanUseDact && Volatile.Read(ref cloudAccessBlocked) == 0;
         var nextState = authenticated ? 1 : 0;
@@ -1748,7 +1764,7 @@ public sealed class Plugin : IDalamudPlugin
             cloudBanNoticeWindow.Show(enforcedCloudBan, Volatile.Read(ref cloudBanLifted) != 0, requiresRestart: true);
             return;
         }
-        if (!cloudClient.Snapshot.CanUseDact)
+        if (!accountClient.Snapshot.CanUseDact)
         {
             settingsWindow.LocateAnimated();
             return;
@@ -1925,7 +1941,7 @@ public sealed class Plugin : IDalamudPlugin
             logger.Warning("DACT command ignored because cloud access is banned.");
             return;
         }
-        if (!cloudClient.Snapshot.CanUseDact)
+        if (!accountClient.Snapshot.CanUseDact)
         {
             settingsWindow.LocateAnimated();
             logger.Warning("DACT command ignored until cloud authentication succeeds.");
@@ -2108,7 +2124,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             if (Volatile.Read(ref pluginDisposing) == 0)
             {
-                cloudClient.ReportExternalFailure(new IOException(
+                accountClient.ReportFailure(new IOException(
                     $"无法保存当前 DACT 主配置；自动云同步已暂停。请修复写盘问题后重新保存：{ex.GetBaseException().Message}"));
             }
             logger.Error(ex, "Failed to save plugin configuration.");
@@ -2852,24 +2868,24 @@ public sealed class Plugin : IDalamudPlugin
             }
             catch (OperationCanceledException) when (cloudOperationCancellation.IsCancellationRequested)
             {
-                // Plugin unload cancels network work before disposing the HTTP client.
+                // Plugin unload cancels the request before stopping the account program.
             }
             catch (Exception ex)
             {
-                cloudClient.ReportExternalFailure(ex);
+                accountClient.ReportFailure(ex);
                 logger.Error(ex, "Cloud account operation failed.");
             }
         });
     }
 
+    private void StartAccountRequest(AccountRequest request)
+        => StartCloudOperation(token => accountClient.SendAsync(request, token));
+
     private void StartCloudUpload()
         => StartCloudOperation(token => RunCloudFileOperationAsync(
             async operationToken =>
             {
-                var uploaded = await cloudClient.UploadAsync(
-                        paths.ConfigDirectory,
-                        operationToken)
-                    .ConfigureAwait(false);
+                var uploaded = await accountBackups.UploadAsync(automatic: false, operationToken).ConfigureAwait(false);
                 if (uploaded)
                 {
                     Interlocked.Exchange(ref cloudAutoSyncDueUtcTicks, 0);
@@ -2907,7 +2923,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             return;
         }
-        if (cloudOperationGuard.IsBusy || cloudClient.Snapshot.IsBusy ||
+        if (cloudOperationGuard.IsBusy || accountClient.Snapshot.IsBusy ||
             services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] ||
             !cloudRuntimeTransitionTask.IsCompletedSuccessfully ||
             Interlocked.CompareExchange(ref cloudAutoSyncRunning, 1, 0) != 0)
@@ -2932,9 +2948,8 @@ public sealed class Plugin : IDalamudPlugin
         {
             try
             {
-                await cloudClient.AutoUploadIfChangedAsync(paths.ConfigDirectory, token)
-                    .ConfigureAwait(false);
-                if (cloudClient.Snapshot is { IsSignedIn: true, StatusIsError: true })
+                await accountBackups.UploadAsync(automatic: true, token).ConfigureAwait(false);
+                if (accountClient.Snapshot is { IsSignedIn: true, StatusIsError: true })
                 {
                     Interlocked.Exchange(
                         ref cloudAutoSyncDueUtcTicks,
@@ -2956,13 +2971,13 @@ public sealed class Plugin : IDalamudPlugin
 
     private void StartCloudRestore(string backupId)
         => StartCloudOperation(token => RunCloudFileOperationAsync(
-            operationToken => cloudClient.RestoreAsync(backupId, operationToken),
+            operationToken => accountBackups.RestoreAsync(backupId, operationToken),
             keepStoppedAfterSuccess: true,
             token));
 
     private void StartCloudRollback()
         => StartCloudOperation(token => RunCloudFileOperationAsync(
-            cloudClient.RollbackAsync,
+            accountBackups.RollbackAsync,
             keepStoppedAfterSuccess: true,
             token));
 
@@ -3048,7 +3063,7 @@ public sealed class Plugin : IDalamudPlugin
                         using var rollbackTimeout =
                             CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
                         rollbackTimeout.CancelAfter(TimeSpan.FromMinutes(1));
-                        var rolledBack = await cloudClient.RollbackAsync(rollbackTimeout.Token)
+                        var rolledBack = await accountBackups.RollbackAsync(rollbackTimeout.Token)
                             .ConfigureAwait(false);
                         if (!rolledBack)
                         {
@@ -5264,8 +5279,7 @@ public sealed class Plugin : IDalamudPlugin
         await ShutdownBackgroundOperationsAsync().ConfigureAwait(false);
         friendsUi.Dispose();
         friendsNotificationSound.Dispose();
-        friendsController.Dispose();
-        cloudClient.Dispose();
+        await accountClient.StopAsync().ConfigureAwait(false);
         // The provider captures this plugin instance; drop it so an unloaded plugin is not
         // kept alive, and a reload starts from "region unknown" again.
         CloudBackupRegions.Provider = null;
@@ -5769,15 +5783,15 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         SynchronizeCloudAuthenticationState();
-        var skinAccount = cloudClient.Snapshot;
+        var skinAccount = accountClient.Snapshot;
         if (skinAccount is { CanUseDact: true, UltimateSkinsUnlocked: false, SkinAccountId: { } skinAccountId } &&
             ultimateClearState.CompletedDuty() is > 0 and var completedUltimate)
-            cloudClient.ObserveUltimateClear(skinAccountId, completedUltimate);
+            accountClient.ObserveUltimateClear(skinAccountId, completedUltimate);
         if (Environment.TickCount64 >= nextFriendDutyCheck)
         {
             nextFriendDutyCheck = Environment.TickCount64 + 500;
-            if (cloudClient.FriendDutySharingSession is { } sharingSession)
-                cloudClient.SetFriendDutyActivity(sharingSession, friendDutyProvider.Read(services.ClientState, services.Condition));
+            if (accountClient.DutySharing)
+                accountClient.ShareDuty(friendDutyProvider.Read(services.ClientState, services.Condition));
         }
         TryStopParserForCloudBanOnFrameworkThread();
         overlayHotkeys.DispatchPending(HandleOverlayHotkey);

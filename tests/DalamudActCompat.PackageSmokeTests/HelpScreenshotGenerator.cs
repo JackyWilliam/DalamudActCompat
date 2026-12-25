@@ -172,7 +172,7 @@ internal static class HelpScreenshotGenerator
                 Username: account.SignedIn ? "WarriorOfLight" : null,
                 SessionExpiresAt: account.SignedIn ? DateTimeOffset.UtcNow.AddDays(30) : null, Backups: [],
                 StatusMessage: string.Empty, StatusIsError: false, RecoveryKeyToSave: null,
-                RestorePreview: null, LastRollbackPath: null, HasSavedRecoveryKey: account.SignedIn,
+                LastRollbackPath: null, HasSavedRecoveryKey: account.SignedIn,
                 Recovery: account.SignedIn
                     ? new CloudRecoveryStatus(Available: true, Protected: account.DiscordBound,
                         DiscordBound: account.DiscordBound, BoundAccounts: account.DiscordBound ? 1 : 0, DiscordAvailable: true)

@@ -1,0 +1,12 @@
+DactAccount
+Copyright (c) 2026 Raynor. All rights reserved.
+
+本程序的源代码不公开，也不属于 Dalamud ACT Compat（DACT）的 GPL-3.0 部分。
+
+允许：随 DACT 官方发布包原样分发编译后的 DactAccount.exe。
+未经书面许可，不得：修改、反编译后再发布，或单独分发本程序。
+
+例外：src/DactAccount/Protocol/ 里的文件按 MIT 许可证发布，
+许可证全文见各文件开头。DACT 插件使用同样的文件与本程序通信。
+
+本程序按“现状”提供，不附带任何担保。

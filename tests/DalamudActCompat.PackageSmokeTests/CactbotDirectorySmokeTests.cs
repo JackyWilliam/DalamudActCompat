@@ -30,45 +30,45 @@ internal static class CactbotDirectorySmokeTests
         File.WriteAllBytes(Path.Combine(user, "raidboss", "resources", "sound.wav"), [1, 2, 3, 4]);
         File.WriteAllText(Path.Combine(destination, "old.js"), "old local script");
         var backups = new PortableConfigurationBackupService();
-        var key = backups.GenerateRecoveryKey();
-        var archive = await backups.ExportEncryptedAsync(Path.Combine(source, "DalamudActCompat"), Path.Combine(root, "first.enc"), key, default);
+        var archivePath = Path.Combine(root, "first.zip");
+        var archive = await backups.ExportAsync(Path.Combine(source, "DalamudActCompat"), archivePath, default);
         Check(backups.IsIncludedPath(Path.Combine(source, "DalamudActCompat"), Path.Combine(user, "raidboss.js")), "External changes are outside sync scope.");
         Check(CactbotDirectoryPicker.Normalize(new Uri(user).AbsoluteUri) == user && CactbotDirectoryPicker.Normalize(" ") == string.Empty,
             "Directory input rejected a file URI or default path.");
-        var preview = await backups.PreviewRestoreAsync(archive.ArchivePath, Path.Combine(target, "DalamudActCompat"), key, default);
+        var preview = await backups.PreviewRestoreAsync(archivePath, Path.Combine(target, "DalamudActCompat"), default);
         Check(preview.Scopes.Single(scope => scope.RelativePath == CactbotUserDirectoryStorage.UserScope).AddedFiles == 3,
             "Preview did not compare the actual external directory.");
-        var rollback = Path.Combine(root, "undo.enc");
-        await backups.RestoreEncryptedAsync(archive.ArchivePath, Path.Combine(target, "DalamudActCompat"), rollback, key, default);
+        var rollback = Path.Combine(root, "undo.zip");
+        await backups.RestoreKeepingAsync(archivePath, Path.Combine(target, "DalamudActCompat"), rollback);
         Check(CactbotUserDirectoryStorage.Read(target) == destination && File.ReadAllText(Path.Combine(destination, "raidboss.js")) == "// original trigger" &&
               File.ReadAllBytes(Path.Combine(destination, "raidboss", "resources", "sound.wav")).SequenceEqual(new byte[] { 1, 2, 3, 4 }) &&
               !File.Exists(Path.Combine(destination, "old.js")), "Custom restore lost the local path, scripts, resources or snapshot replacement semantics.");
         Check(File.ReadAllText(Path.Combine(target, "DalamudActCompat", "Config", "Triggernometry.config.xml")) == "<trigger />" &&
               File.ReadAllText(Path.Combine(target, "DalamudActCompat", "Config", "PostNamazu.config.xml")) == "<postnamazu />",
             "Cactbot mapping damaged another plugin's backup scope.");
-        await backups.RestoreEncryptedAsync(rollback, Path.Combine(target, "DalamudActCompat"), Path.Combine(root, "undo-undo.enc"), key, default);
+        await backups.RestoreKeepingAsync(rollback, Path.Combine(target, "DalamudActCompat"), Path.Combine(root, "undo-undo.zip"));
         Check(File.ReadAllText(Path.Combine(destination, "old.js")) == "old local script" && !File.Exists(Path.Combine(destination, "raidboss.js")), "External rollback did not recover the previous directory.");
-        await backups.RestoreEncryptedAsync(archive.ArchivePath, Path.Combine(fresh, "DalamudActCompat"), Path.Combine(root, "fresh-undo.enc"), key, default);
+        await backups.RestoreKeepingAsync(archivePath, Path.Combine(fresh, "DalamudActCompat"), Path.Combine(root, "fresh-undo.zip"));
         Check(CactbotUserDirectoryStorage.Read(fresh) == string.Empty && File.Exists(Path.Combine(fresh, CactbotUserDirectoryStorage.UserScope, "raidboss.js")),
             "A fresh computer used the source computer's absolute path.");
         var failingArchive = new PortableConfigurationArchiveService { BeforeScopeCommit = (_, scope) =>
         { if (scope == CactbotUserDirectoryStorage.OverlayScope) throw new IOException("Injected failure after the custom directory commit."); } };
-        var failing = new PortableConfigurationBackupService(failingArchive, new PortableConfigurationEncryptionService());
-        try { await failing.RestoreEncryptedAsync(archive.ArchivePath, Path.Combine(target, "DalamudActCompat"), Path.Combine(root, "failed-undo.enc"), key, default); throw new Exception("Injected failure was ignored."); }
+        var failing = new PortableConfigurationBackupService(failingArchive);
+        try { await failing.RestoreKeepingAsync(archivePath, Path.Combine(target, "DalamudActCompat"), Path.Combine(root, "failed-undo.zip")); throw new Exception("Injected failure was ignored."); }
         catch (IOException ex) when (ex.Message.StartsWith("Injected", StringComparison.Ordinal)) { }
         Check(File.ReadAllText(Path.Combine(destination, "old.js")) == "old local script" && !File.Exists(Path.Combine(destination, "raidboss.js")), "Failed restore left the external scope changed.");
         File.AppendAllText(Path.Combine(user, "raidboss.js"), "\n// edited");
-        var edited = await backups.ExportEncryptedAsync(Path.Combine(source, "DalamudActCompat"), Path.Combine(root, "edited.enc"), key, default);
-        Check(edited.ContentId != archive.ContentId, "External script edits did not change the cloud content fingerprint.");
+        var edited = await backups.ExportAsync(Path.Combine(source, "DalamudActCompat"), Path.Combine(root, "edited.zip"), default);
+        Check(edited.ContentFingerprint != archive.ContentFingerprint, "External script edits did not change the cloud content fingerprint.");
         VerifyPickerAndLoading(root, user, destination);
         await VerifyNativePickerAsync(user, destination);
-        try { await backups.ExportEncryptedAsync(Path.Combine(source, "DalamudActCompat"), Path.Combine(user, "inside.enc"), key, default); throw new Exception("Backup output inside the selected directory was accepted."); }
+        try { await backups.ExportAsync(Path.Combine(source, "DalamudActCompat"), Path.Combine(user, "inside.zip"), default); throw new Exception("Backup output inside the selected directory was accepted."); }
         catch (InvalidOperationException) { }
         if (externalRoot is not null) Directory.Delete(destination, recursive: true);
         Setup(source, root);
-        try { await backups.ExportEncryptedAsync(Path.Combine(source, "DalamudActCompat"), Path.Combine(testRoot, "overlap.enc"), key, default); throw new Exception("Overlapping source escaped validation."); }
+        try { await backups.ExportAsync(Path.Combine(source, "DalamudActCompat"), Path.Combine(testRoot, "overlap.zip"), default); throw new Exception("Overlapping source escaped validation."); }
         catch (InvalidDataException) { }
-        Console.WriteLine("Cactbot directory: custom/default cross-machine encrypted restore, preview, resources, rollback, injected failure, other plugin scopes and change detection passed.");
+        Console.WriteLine("Cactbot directory: custom/default cross-machine restore, preview, resources, rollback, injected failure, other plugin scopes and change detection passed.");
     }
 
     private static void VerifyPickerAndLoading(string root, string user, string destination)

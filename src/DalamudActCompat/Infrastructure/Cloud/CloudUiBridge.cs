@@ -1,3 +1,5 @@
+using DalamudActCompat.Infrastructure.Storage;
+
 namespace DalamudActCompat.Infrastructure.Cloud;
 
 internal sealed record CloudRegistrationRequest(
@@ -44,7 +46,10 @@ public sealed class CloudUiBridge
         Func<string, bool>? hasRecoveryKeyFor = null,
         Action? refreshRecoveryStatus = null,
         Action<IReadOnlyList<string>, bool>? resolveDeviceLimit = null,
-        Action? cancelDeviceLimit = null)
+        Action? cancelDeviceLimit = null,
+        Func<PortableConfigurationBackupPreview?>? getRestorePreview = null,
+        Func<bool>? canRetryAccountProgram = null,
+        Action? retryAccountProgram = null)
     {
         GetSnapshot = getSnapshot;
         Register = register;
@@ -62,6 +67,9 @@ public sealed class CloudUiBridge
         RefreshRecoveryStatus = refreshRecoveryStatus ?? (() => { });
         ResolveDeviceLimit = resolveDeviceLimit ?? ((_, _) => { });
         CancelDeviceLimit = cancelDeviceLimit ?? (() => { });
+        GetRestorePreview = getRestorePreview ?? (() => null);
+        CanRetryAccountProgram = canRetryAccountProgram ?? (() => false);
+        RetryAccountProgram = retryAccountProgram ?? (() => { });
     }
 
     internal Func<CloudClientSnapshot> GetSnapshot { get; }
@@ -81,4 +89,9 @@ public sealed class CloudUiBridge
     // The device-limit prompt's answer: device ids to sign out, or true to sign out all others.
     internal Action<IReadOnlyList<string>, bool> ResolveDeviceLimit { get; }
     internal Action CancelDeviceLimit { get; }
+    internal Func<PortableConfigurationBackupPreview?> GetRestorePreview { get; }
+    // True while the account program is down and will not come back without the player's help
+    // (quarantined by antivirus software, for example).
+    internal Func<bool> CanRetryAccountProgram { get; }
+    internal Action RetryAccountProgram { get; }
 }

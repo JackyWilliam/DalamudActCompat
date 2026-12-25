@@ -8,6 +8,7 @@ obj/
 *.snupkg
 *.zip
 !vendor/BundledCactbot/*.zip
+!vendor/DactAccount/*.zip
 !vendor/BundledActPlugins/silverdasher/*.zip
 !vendor/BundledActPlugins/matcha/*.zip
 artifacts/
