@@ -12,6 +12,7 @@ internal static class CloudBanRecoverySmokeTests
         foreach (var result in new[] { "released", "wrong-password", "account", "device", "cascade", "network", "inactive-session", "broken-shared-store", "damaged-marker", "directory-marker" })
             await VerifyAsync(root, result);
         await VerifyDelayedMonitorAsync(root);
+        await VerifyRejectedSavedLoginAsync(root);
         Console.WriteLine("Ban recovery: missing old token, rejected credentials, active bans, network failure, invalid session, and unreadable shared state passed.");
     }
 
@@ -49,6 +50,48 @@ internal static class CloudBanRecoverySmokeTests
             Check(client.ActiveBan is null && !File.Exists(paths.CloudBanFile), "A delayed old-token response restored a cleared ban.");
         }
         finally { release.TrySetResult(); }
+    }
+
+    // Started with a ban marker and a saved login the server no longer accepts. No startup sign-in
+    // runs while banned, so nothing would ever end a busy state set here, and the ban window
+    // disables 重新验证解封 while busy: the player could not verify the removed ban.
+    private static async Task VerifyRejectedSavedLoginAsync(string root)
+    {
+        foreach (var answer in new[] { "unauthorized", "inactive", "offline" })
+        {
+            var paths = new PluginPaths(Path.Combine(root, "ban-recovery-saved-login-" + answer)); paths.EnsureCreated();
+            var store = new CloudCredentialStore(paths.CloudCredentialFile);
+            store.Save(new("fixture", "old-token", DateTimeOffset.UtcNow.AddDays(1), new PortableConfigurationBackupService().GenerateRecoveryKey()));
+            var banStore = new CloudBanStore(paths.CloudBanFile);
+            banStore.Save(new("account_banned", "account", DateTimeOffset.UtcNow.AddDays(-1), null, "fixture"));
+            var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var handler = new ScriptedHttpMessageHandler(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path.EndsWith("/auth/login"))
+                    return Json(HttpStatusCode.OK, new { token = "new-token", tokenType = "Bearer", expiresAt = DateTimeOffset.UtcNow.AddDays(1), user = new { id = "id", username = "fixture" } });
+                if (path.EndsWith("/auth/logout")) return Json(HttpStatusCode.OK, new { ok = true });
+                if (request.Headers.Authorization?.Parameter == "new-token")
+                    return Json(HttpStatusCode.OK, new { banned = false, sessionActive = true, wasBanRevoked = false });
+                answered.TrySetResult();
+                return answer switch
+                {
+                    "unauthorized" => Json(HttpStatusCode.Unauthorized, new { error = "unauthorized", message = "Session is gone" }),
+                    "inactive" => Json(HttpStatusCode.OK, new { banned = false, sessionActive = false, wasBanRevoked = false }),
+                    _ => throw new HttpRequestException("fixture offline"),
+                };
+            });
+            using var http = new HttpClient(handler) { BaseAddress = new("https://fixture.invalid/") };
+            using var api = new CloudApiClient(http);
+            using var client = new CloudClientService(paths, api, store, banStore, new(paths.CloudDeviceFile), new(), new());
+            await answered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // Let the marker monitor finish handling that answer.
+            await Task.Delay(200);
+            Check(client.ActiveBan is not null && !client.Snapshot.CanUseDact, "An unconfirmed answer lifted the ban: " + answer);
+            Check(!client.Snapshot.IsBusy, "The ban window stayed busy after the saved login was rejected: " + answer);
+            await client.RecheckBanAsync("fixture", "fixture-password", default);
+            Check(client.ActiveBan is null && !client.Snapshot.IsBusy, "Password verification did not lift the ban: " + answer);
+        }
     }
 
     private sealed class AsyncHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

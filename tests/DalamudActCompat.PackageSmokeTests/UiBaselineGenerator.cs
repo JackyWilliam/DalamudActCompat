@@ -282,6 +282,36 @@ internal static class UiBaselineGenerator
                 Capture("01 控制中心", name, control, controlSize, note, full ? "control-center-page-content" : null);
             }
 
+            // Search jumps to a card (Enter 跳到该位置并高亮): from the top of the page, its first
+            // lines must end up in view, whatever is drawn before it.
+            void CheckSearchJump(string card)
+            {
+                if (Environment.GetEnvironmentVariable("DACT_UI_BASELINE_ONLY") is { Length: > 0 } only &&
+                    !"01 控制中心".StartsWith(only, StringComparison.Ordinal)) return;
+                ImGuiWindowPtr Find(string marker)
+                {
+                    for (var i = 0; i < context.Windows.Size; i++)
+                        if (context.Windows[i].Active && (Marshal.PtrToStringUTF8((nint)context.Windows[i].Name) ?? "").Contains("/" + marker + "_", StringComparison.Ordinal))
+                            return context.Windows[i];
+                    throw new InvalidOperationException("Not drawn: " + marker);
+                }
+
+                void Draw(int frames) { for (var i = 0; i < frames; i++) Frame(control, new(10), controlSize, controlSize + new Vector2(20), null); }
+                try
+                {
+                    Draw(2);
+                    var page = Find("control-center-page-content"); page.Scroll = Vector2.Zero;
+                    Draw(2);
+                    DactUi.HighlightCard(card);
+                    Draw(3);
+                    var view = Find("control-center-page-content");
+                    var top = Find(card).Pos.Y - view.Pos.Y;
+                    Console.WriteLine($"search jump {card}: {top:0} of {view.Size.Y:0}");
+                    if (top < 0 || top > view.Size.Y - 60) failures.Add($"search jump {card}: card top at {top:0}, page height {view.Size.Y:0}");
+                }
+                catch (Exception exception) { failures.Add($"search jump {card}: {exception.Message}"); }
+            }
+
             foreach (var page in Enum.GetValues(authenticationField.FieldType))
             {
                 authenticationField.SetValue(control, page);
@@ -418,6 +448,8 @@ internal static class UiBaselineGenerator
                 }
                 if (page.ToString() == "Diagnostics")
                 {
+                    foreach (var card in new[] { "settings-general", "settings-data", "settings-support", "settings-parser", "settings-audio", "settings-scenes" })
+                        CheckSearchJump(card);
                     // 场景方案 sample matching the Figma board.
                     var scenes = config.Scenes;
                     scenes.Enabled = true;
