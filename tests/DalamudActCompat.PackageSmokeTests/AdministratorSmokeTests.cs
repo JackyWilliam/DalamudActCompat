@@ -14,50 +14,14 @@ internal static class AdministratorSmokeTests
 {
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
 
-    public static async Task RunAsync(string root)
+    public static void Run()
     {
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var old = JsonSerializer.Deserialize<CloudInvitationSummary>("""{"quota":3,"used":3,"remaining":0,"invitations":[]}""", json)!;
         Check(!old.CanGenerate && !old.Administrator.IsAdmin, "An old server response granted unlimited access.");
         Check((old with { IsAdmin = true }).CanGenerate, "An administrator was stopped by zero ordinary quota.");
-        if (Environment.GetEnvironmentVariable("DACT_ADMINISTRATOR_FIXTURE") is { Length: > 0 } fixture)
-        {
-            using var data = JsonDocument.Parse(fixture);
-            var user = data.RootElement.GetProperty("user");
-            var paths = new PluginPaths(Path.Combine(root, "administrator")); paths.EnsureCreated();
-            var disk = new CloudCredentialStore(paths.CloudCredentialFile);
-            disk.Save(new(user.GetProperty("username").GetString()!, user.GetProperty("token").GetString()!,
-                DateTimeOffset.UtcNow.AddDays(1), new PortableConfigurationBackupService().GenerateRecoveryKey()));
-            using var http = new HttpClient { BaseAddress = new(data.RootElement.GetProperty("baseUrl").GetString()!) };
-            using var api = new CloudApiClient(http);
-            CloudClientService Service() => new(paths, api, disk, new(paths.CloudBanFile), new(paths.CloudDeviceFile),
-                new CloudKeyEnvelopeService(), new PortableConfigurationBackupService());
-            using (var service = Service())
-            {
-                await service.InitializeAsync(default);
-                Check(service.Snapshot.IsSignedIn && service.Snapshot.Administrator is { IsAdmin: true, AdminNoticePending: true },
-                    "Saved login did not deliver the persistent promotion.");
-                var grant = service.Snapshot.Administrator!.AdminGrantId!;
-                for (var i = 0; i < 5; i++) await service.CreateInvitationAsync("native-client-friend", default);
-                Check(service.Snapshot.Invitations is { Used: >= 5, CanGenerate: true, QuotaUsed: 0 }, "Real client failed unlimited generation.");
-                await service.AcknowledgeAdministratorAsync("different-account", grant, default);
-                Check(service.Snapshot.Administrator!.AdminNoticePending, "Another account's dialog confirmed this promotion.");
-                var version = (long)typeof(CloudClientService).GetField("administratorStateVersion",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(service)!;
-                await service.AcknowledgeAdministratorAsync(service.Snapshot.Username!, grant, default);
-                Check(service.Snapshot.Administrator is { IsAdmin: true, AdminNoticePending: false }, "Real client confirmation failed.");
-                typeof(CloudClientService).GetMethod("ApplyAdministratorStatus", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                    .Invoke(service, [disk.Load(), new CloudAdministratorStatus(true, grant, true), version]);
-                Check(!service.Snapshot.Administrator!.AdminNoticePending, "A late heartbeat replayed an acknowledged promotion.");
-            }
-            using (var cold = Service())
-            {
-                await cold.InitializeAsync(default);
-                Check(cold.Snapshot.Administrator is { IsAdmin: true, AdminNoticePending: false }, "Cold auto-login replayed an acknowledged promotion.");
-            }
-        }
         if (Environment.GetEnvironmentVariable("DACT_TEST_CIMGUI") is { Length: > 0 }) Native();
-        Console.WriteLine("Administrator: legacy response, unlimited quota, notification lifecycle and configured native/API checks passed.");
+        Console.WriteLine("Administrator: legacy response, unlimited quota, notification lifecycle and configured native checks passed.");
     }
 
     private static unsafe void Native()

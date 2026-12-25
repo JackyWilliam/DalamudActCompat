@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -23,32 +22,22 @@ internal sealed class PortableConfigurationBackupService
         });
 
     private readonly PortableConfigurationArchiveService archiveService;
-    private readonly PortableConfigurationEncryptionService encryptionService;
 
     public PortableConfigurationBackupService()
-        : this(
-            new PortableConfigurationArchiveService(),
-            new PortableConfigurationEncryptionService())
+        : this(new PortableConfigurationArchiveService())
     {
     }
 
-    internal PortableConfigurationBackupService(
-        PortableConfigurationArchiveService archiveService,
-        PortableConfigurationEncryptionService encryptionService)
-    {
-        this.archiveService = archiveService;
-        this.encryptionService = encryptionService;
-    }
+    internal PortableConfigurationBackupService(PortableConfigurationArchiveService archiveService)
+        => this.archiveService = archiveService;
 
     public IReadOnlyList<string> IncludedPaths => PortableScopes;
 
-    public string GenerateRecoveryKey()
-        => encryptionService.GenerateRecoveryKey();
-
-    public async Task<PortableConfigurationBackupExportResult> ExportEncryptedAsync(
+    // The archive is plaintext: the account program encrypts it before it leaves this computer.
+    // The caller owns the file and deletes it as soon as the upload is over.
+    public async Task<PortableConfigurationBackupExportResult> ExportAsync(
         string pluginConfigurationDirectory,
-        string encryptedArchivePath,
-        string recoveryKey,
+        string archivePath,
         CancellationToken cancellationToken)
     {
         var layout = ResolveLayout(pluginConfigurationDirectory);
@@ -61,42 +50,21 @@ internal sealed class PortableConfigurationBackupService
 
         var destination = EnsureArchiveOutsideConfigurationRoot(
             layout.ConfigurationRoot,
-            encryptedArchivePath);
+            archivePath);
         var scopePaths = CactbotUserDirectoryStorage.ScopePaths(layout.ConfigurationRoot);
         PortableConfigurationArchiveService.EnsureArchiveOutsideScopes(destination, scopePaths);
-        var operationRoot = CreateOperationRoot();
-        var plaintextArchive = Path.Combine(operationRoot, "configuration.dactbackup");
-        try
-        {
-            var exported = await archiveService.ExportAsync(
-                    layout.ConfigurationRoot,
-                    plaintextArchive,
-                    PortableScopes,
-                    cancellationToken,
-                    scopePaths)
-                .ConfigureAwait(false);
-            await encryptionService.EncryptFileAsync(
-                    plaintextArchive,
-                    destination,
-                    recoveryKey,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            var contentId = CreateContentId(recoveryKey, exported.ContentFingerprint);
-            return new PortableConfigurationBackupExportResult(
+        var exported = await archiveService.ExportAsync(
+                layout.ConfigurationRoot,
                 destination,
-                exported.ScopeCount,
-                exported.FileCount,
-                exported.UncompressedBytes,
-                new FileInfo(destination).Length,
-                contentId)
-            {
-                IsDefaultConfiguration = PortableConfigurationDefaults.IsDefaultArchive(plaintextArchive),
-            };
-        }
-        finally
-        {
-            TryDeleteDirectory(operationRoot);
-        }
+                PortableScopes,
+                cancellationToken,
+                scopePaths)
+            .ConfigureAwait(false);
+        return new PortableConfigurationBackupExportResult(
+            exported.ScopeCount,
+            exported.FileCount,
+            exported.ContentFingerprint,
+            PortableConfigurationDefaults.IsDefaultArchive(destination));
     }
 
     public bool IsIncludedPath(string pluginConfigurationDirectory, string path)
@@ -119,38 +87,17 @@ internal sealed class PortableConfigurationBackupService
             relative.StartsWith(scope + "/", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string CreateContentId(string recoveryKey, string contentFingerprint)
-    {
-        var accountKey = PortableConfigurationEncryptionService.ParseRecoveryKey(recoveryKey);
-        try
-        {
-            using var hmac = new HMACSHA256(accountKey);
-            // Keying the stable fingerprint lets the server detect equality without
-            // learning a reusable hash of the user's plaintext configuration.
-            var fingerprint = Encoding.ASCII.GetBytes(
-                $"dact-cloud-content-v1\0{contentFingerprint}");
-            return PortableConfigurationEncryptionService.ToBase64Url(
-                hmac.ComputeHash(fingerprint));
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(accountKey);
-        }
-    }
-
     public async Task<PortableConfigurationBackupPreview> PreviewRestoreAsync(
-        string encryptedArchivePath,
+        string archivePath,
         string pluginConfigurationDirectory,
-        string recoveryKey,
         CancellationToken cancellationToken)
     {
         var layout = ResolveLayout(pluginConfigurationDirectory);
         var operationRoot = CreateOperationRoot();
         try
         {
-            var extracted = await DecryptAndExtractAsync(
-                    encryptedArchivePath,
-                    recoveryKey,
+            var extracted = await ExtractAsync(
+                    archivePath,
                     layout,
                     operationRoot,
                     cancellationToken)
@@ -176,31 +123,22 @@ internal sealed class PortableConfigurationBackupService
         }
     }
 
-    public async Task<PortableConfigurationBackupRestoreResult> RestoreEncryptedAsync(
-        string encryptedArchivePath,
+    // protectRollback receives a plaintext archive of the files about to be replaced and must
+    // store it before returning. If it throws, nothing on this computer has been changed yet.
+    public async Task<PortableConfigurationBackupRestoreResult> RestoreAsync(
+        string archivePath,
         string pluginConfigurationDirectory,
-        string encryptedRollbackArchivePath,
-        string recoveryKey,
+        Func<string, CancellationToken, Task> protectRollback,
         CancellationToken cancellationToken)
     {
         var layout = ResolveLayout(pluginConfigurationDirectory);
-        var rollbackDestination = EnsureArchiveOutsideConfigurationRoot(
-            layout.ConfigurationRoot,
-            encryptedRollbackArchivePath);
-        if (File.Exists(rollbackDestination) || Directory.Exists(rollbackDestination))
-        {
-            throw new IOException(
-                $"Encrypted rollback archive already exists: {rollbackDestination}");
-        }
-
         var operationRoot = CreateOperationRoot();
         var materializedArchive = Path.Combine(operationRoot, "materialized.dactbackup");
         var plaintextRollback = Path.Combine(operationRoot, "rollback.dactbackup");
         try
         {
-            var extracted = await DecryptAndExtractAsync(
-                    encryptedArchivePath,
-                    recoveryKey,
+            var extracted = await ExtractAsync(
+                    archivePath,
                     layout,
                     operationRoot,
                     cancellationToken)
@@ -214,8 +152,7 @@ internal sealed class PortableConfigurationBackupService
             var scopePaths = CactbotUserDirectoryStorage.ScopePaths(layout.ConfigurationRoot, restoring: true, extracted.Directory);
             await CactbotUserDirectoryStorage.PreserveLocalPathAsync(extracted.Directory, layout.ConfigurationRoot, scopePaths, cancellationToken).ConfigureAwait(false);
 
-            PortableConfigurationArchiveService.EnsureArchiveOutsideScopes(encryptedArchivePath, scopePaths);
-            PortableConfigurationArchiveService.EnsureArchiveOutsideScopes(rollbackDestination, scopePaths);
+            PortableConfigurationArchiveService.EnsureArchiveOutsideScopes(archivePath, scopePaths);
             await archiveService.ExportAsync(
                     extracted.Directory,
                     materializedArchive,
@@ -227,16 +164,10 @@ internal sealed class PortableConfigurationBackupService
                     layout.ConfigurationRoot,
                     plaintextRollback,
                     cancellationToken,
-                    (rollbackPath, token) => encryptionService.EncryptFileAsync(
-                        rollbackPath,
-                        rollbackDestination,
-                        recoveryKey,
-                        token),
+                    protectRollback,
                     scopePaths)
                 .ConfigureAwait(false);
             return new PortableConfigurationBackupRestoreResult(
-                Path.GetFullPath(encryptedArchivePath),
-                rollbackDestination,
                 restored.ScopeCount,
                 restored.FileCount);
         }
@@ -246,23 +177,15 @@ internal sealed class PortableConfigurationBackupService
         }
     }
 
-    private async Task<ExtractedArchive> DecryptAndExtractAsync(
-        string encryptedArchivePath,
-        string recoveryKey,
+    private async Task<ExtractedArchive> ExtractAsync(
+        string archivePath,
         ConfigurationLayout layout,
         string operationRoot,
         CancellationToken cancellationToken)
     {
-        var plaintextArchive = Path.Combine(operationRoot, "decrypted.dactbackup");
         var extractedDirectory = Path.Combine(operationRoot, "extracted");
-        await encryptionService.DecryptFileAsync(
-                encryptedArchivePath,
-                plaintextArchive,
-                recoveryKey,
-                cancellationToken)
-            .ConfigureAwait(false);
         var inspection = await archiveService.ExtractVerifiedAsync(
-                plaintextArchive,
+                archivePath,
                 layout.ConfigurationRoot,
                 extractedDirectory,
                 cancellationToken)
@@ -281,7 +204,7 @@ internal sealed class PortableConfigurationBackupService
             !actualScopes.SetEquals(PortableScopes))
         {
             throw new InvalidDataException(
-                "Encrypted configuration archive does not match the DACT backup whitelist.");
+                "Configuration archive does not match the DACT backup whitelist.");
         }
 
         var mainConfiguration = inspection.Scopes.Single(scope =>
@@ -291,7 +214,7 @@ internal sealed class PortableConfigurationBackupService
         if (mainConfiguration.Kind != ArchiveScopeKind.File)
         {
             throw new InvalidDataException(
-                "Encrypted configuration archive has no DACT main configuration.");
+                "Configuration archive has no DACT main configuration.");
         }
     }
 
@@ -314,8 +237,8 @@ internal sealed class PortableConfigurationBackupService
                     .ConfigureAwait(false));
         }
 
-        // Absolute paths belong to the current computer. Everything else remains the
-        // exact authenticated cloud snapshot, including third-party credentials.
+        // Absolute paths and what the player allowed on this computer stay here. Everything
+        // else remains the exact authenticated cloud snapshot, including third-party credentials.
         SetStringProperty(
             restoredConfiguration,
             "LogDirectory",
@@ -329,6 +252,13 @@ internal sealed class PortableConfigurationBackupService
         // beside a CN client must not pin an international one to the CN parser tables, or
         // the other way round; without a local choice the backup's override is dropped (Auto).
         KeepLocalProperty(restoredConfiguration, currentConfiguration, "GameRegionMode");
+        // Whoever controls the account or the server could otherwise use a backup to send this
+        // computer's AI key to another address, or to let an ACT plugin run scripts and game
+        // commands the player never allowed here. The AI key itself is never backed up, so a
+        // new computer has to set the AI assistant up again anyway.
+        KeepLocalProperty(restoredConfiguration, currentConfiguration, "Ai");
+        KeepLocalProperty(restoredConfiguration, currentConfiguration, "ActPluginPermissions");
+        KeepLocalProperty(restoredConfiguration, currentConfiguration, "TrustedGenericActPluginIds");
 
         await File.WriteAllTextAsync(
                 restoredConfigurationPath,
@@ -601,7 +531,7 @@ internal sealed class PortableConfigurationBackupService
             destination.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
-                "Encrypted configuration archives must be stored outside the plugin configuration root.");
+                "Configuration archives must be stored outside the plugin configuration root.");
         }
         return destination;
     }
@@ -658,20 +588,15 @@ internal sealed class PortableConfigurationBackupService
         PortableConfigurationArchiveInspection Inspection);
 }
 
+// ContentFingerprint stays the same for identical settings, so the account program can tell
+// whether anything changed since the last upload.
 internal sealed record PortableConfigurationBackupExportResult(
-    string ArchivePath,
     int ScopeCount,
     int FileCount,
-    long UncompressedBytes,
-    long EncryptedBytes,
-    string ContentId)
-{
-    public bool IsDefaultConfiguration { get; init; }
-}
+    string ContentFingerprint,
+    bool IsDefaultConfiguration);
 
 internal sealed record PortableConfigurationBackupRestoreResult(
-    string ArchivePath,
-    string RollbackArchivePath,
     int ScopeCount,
     int FileCount);
 

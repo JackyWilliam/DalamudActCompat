@@ -189,7 +189,7 @@ FFXIV / Dalamud 进程
 └─ Dalamud ACT Compat
    ├─ FFXIV_ACT_Plugin + OverlayPlugin
    ├─ 控制中心、战斗统计、历史与悬浮窗
-   ├─ 账号、邀请和本机加密的云配置同步
+   ├─ 账号、好友和云同步的界面 ── 本机管道 ── DactAccount.exe（独立进程，不开源）
    └─ 有界 IPC
       ├─ 共享 Host：Triggernometry / PostNamazu / FoxTTS / SilverDasher
       ├─ 抹茶 Host：Cafe.Matcha
@@ -217,10 +217,11 @@ GitHub Actions 会在 Windows runner 上构建完整 solution，并执行 Packag
 - [Windows 自定义仓库测试](docs/WINDOWS_CUSTOM_REPO_TEST.md)
 - [ACT Host 隔离设计](docs/act-host-isolation.md)
 - [兼容层调查记录](docs/act-compat-phase2-investigation.md)
+- [账号程序与通信方式](docs/account-program.md)
 - [第三方许可证与告知](THIRD_PARTY_NOTICES.md)
 
 ## 许可证
 
 Copyright (C) 2026 DalamudActCompat contributors.
 
-Dalamud ACT Compat 以 [GPL-3.0](LICENSE.md) 发布。随包第三方组件分别遵循各自许可证；详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和发布包内的 `LICENSES/` 目录。
+Dalamud ACT Compat 以 [GPL-3.0](LICENSE.md) 发布。登录、好友聊天和云备份由独立程序 `DactAccount.exe` 完成，它不开源，也不在 GPL-3.0 范围内，见[说明](docs/account-program.md)和它的[许可证](vendor/DactAccount/LICENSE.txt)。随包第三方组件分别遵循各自许可证；详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和发布包内的 `LICENSES/` 目录。

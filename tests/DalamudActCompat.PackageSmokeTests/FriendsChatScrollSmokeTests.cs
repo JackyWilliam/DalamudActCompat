@@ -10,9 +10,9 @@ internal static partial class FriendsUiSmokeTests
 {
     private static unsafe void ChatScrollFrames(NativeUiRasterizer raster, string? output)
     {
-        var api = new Fake { VisualData = true };
+        var api = new FakeAccountFriends { VisualData = true };
         api.AddIncoming(12, history: true);
-        using var controller = new FriendsChatController(api, new MemoryDisk(), TimeSpan.FromHours(1));
+        var controller = api.Connect();
         using var ui = new FriendsUiManager(controller, () => { }, new PluginConfiguration { FriendNotificationsEnabled = false, FriendNotificationSoundEnabled = false });
         Check(SpinWait.SpinUntil(() => controller.Snapshot.InitialSyncComplete, TimeSpan.FromSeconds(3)), "Scroll fixture did not sync.");
         var io = ImGui.GetIO(); io.DisplaySize = new(1440, 1000); io.FontGlobalScale = 1;

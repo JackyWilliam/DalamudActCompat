@@ -11,10 +11,8 @@ internal static class CloudBackupRegions
 
     private static volatile Func<string?>? provider;
 
-    // The game region belongs to the process (one game client), not to an API client
-    // instance, and request headers are built in static code. The plugin installs a provider
-    // at start and removes it on unload. Null means "not known yet": requests then carry no
-    // region and an upload is stored untagged, exactly like a client older than this feature.
+    // The plugin installs a provider at start and removes it on unload. Null means "not known
+    // yet": an upload is then stored untagged, exactly like a client older than this feature.
     public static Func<string?>? Provider
     {
         get => provider;
@@ -31,7 +29,7 @@ internal static class CloudBackupRegions
             }
             catch
             {
-                // Region detection must never break a cloud request; treat it as unknown.
+                // Region detection must never break an account request; treat it as unknown.
                 return null;
             }
         }
@@ -53,21 +51,4 @@ internal static class CloudBackupRegions
 
     public static bool HasOtherRegions(IReadOnlyList<CloudBackupVersion> backups, string? region)
         => region is not null && backups.Any(backup => !BelongsTo(backup, region));
-
-    // Automatic sync skips the upload when this region already holds the same content: either
-    // as its own newest tagged version, or as the newest version it can see at all. The second
-    // case covers untagged versions, which is every version while the server does not tag yet;
-    // without it each sync would upload the whole archive only to be told it is a duplicate.
-    public static bool HasUnchangedVersion(
-        IReadOnlyList<CloudBackupVersion> backups,
-        string? region,
-        string contentId)
-    {
-        bool Same(CloudBackupVersion? backup)
-            => backup?.ContentId is { } stored && stored.Equals(contentId, StringComparison.Ordinal);
-
-        return Same(backups.FirstOrDefault(backup =>
-                   string.Equals(backup.GameRegion, region, StringComparison.Ordinal))) ||
-               Same(backups.FirstOrDefault(backup => BelongsTo(backup, region)));
-    }
 }

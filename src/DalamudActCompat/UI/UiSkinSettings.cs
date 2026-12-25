@@ -56,7 +56,7 @@ internal static class SkinCatalog
     public const string UltimateOmega = "ultimate-top";
     public const string UltimateFutures = "ultimate-fru";
 
-    // The active account owns a permanent reward. CloudClientService merges server
+    // The active account owns a permanent reward. The account program merges server
     // grants and its account-bound outbox; restoring ordinary preferences grants nothing.
     internal static Func<bool> UltimateUnlocked { get; set; } = () => false;
 

@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="DactAccount.Protocol" />
     <!-- Verify the shipped parser's filtering behavior, including its live settings mediator. -->
     <Reference Include="FFXIV_ACT_Plugin.Config;FFXIV_ACT_Plugin.Common;FFXIV_ACT_Plugin.Logfile">
       <HintPath>../../vendor/IINACT/external_dependencies/%(Identity).dll</HintPath>

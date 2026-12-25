@@ -187,7 +187,7 @@ FFXIV / Dalamud process
 └─ Dalamud ACT Compat
    ├─ FFXIV_ACT_Plugin + OverlayPlugin
    ├─ Control Center, Combat Meter, history, and overlays
-   ├─ accounts, invitations, and locally encrypted cloud configuration sync
+   ├─ account, friends, and cloud sync UI ── local pipe ── DactAccount.exe (separate process, closed source)
    └─ bounded IPC
       ├─ Shared Host: Triggernometry / PostNamazu / FoxTTS / SilverDasher
       ├─ Matcha Host: Cafe.Matcha
@@ -215,10 +215,11 @@ Implementation and release documentation:
 - [Windows custom repository testing](docs/WINDOWS_CUSTOM_REPO_TEST.md)
 - [ACT Host isolation design](docs/act-host-isolation.md)
 - [Compatibility-layer investigation](docs/act-compat-phase2-investigation.md)
+- [Account program and its protocol (Chinese)](docs/account-program.md)
 - [Third-party licenses and notices](THIRD_PARTY_NOTICES.md)
 
 ## License
 
 Copyright (C) 2026 DalamudActCompat contributors.
 
-Dalamud ACT Compat is distributed under [GPL-3.0](LICENSE.md). Bundled third-party components remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `LICENSES/` directory in release archives.
+Dalamud ACT Compat is distributed under [GPL-3.0](LICENSE.md). Sign-in, friends chat, and cloud backup run in a separate program, `DactAccount.exe`, which is closed source and not covered by GPL-3.0; see [its license](vendor/DactAccount/LICENSE.txt). Bundled third-party components remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `LICENSES/` directory in release archives.
