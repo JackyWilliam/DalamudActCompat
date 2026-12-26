@@ -80,6 +80,11 @@ internal static class BrandedWindowChrome
             KnitSkin.DrawCable(drawList, windowMin.X, windowRight, screenEnd.Y, chromeScale);
             drawList.PopClipRect();
         }
+        else if (DactTheme.Palette.Vapor)
+        {
+            var windowMin = ImGui.GetWindowPos();
+            VaporMacSkin.DrawTitleBar(drawList, windowMin, ImGui.GetWindowSize().X, screenEnd.Y - windowMin.Y, chromeScale);
+        }
         else if (!DactTheme.Palette.Light) drawList.AddRectFilled(
             screenStart,
             screenEnd,
@@ -97,21 +102,9 @@ internal static class BrandedWindowChrome
             UltimateSkins.DrawEmblem(drawList, new(ImGui.GetWindowPos().X + 1, logoTop + logoSize * .5f), 30 * chromeScale, ultimate);
             drawList.PopClipRect();
         }
-        // Clip the texture itself so its square corners do not remain visible
-        // over the rounded title chrome; the discovery hit target stays unchanged.
-        drawList.AddImageRounded(
-            logoTexture.GetWrapOrEmpty().Handle,
-            new Vector2(logoLeft, logoTop),
-            new Vector2(logoLeft + logoSize, logoTop + logoSize),
-            Vector2.Zero, Vector2.One, ImGui.GetColorU32(Vector4.One), 6);
-
         var textTop = screenStart.Y + ((height - ImGui.GetTextLineHeight()) * 0.5f);
         const string title = "DACT";
         var titleLeft = logoLeft + logoSize + 9;
-        drawList.AddText(
-            new Vector2(titleLeft, textTop),
-            ImGui.GetColorU32(DactTheme.Palette.Text),
-            title);
         var sectionLeft = titleLeft + ImGui.CalcTextSize(title).X + 9;
 
         var helpWidth = helpAction is null ? 0 : actionButtonSize;
@@ -141,10 +134,29 @@ internal static class BrandedWindowChrome
         var versionLeft = screenStart.X + actionRight - trailingWidth - versionSize.X - 12;
         // Translated window names at large font sizes reach the version label on
         // narrow windows; shorten the name rather than drawing the two over each other.
+        var section = FriendsMessagePreview.Ellipsize(sectionLabel, Math.Max(0, versionLeft - 12 - sectionLeft), value => ImGui.CalcTextSize(value).X);
+        // 千禧粉梦's title stripes run behind the text, so each label gets a plain plate to be read on.
+        void Plate(float left, float right) => VaporMacSkin.DrawTitlePlate(drawList, new Vector2(left - 6 * chromeScale, screenStart.Y + 6 * chromeScale),
+            new Vector2(right + 6 * chromeScale, screenStart.Y + height - 6 * chromeScale), chromeScale);
+        if (DactTheme.Palette.Vapor) Plate(logoLeft, sectionLeft + ImGui.CalcTextSize(section).X);
+        // Clip the texture itself so its square corners do not remain visible
+        // over the rounded title chrome; the discovery hit target stays unchanged.
+        if (DactTheme.Palette.Vapor)
+            VaporMacSkin.DrawLogo(drawList, new Vector2(logoLeft, logoTop), logoSize);
+        else
+            drawList.AddImageRounded(
+                logoTexture.GetWrapOrEmpty().Handle,
+                new Vector2(logoLeft, logoTop),
+                new Vector2(logoLeft + logoSize, logoTop + logoSize),
+                Vector2.Zero, Vector2.One, ImGui.GetColorU32(Vector4.One), 6);
+        drawList.AddText(
+            new Vector2(titleLeft, textTop),
+            ImGui.GetColorU32(DactTheme.Palette.Text),
+            title);
         drawList.AddText(
             new Vector2(sectionLeft, textTop),
             ImGui.GetColorU32(DactTheme.Tone(new Vector4(0.68f, 0.72f, 0.77f, 1), DactTheme.Palette.Muted)),
-            FriendsMessagePreview.Ellipsize(sectionLabel, Math.Max(0, versionLeft - 12 - sectionLeft), value => ImGui.CalcTextSize(value).X));
+            section);
         // On narrow/scaled windows preserve clickable controls and omit the optional
         // middle status instead of drawing it over the version or friend button.
         if (centerLeft > titleLeft + ImGui.CalcTextSize(title).X + ImGui.CalcTextSize(sectionLabel).X + 24 &&
@@ -153,6 +165,7 @@ internal static class BrandedWindowChrome
             var labelLeft = centerLeft;
             if (gauge)
                 labelLeft += UltimateSkins.DrawStatusGauge(drawList, new(centerLeft, screenStart.Y), height, centerRunning == true, ultimate!, chromeScale, ImGui.GetTime()) + 7 * chromeScale;
+            if (DactTheme.Palette.Vapor) Plate(centerLeft, centerLeft + centerSize.X);
             drawList.AddText(new Vector2(labelLeft, textTop), ImGui.GetColorU32(gauge ? DactTheme.Palette.Text : DactTheme.Foreground(centerColor)), centerLabel);
         }
         drawList.AddText(
@@ -245,7 +258,7 @@ internal static class BrandedWindowChrome
             DactTheme.PushStyleColor(ImGuiCol.Button, Vector4.Zero);
             DactTheme.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.14f, 0.34f, 0.46f, 0.82f));
             DactTheme.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.18f, 0.45f, 0.60f, 1));
-            if (DactTheme.IconButton($"help-{id}", GameSkinIcon.Help, "?", new Vector2(actionButtonSize, actionButtonSize)))
+            if (DactTheme.IconButton($"help-{id}", GameSkinIcon.Help, "help", new Vector2(actionButtonSize, actionButtonSize)))
             {
                 helpAction();
             }
@@ -264,13 +277,42 @@ internal static class BrandedWindowChrome
             DactTheme.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.56f, 0.16f, 0.16f, 0.88f));
             DactTheme.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.72f, 0.20f, 0.20f, 1));
             closeRequested = DactTheme.IconButton(
-                $"close-{id}", GameSkinIcon.Close, "×",
+                $"close-{id}", GameSkinIcon.Close, "close",
                 new Vector2(actionButtonSize, actionButtonSize));
             if (ImGui.IsItemHovered()) DactUi.Tooltip(text?.Get("关闭窗口", "Close window") ?? "关闭窗口 / Close window");
             ImGui.PopStyleColor(3);
         }
         ImGui.SetCursorPos(new Vector2(start.X, start.Y + height + 6));
         return closeRequested;
+    }
+
+    // The skin's title strip behind a 1.0 header that runs to the window edges (主窗口、战斗明细).
+    internal static void DrawHeaderBackdrop(ImDrawListPtr draw, Vector2 windowMin, float width, float height, float s)
+    {
+        var ultimate = DactTheme.Palette.Ultimate;
+        if (ultimate is not null)
+        {
+            // The nameplate's title strip and band run edge to edge under the header.
+            var windowMax = windowMin + ImGui.GetWindowSize();
+            var rounding = ImGui.GetStyle().WindowRounding;
+            draw.PushClipRect(windowMin, windowMax, false);
+            UltimateSkins.DrawTitle(draw, windowMin, new Vector2(windowMax.X, windowMin.Y + height), rounding, ultimate);
+            UltimateSkins.DrawBand(draw, new Vector2(windowMin.X, windowMin.Y + height), new Vector2(windowMax.X, windowMin.Y + height + 6 * s), ultimate, s);
+            draw.AddRect(windowMin, windowMax, ImGui.GetColorU32(ultimate.Frame), rounding);
+            draw.PopClipRect();
+        }
+        else if (DactTheme.Palette.Knit)
+        {
+            var titleEnd = new Vector2(windowMin.X + width, windowMin.Y + height);
+            draw.PushClipRect(windowMin, titleEnd + new Vector2(0, 6 * s), false);
+            KnitSkin.DrawTitle(draw, windowMin, titleEnd);
+            KnitSkin.DrawCable(draw, windowMin.X, titleEnd.X, titleEnd.Y, s);
+            draw.PopClipRect();
+        }
+        else if (DactTheme.Palette.Vapor)
+            VaporMacSkin.DrawTitleBar(draw, windowMin, width, height, s);
+        else if (DactTheme.Palette.Glass)
+            DactTheme.DrawGlassSurface(draw, windowMin + new Vector2(6 * s), new Vector2(windowMin.X + width - 6 * s, windowMin.Y + height - 4 * s), 12 * s, DactTheme.Palette.Raised);
     }
 
     public static int DrawNavigationRail(
@@ -328,12 +370,15 @@ internal static class BrandedWindowChrome
         else if (DactTheme.Palette.Knit)
             KnitSkin.DrawSegments(drawList, ImGui.GetID(id), screenStart, screenEnd - screenStart, 2,
                 labels.Select((_, index) => segmentWidth * index + 2).ToArray(), labels.Select(_ => segmentWidth - 4).ToArray(), selectedIndex, railScale);
+        else if (DactTheme.Palette.Vapor)
+            VaporMacSkin.DrawSegmented(drawList, ImGui.GetID(id), screenStart, screenEnd - screenStart,
+                labels.Select((_, index) => segmentWidth * index + 2).ToArray(), labels.Select(_ => segmentWidth - 4).ToArray(), selectedIndex, railScale);
         else if (ultimate is null && !DactTheme.Palette.Light) drawList.AddRectFilled(
             indicatorMin,
             indicatorMax,
             ImGui.GetColorU32(NavigationSelected),
             6);
-        if (ultimate is null && !DactTheme.Palette.Light && !DactTheme.Palette.Glass && !DactTheme.Palette.Knit) drawList.AddRectFilled(
+        if (ultimate is null && !DactTheme.Palette.Light && !DactTheme.Palette.Glass && !DactTheme.Palette.Knit && !DactTheme.Palette.Vapor) drawList.AddRectFilled(
             new Vector2(indicatorMin.X + 8, indicatorMax.Y - 2),
             new Vector2(indicatorMax.X - 8, indicatorMax.Y),
             ImGui.GetColorU32(NavigationAccent),
@@ -402,7 +447,7 @@ internal static class BrandedWindowChrome
                     ? Vector4.One
                     : ultimate is not null
                         ? index == selectedIndex || ImGui.IsItemHovered() ? DactTheme.Palette.Text : DactTheme.Palette.Muted
-                        : index == selectedIndex ? DactTheme.Palette.Knit ? DactTheme.Palette.Text : NavigationAccent : NavigationText),
+                        : index == selectedIndex ? DactTheme.Palette.Knit ? DactTheme.Palette.Text : DactTheme.Foreground(NavigationAccent) : NavigationText),
                 caption);
             if (index == notificationIndex)
             {
@@ -476,6 +521,15 @@ internal static class BrandedWindowChrome
             var max = min + ImGui.GetWindowSize();
             draw.PushClipRect(Vector2.Max(min, parentClipMin), Vector2.Min(max, parentClipMax), false);
             KnitSkin.DrawStitches(draw, min, max, Math.Max(.75f, ImGui.GetFontSize() / 17f));
+            draw.PopClipRect();
+        }
+        if (visible && DactTheme.Palette.Vapor)
+        {
+            var draw = ImGui.GetWindowDrawList();
+            var min = ImGui.GetWindowPos();
+            var max = min + ImGui.GetWindowSize();
+            draw.PushClipRect(Vector2.Max(min, parentClipMin), Vector2.Min(max, parentClipMax), false);
+            VaporMacSkin.DrawCardOverlay(draw, min, max, titled: true, Math.Max(.75f, ImGui.GetFontSize() / 17f));
             draw.PopClipRect();
         }
         if (visible && ultimate is not null)

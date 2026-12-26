@@ -283,7 +283,7 @@ public sealed class ThirdPartyPluginNoticeWindow : Window
         draw.AddRectFilled(start, start + new Vector2(width, height), DactUi.U32(DactUi.AccentSoft), 8 * s);
         using (DactFonts.Push(DactFonts.Small))
         {
-            draw.AddText(start + new Vector2(12 * s, 8 * s), DactUi.U32(DactTheme.Palette.Accent), label);
+            draw.AddText(start + new Vector2(12 * s, 8 * s), DactUi.U32(DactTheme.Foreground(DactTheme.Palette.Accent)), label);
             draw.AddText(start + new Vector2(12 * s + labelWidth, 8 * s), DactUi.U32(DactTheme.Foreground(DactTheme.Palette.Text)), string.Join("\n", lines));
         }
     }

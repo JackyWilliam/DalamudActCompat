@@ -282,15 +282,31 @@ public sealed partial class ControlCenterWindow
             if (ImGui.InvisibleButton("##shell-search", new Vector2(width, height))) OpenSearch();
             var hovered = ImGui.IsItemHovered();
             var border = DactMotion.Color(ImGuiP.GetItemID(), hovered ? palette.Accent with { W = .8f } : DactUi.FieldBorder, DactMotion.Fast);
-            draw.AddRectFilled(min, max, DactUi.U32(DactUi.Field), 6 * s);
-            draw.AddRect(min, max, DactUi.U32(border), 6 * s, ImDrawFlags.None, Math.Max(1, s));
+            if (palette.Vapor)
+            {
+                VaporMacSkin.DrawBevelRect(draw, min, max, raised: false, fillColor: VaporMacSkin.SurfaceSunken, rounding: 2 * s, outerOutline: false, scale: s);
+                draw.AddRect(min, max, DactUi.U32(hovered ? VaporMacSkin.AccentSecondary : VaporMacSkin.BorderDark), 2 * s, ImDrawFlags.None, Math.Max(1, s));
+            }
+            else
+            {
+                draw.AddRectFilled(min, max, DactUi.U32(DactUi.Field), 6 * s);
+                draw.AddRect(min, max, DactUi.U32(border), 6 * s, ImDrawFlags.None, Math.Max(1, s));
+            }
             DactUi.DrawText(draw, min + new Vector2(10 * s, 0), height, DactUi.Fit(HeaderSearchPlaceholder, width - 44 * s), palette.Muted);
             DactIcons.Draw(draw, "search", min + new Vector2(width - 24 * s, (height - 14 * s) * .5f), 14 * s, palette.Muted);
             return;
         }
 
-        draw.AddRectFilled(min, max, DactUi.U32(DactUi.Field), 6 * s);
-        draw.AddRect(min, max, DactUi.U32(palette.Accent), 6 * s, ImDrawFlags.None, Math.Max(1, s));
+        if (palette.Vapor)
+        {
+            VaporMacSkin.DrawBevelRect(draw, min, max, raised: false, fillColor: VaporMacSkin.SurfaceSunken, rounding: 2 * s, outerOutline: false, scale: s);
+            draw.AddRect(min, max, DactUi.U32(VaporMacSkin.AccentPrimary), 2 * s, ImDrawFlags.None, Math.Max(1, s));
+        }
+        else
+        {
+            draw.AddRectFilled(min, max, DactUi.U32(DactUi.Field), 6 * s);
+            draw.AddRect(min, max, DactUi.U32(palette.Accent), 6 * s, ImDrawFlags.None, Math.Max(1, s));
+        }
         DactIcons.Draw(draw, "search", min + new Vector2(width - 24 * s, (height - 14 * s) * .5f), 14 * s, palette.Accent);
         // Esc is checked before the field runs: once the field takes it, it is locked for the frame.
         if (ImGui.IsKeyPressed(ImGuiKey.Escape))

@@ -139,6 +139,7 @@ internal sealed class SkinSettingsPanel
         if (ImGui.BeginChild("skin-catalogue", new Vector2(ListWidth(columns) * s, height), false))
         {
             if (DactTheme.Palette.Knit) KnitSkin.DrawScrollbar();
+            else if (DactTheme.Palette.Vapor) VaporMacSkin.DrawScrollbar();
             var active = ActiveSkin(settings, account);
             var origin = ImGui.GetCursorPos();
             var tile = new Vector2(TileWidth * s, TileHeight * s);
@@ -172,8 +173,9 @@ internal sealed class SkinSettingsPanel
     internal static IEnumerable<(string Label, SkinDefinition[] Skins)> Groups(UiSkinSettings settings, UiText text) =>
         new (string Label, SkinDefinition[] Skins)[]
     {
-        (text.Get("基础", "Basics"), SkinCatalog.All.Where(skin => !skin.EasterEgg && !skin.Ultimate && !skin.Seasonal).ToArray()),
+        (text.Get("基础", "Basics"), SkinCatalog.All.Where(skin => !skin.EasterEgg && !skin.Ultimate && !skin.Seasonal && !skin.Almond).ToArray()),
         (text.Get("节日限定", "Seasonal"), SkinCatalog.All.Where(skin => skin.Seasonal && SkinCatalog.IsListed(skin, settings)).ToArray()),
+        (text.Get("联动", "Collaborations"), SkinCatalog.All.Where(skin => skin.Almond).ToArray()),
         (text.Get("探索配色", "Discoveries"), SkinCatalog.All.Where(skin => skin.EasterEgg).ToArray()),
         (text.Get("绝境战", "Ultimates"), SkinCatalog.All.Where(skin => skin.Ultimate).ToArray()),
     }.Where(group => group.Skins.Length > 0);
@@ -195,11 +197,30 @@ internal sealed class SkinSettingsPanel
         var draw = ImGui.GetWindowDrawList();
         var fill = DactMotion.Color(id, selected || hovered ? palette.Hover : palette.Raised, DactMotion.Fast);
         if (palette.Knit) KnitSkin.DrawPatchShadow(draw, min, min + size, s);
-        draw.AddRectFilled(min, min + size, DactUi.U32(fill), 8 * s);
-        // Drawn inside the tile, so the list's edge never cuts the outline of the outer cards.
-        if (palette.Knit) KnitSkin.DrawStitches(draw, min, min + size, s, selected);
-        else draw.AddRect(min + new Vector2(.5f), min + size - new Vector2(.5f), DactUi.U32(selected ? palette.Accent : DactUi.CardBorder), 8 * s,
-            ImDrawFlags.None, Math.Max(1, s) * (selected ? 1.5f : 1));
+        else if (palette.Vapor) VaporMacSkin.DrawCardShadow(draw, min, min + size, s);
+        if (palette.Vapor)
+        {
+            VaporMacSkin.DrawBevelRect(draw, min, min + size, raised: true, fillColor: selected ? VaporMacSkin.HeroCardBg : fill, rounding: 2 * s, outerOutline: true, scale: s);
+            if (selected)
+            {
+                draw.AddRectFilledMultiColor(min + new Vector2(MathF.Max(1, MathF.Floor(s))),
+                    new Vector2(min.X + size.X - MathF.Max(1, MathF.Floor(s)), min.Y + MathF.Max(2, 2.5f * s)),
+                    DactUi.U32(VaporMacSkin.TitleGradLeft), DactUi.U32(VaporMacSkin.TitleGradRight),
+                    DactUi.U32(VaporMacSkin.TitleGradRight), DactUi.U32(VaporMacSkin.TitleGradLeft));
+                draw.AddRect(min + new Vector2(.5f), min + size - new Vector2(.5f), DactUi.U32(VaporMacSkin.BreathingNeon(0f, 1.8f)), 2 * s,
+                    ImDrawFlags.None, Math.Max(1, s) * 1.5f);
+            }
+            else if (hovered)
+                VaporMacSkin.DrawHoverShimmer(draw, min + new Vector2(1), min + size - new Vector2(1), 0.7f, false, s);
+        }
+        else
+        {
+            draw.AddRectFilled(min, min + size, DactUi.U32(fill), 8 * s);
+            // Drawn inside the tile, so the list's edge never cuts the outline of the outer cards.
+            if (palette.Knit) KnitSkin.DrawStitches(draw, min, min + size, s, selected);
+            else draw.AddRect(min + new Vector2(.5f), min + size - new Vector2(.5f), DactUi.U32(selected ? palette.Accent : DactUi.CardBorder), 8 * s,
+                ImDrawFlags.None, Math.Max(1, s) * (selected ? 1.5f : 1));
+        }
         DactUi.FocusRing(min + new Vector2(2 * s), min + size - new Vector2(2 * s), 6);
 
         var at = min + new Vector2(TilePadding * s);
@@ -209,6 +230,7 @@ internal sealed class SkinSettingsPanel
         var status = active == skin.Id ? text.Get("● 正在使用", "● In use")
             : Available(skin, settings, account) ? text.Get("已解锁", "Unlocked")
             : skin.Ultimate ? text.Get("通关任意绝境战解锁", "Clear any ultimate to unlock")
+            : skin.Almond ? text.Get("启用杏仁系插件", "Almond plugin")
             : skin.EasterEgg ? text.Get("等待发现", "Undiscovered") : text.Format($"赞助 {skin.SponsorTier} 级解锁", $"Sponsor tier {skin.SponsorTier}");
         string shownName, shownStatus;
         using (DactFonts.Push(DactFonts.Small)) shownName = DactUi.Fit(name, thumbnail.X);
@@ -336,6 +358,10 @@ internal sealed class SkinSettingsPanel
             if (DactUi.Button(text.Get("刷新权益", "Refresh benefits") + "##skin-refresh", icon: "refresh", disabled: account.IsBusy || !SignedIn(account))) refresh();
         }
         if (skin.Seasonal) Unlock(true, text.Get("星芒节限定外观，已永久解锁。", "A Starlight Celebration gift, yours to keep."));
+        if (skin.Almond)
+            Unlock(available, available
+                ? text.Get("已永久解锁。", "Permanently unlocked.")
+                : text.Get("安装并启用任意一款杏仁系插件（AlmondPlugins），登录 DACT 后自动永久解锁。", "Install and enable any plugin from AlmondPlugins. It then unlocks for good while you are signed in to DACT."));
         if (skin.Ultimate)
         {
             Unlock(available, available
@@ -359,6 +385,8 @@ internal sealed class SkinSettingsPanel
         { Id: SkinCatalog.Obsidian } => text.Get("纯黑底色与灰白细节，让内容安静而清晰。", "Pure black surfaces with quiet, clear grayscale details."),
         { Id: SkinCatalog.StarlightKnit } => text.Get("一件还挂在棒针上的毛衣。侧栏一针一针织满，窗外垂着线团，雪慢慢往下落。灯串亮着，解析器就在运行。",
             "A sweater still on its needle. The sidebar knits itself stitch by stitch, a ball of yarn hangs outside and snow drifts down. While the lights glow, the parser is running."),
+        { Id: SkinCatalog.VaporMac } => text.Get("千禧年 Mac OS 9 铂金浅紫 × 蒸汽波粉青梦核。重绘全套 40 枚复古像素图标与像素徽标，附带落日透视网格、星芒粒子、斜向流光与点击波纹特效。",
+            "Y2K Mac OS 9 Platinum lavender meets vaporwave pink & cyan. Redrawn 40 pixel-art icons and pixel logo with pastel horizon grid, starlight sparkles, prism shimmers and click ripples."),
         { Ultimate: true } => text.Get("取自这一绝境战的冒险者铭牌：配色、徽记与按钮，控制中心背后显示铭牌背景。",
             "Drawn from this ultimate's adventurer plate: colors, emblem and buttons, with the plate's backdrop behind the Control Center."),
         { SponsorTier: > 0 } => text.Get("浅色面板，沿用游戏原版标签、按钮和图标。", "Light panels with original game tabs, buttons and icons."),

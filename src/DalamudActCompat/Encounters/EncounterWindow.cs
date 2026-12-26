@@ -27,6 +27,7 @@ public sealed class EncounterWindow : Window
     private static Vector4 NavyHover => DactTheme.Tone(new Vector4(0.105f, 0.145f, 0.185f, 1), DactTheme.Palette.Hover);
     private static Vector4 Gold => DactTheme.Tone(new Vector4(0.78f, 0.66f, 0.36f, 1), DactTheme.Palette.Gold);
     private static Vector4 IceBlue => DactTheme.Tone(new Vector4(0.42f, 0.78f, 0.96f, 1), DactTheme.Palette.Accent);
+    private static Vector4 NameText => DactTheme.Tone(Vector4.One, DactTheme.Palette.Text);
 
     private readonly EncounterStateStore stateStore;
     private readonly PluginPaths paths;
@@ -503,7 +504,7 @@ public sealed class EncounterWindow : Window
             drawList.AddRect(start, start + new Vector2(width, height), ImGui.GetColorU32(IceBlue), 6, ImDrawFlags.None, 1.5f);
             drawList.AddRectFilled(start, start + new Vector2(3, height), ImGui.GetColorU32(IceBlue), 6);
         }
-        var titleColor = ImGui.GetColorU32(selected ? IceBlue : Vector4.One);
+        var titleColor = ImGui.GetColorU32(DactTheme.Foreground(selected ? IceBlue : NameText));
         var titleX = 10f;
         if (isFolder)
         {
@@ -543,7 +544,7 @@ public sealed class EncounterWindow : Window
         {
             detail += $"  ·  FFLogs {localEstimate.Score}";
         }
-        drawList.AddText(start + new Vector2(10, detailY), ImGui.GetColorU32(new Vector4(0.66f, 0.69f, 0.74f, 1)), TrimToWidth(detail, width - 20));
+        drawList.AddText(start + new Vector2(10, detailY), ImGui.GetColorU32(DactTheme.Foreground(new Vector4(0.66f, 0.69f, 0.74f, 1))), TrimToWidth(detail, width - 20));
         ImGui.PopID();
         return clicked;
     }
@@ -582,12 +583,12 @@ public sealed class EncounterWindow : Window
             $"Record {index + 1} · {EncounterTitle(segment)}");
         drawList.AddText(
             start + new Vector2(9, 6),
-            ImGui.GetColorU32(selected ? IceBlue : Vector4.One),
+            ImGui.GetColorU32(DactTheme.Foreground(selected ? IceBlue : NameText)),
             TrimToWidth(title, width - 18));
         var detail = $"{segment.StartTime.LocalDateTime:HH:mm:ss}  ·  {FormatDuration(segment.EffectiveDuration)}";
         drawList.AddText(
             start + new Vector2(9, 9 + lineHeight),
-            ImGui.GetColorU32(new Vector4(0.62f, 0.66f, 0.72f, 1)),
+            ImGui.GetColorU32(DactTheme.Foreground(new Vector4(0.62f, 0.66f, 0.72f, 1))),
             TrimToWidth(detail, width - 18));
         ImGui.PopID();
         ImGui.SetCursorPosX(restoreCursorX);
@@ -631,8 +632,8 @@ public sealed class EncounterWindow : Window
         {
             drawList.AddRect(start, start + new Vector2(width, height), ImGui.GetColorU32(IceBlue), 6, ImDrawFlags.None, 1.5f);
         }
-        drawList.AddText(start + new Vector2(9, 7), ImGui.GetColorU32(selected ? IceBlue : Vector4.One), TrimToWidth(label, width - 18));
-        drawList.AddText(start + new Vector2(9, 12 + lineHeight), ImGui.GetColorU32(new Vector4(0.66f, 0.69f, 0.74f, 1)),
+        drawList.AddText(start + new Vector2(9, 7), ImGui.GetColorU32(DactTheme.Foreground(selected ? IceBlue : NameText)), TrimToWidth(label, width - 18));
+        drawList.AddText(start + new Vector2(9, 12 + lineHeight), ImGui.GetColorU32(DactTheme.Foreground(new Vector4(0.66f, 0.69f, 0.74f, 1))),
             TrimToWidth(File.GetLastWriteTime(file).ToString("yyyy-MM-dd HH:mm"), width - 18));
         ImGui.PopID();
         return clicked;
@@ -717,7 +718,7 @@ public sealed class EncounterWindow : Window
         var x = start.X + 9;
         drawList.AddText(
             new Vector2(x, lineY),
-            ImGui.GetColorU32(new Vector4(0.68f, 0.71f, 0.76f, 1)),
+            ImGui.GetColorU32(DactTheme.Foreground(new Vector4(0.68f, 0.71f, 0.76f, 1))),
             rank is { } playerRank ? $"{playerRank,2}" : "--");
         x += rankWidth;
         x = DrawJob(drawList, combatant, x, start.Y, lineY, bandHeight);
@@ -729,7 +730,7 @@ public sealed class EncounterWindow : Window
         {
             var (value, color) = stats[index];
             right -= ImGui.CalcTextSize(value).X;
-            drawList.AddText(new Vector2(right, statsY), ImGui.GetColorU32(color), value);
+            drawList.AddText(new Vector2(right, statsY), ImGui.GetColorU32(DactTheme.Foreground(color)), value);
             right -= 12;
         }
         var nameRight = twoLines ? end.X - 9 : right;
@@ -740,7 +741,7 @@ public sealed class EncounterWindow : Window
             : PlayerIdentityFormatter.Format(combatant, encounter.Combatants, configuration.Meter, text);
         drawList.AddText(
             new Vector2(x, lineY),
-            ImGui.GetColorU32(combatant.IsLocalPlayer || isLimitBreak ? Gold : Vector4.One),
+            ImGui.GetColorU32(DactTheme.Foreground(combatant.IsLocalPlayer || isLimitBreak ? Gold : NameText)),
             TrimToWidth(name, Math.Max(20, nameRight - x - 6)));
         if (hovered && fflogsEstimate is not null)
         {
@@ -792,7 +793,7 @@ public sealed class EncounterWindow : Window
         var labelSize = ImGui.CalcTextSize(label);
         var badgeWidth = Math.Max(35, labelSize.X + 10);
         drawList.AddRectFilled(new Vector2(x, textY - 2), new Vector2(x + badgeWidth, textY + ImGui.GetTextLineHeight() + 2), ImGui.GetColorU32(new Vector4(0.24f, 0.36f, 0.46f, 0.9f)), 4);
-        drawList.AddText(new Vector2(x + (badgeWidth - labelSize.X) * 0.5f, textY), ImGui.GetColorU32(DactTheme.Palette.Text), label);
+        drawList.AddText(new Vector2(x + (badgeWidth - labelSize.X) * 0.5f, textY), ImGui.GetColorU32(Vector4.One), label);
         return x + badgeWidth + 8;
     }
 

@@ -527,24 +527,8 @@ public sealed partial class ControlCenterWindow
         if (selected)
             draw.AddRect(start, start + new Vector2(width, height), DactUi.U32(palette.Accent with { W = .65f }), 6 * s, ImDrawFlags.None, Math.Max(1, s));
 
-        // Job: the meter's icon set when it uses icons, otherwise the dsl tag in the role colour.
         var x = start.X + 10 * s;
-        var icon = limitBreak ? JobIcons?.GetLimitBreak() : JobIcons?.Get(configuration.Meter.JobDisplayStyle, combatant.Job);
-        if (icon is not null)
-        {
-            draw.AddImage(icon.GetWrapOrEmpty().Handle, new Vector2(x, start.Y + 5 * s), new Vector2(x + 20 * s, start.Y + 25 * s));
-            x += 20 * s + 10 * s;
-        }
-        else
-        {
-            var label = limitBreak ? "LB" : JobDisplayFormatter.FormatText(combatant.Job, configuration.Meter.JobDisplayStyle);
-            var tagWidth = Math.Max(40 * s, DactUi.TextWidth(label, DactFonts.Tiny) + 10 * s);
-            var tag = limitBreak ? palette.Gold with { W = .55f } : MeterWindow.JobColor(combatant.Job) with { W = .85f };
-            draw.AddRectFilled(new Vector2(x, start.Y + 5 * s), new Vector2(x + tagWidth, start.Y + 25 * s), DactUi.U32(tag), 4 * s);
-            var labelWidth = DactUi.TextWidth(label, DactFonts.Tiny);
-            DactUi.DrawText(draw, new Vector2(x + (tagWidth - labelWidth) * .5f, start.Y + 5 * s), 20 * s, label, palette.Text, DactFonts.Tiny);
-            x += tagWidth + 10 * s;
-        }
+        x += JobTag.Draw(draw, new Vector2(x, start.Y + 5 * s), combatant, configuration.Meter, JobIcons) + 10 * s;
 
         var right = start.X + width - 10 * s;
         var value = rate.ToString("N0");

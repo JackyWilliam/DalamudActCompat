@@ -10,6 +10,9 @@ internal sealed class AccountGate(Func<long>? clock = null)
     // 重启后的程序明确表示没有登录（不是正在验证，也不是连不上服务器），就不用等满 5 分钟。
     // 留 10 秒是因为它刚启动、还没读登录文件时也会短暂地这样报告。
     internal static readonly TimeSpan SignedOutConfirmation = TimeSpan.FromSeconds(10);
+    // 登录着改密码会换成新的登录：人没变，只是绑定状态要重新查，通常不到一秒。
+    // 这时停掉解析和悬浮窗，正在打的那场就白打了。
+    internal static readonly TimeSpan SessionRenewal = TimeSpan.FromSeconds(10);
     internal const string StartingMessage = "正在启动账号程序…";
     internal const string RecoveringMessage = "账号程序意外停止，正在恢复；DACT 功能暂时不受影响。";
 
@@ -38,6 +41,8 @@ internal sealed class AccountGate(Func<long>? clock = null)
             // 重启后的程序要先向服务器确认登录，确认前是“未登录”。这段时间继续用保留的状态；
             // 确认成功或收到封禁就立即换成真实状态。
             if (state.CanUseDact || state.ActiveBan is not null) view = new(state, null, 0);
+            else if (view.Current is { CanUseDact: true } last && state is { IsSignedIn: true, Recovery: null } && state.Username == last.Username)
+                view = new(state, last, clock() + (long)SessionRenewal.TotalMilliseconds);
             // 已登录但绑定状态还没查到（Recovery 为空），是确认到一半，不是没登录。
             else if (state.IsBusy || state.StatusIsError || state is { IsSignedIn: true, Recovery: null }) view = view with { Current = state, SignedOutSince = long.MaxValue };
             else view = view with { Current = state, SignedOutSince = Math.Min(view.SignedOutSince, clock()) };

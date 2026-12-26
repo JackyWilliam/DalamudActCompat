@@ -414,8 +414,8 @@ public sealed partial class ControlCenterWindow : Window
             _ => 1,
         };
         ImGui.PushStyleVar(ImGuiStyleVar.Alpha, Math.Clamp(alpha, 0.01f, 1));
-        // Knitting hangs square from its needle.
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, DactTheme.Palette.Knit ? 4 : 10);
+        // Knitting hangs square from its needle; VaporMac uses crisp Mac OS 9 2px corners.
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, DactTheme.Palette.Vapor ? 2 : DactTheme.Palette.Knit ? 4 : 10);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 1);
         // The 1.0 header, sidebar and page area run to the window edges and pad themselves.
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
@@ -475,7 +475,8 @@ public sealed partial class ControlCenterWindow : Window
             var knitScale = Math.Max(.75f, ImGui.GetFontSize() / 17f);
             if (DactTheme.Palette.Knit) KnitSkin.DrawHangings(ImGui.GetWindowDrawList(), windowMin, windowMax, knitScale);
             Friends?.SetAnchor(ImGui.GetWindowPos(), ImGui.GetWindowSize(), ImGui.GetStyle().Alpha, ImGuiP.GetCurrentWindow().ID);
-            DactTheme.DrawGameWindow();
+            if (DactTheme.Palette.Vapor) VaporMacSkin.DrawWindow(withExteriorCharms: true);
+            else DactTheme.DrawGameWindow();
             if (DactTheme.Palette.Knit)
                 KnitSkin.DrawSnow(ImGui.GetWindowDrawList(), windowMin + new Vector2(0, 54 * knitScale), windowMax, 176 * knitScale, knitScale);
             if (!cloudSnapshot.IsSignedIn || cloudSnapshot.CanUseDact) cloudDiscordCodeRequestedFor = null;
@@ -548,6 +549,7 @@ public sealed partial class ControlCenterWindow : Window
             DrawCloudQuickPopup(cloudSnapshot);
             DrawTour(cloudSnapshot);
             DrawSplashOverlay(true);
+            if (DactTheme.Palette.Vapor) VaporMacSkin.DrawOverlayEffects(ImGui.GetWindowDrawList(), DactUi.S);
         }
         finally
         {
@@ -908,7 +910,16 @@ public sealed partial class ControlCenterWindow : Window
         var hovered = ImGui.IsItemHovered();
         var draw = ImGui.GetWindowDrawList();
         var knit = palette.Knit;
+        var vapor = palette.Vapor;
         if (knit && selected) KnitSkin.DrawCloth(draw, start, start + size, s);
+        else if (vapor)
+        {
+            VaporMacSkin.DrawBevelRect(draw, start, start + size, raised: true, fillColor: selected ? VaporMacSkin.HeroCardBg : VaporMacSkin.SurfaceSunken, rounding: 2 * s, outerOutline: true, scale: s);
+            if (selected)
+                draw.AddRect(start, start + size, DactUi.U32(VaporMacSkin.BreathingNeon(0f, 1.8f)), 2 * s, ImDrawFlags.None, Math.Max(1, s) * 1.5f);
+            else if (hovered)
+                VaporMacSkin.DrawHoverShimmer(draw, start + new Vector2(1), start + size - new Vector2(1), 0.7f, false, s);
+        }
         else
         {
             draw.AddRectFilled(start, start + size, DactUi.U32(selected ? DactUi.AccentSoft : DactUi.Field), 8 * s);
@@ -919,15 +930,20 @@ public sealed partial class ControlCenterWindow : Window
 
         var preview = start + new Vector2(6 * s);
         var previewSize = new Vector2(width - 12 * s, 72 * s);
-        draw.AddRectFilled(preview, preview + previewSize, DactUi.U32(knit ? KnitSkin.Well : palette.Raised), 5 * s);
-        if (!knit) draw.AddRect(preview, preview + previewSize, DactUi.U32(DactUi.FieldBorder), 5 * s, ImDrawFlags.None, Math.Max(1, s));
+        if (vapor) VaporMacSkin.DrawBevelRect(draw, preview, preview + previewSize, raised: false, fillColor: VaporMacSkin.WindowBgSolid, rounding: 2 * s, outerOutline: false, scale: s);
+        else
+        {
+            draw.AddRectFilled(preview, preview + previewSize, DactUi.U32(knit ? KnitSkin.Well : palette.Raised), 5 * s);
+            if (!knit) draw.AddRect(preview, preview + previewSize, DactUi.U32(DactUi.FieldBorder), 5 * s, ImDrawFlags.None, Math.Max(1, s));
+        }
         // The schematics are measured for the 204 px preview of the design and stretch with the tile.
         var unit = previewSize.X / 204f;
         void Bar(float x, float y, float w, float h, Vector4 color, KnitSkin.Yarns yarn, float radius = 2)
         {
             var min = preview + new Vector2(x * unit, y * s);
             var max = preview + new Vector2((x + w) * unit, (y + h) * s);
-            if (!knit || !KnitSkin.DrawBar(draw, yarn, min, max, s)) draw.AddRectFilled(min, max, DactUi.U32(color), radius * s);
+            if (vapor) VaporMacSkin.DrawMeterPreviewBar(draw, min, max, (int)yarn, s);
+            else if (!knit || !KnitSkin.DrawBar(draw, yarn, min, max, s)) draw.AddRectFilled(min, max, DactUi.U32(color), radius * s);
         }
         var strong = palette.Accent;
         var medium = Vector4.Lerp(palette.Raised, palette.Accent, .62f) with { W = 1 };
@@ -2011,9 +2027,11 @@ public sealed partial class ControlCenterWindow : Window
     private bool cloudChangePasswordOpen;
     private bool cloudChangeUsernameOpen;
     private string cloudNewUsername = string.Empty;
-    private string? cloudUsernameFormAccount;
+    private string? cloudAccountFormFor;
     private Task<string?>? cloudUsernameChange;
     private string? cloudUsernameError;
+    private Task<string?>? cloudPasswordChange;
+    private string? cloudPasswordError;
     // 登录页和好友搜索的输入框（包括已经发布的版本）最多收 32 字节，更长的名字改得成却输不进去。
     private const int UsernameBytes = 32;
 
@@ -2057,50 +2075,52 @@ public sealed partial class ControlCenterWindow : Window
         {
             cloudUsernameChange = null;
             cloudUsernameError = change.Result;
-            if (cloudUsernameError is null) CloseUsernameChange();
+            if (cloudUsernameError is null) CloseAccountForms();
+        }
+        if (cloudPasswordChange is { IsCompleted: true } passwordChange)
+        {
+            cloudPasswordChange = null;
+            cloudPasswordError = passwordChange.Result;
+            if (cloudPasswordError is null) CloseAccountForms();
         }
         // RPets 切换了账号：为上一个账号填的内容不能留给这一个。
-        if (cloudChangeUsernameOpen && cloudUsernameFormAccount != snapshot.AccountNumber) CloseUsernameChange();
+        if ((cloudChangeUsernameOpen || cloudChangePasswordOpen) && cloudAccountFormFor != snapshot.AccountNumber) CloseAccountForms();
         var canRename = !string.IsNullOrEmpty(snapshot.AccountNumber);
         if (canRename && DactUi.Button(text.Get("修改用户名", "Change username") + "##cloud-change-username",
                 cloudChangeUsernameOpen ? ButtonKind.Primary : ButtonKind.Secondary))
         {
+            // 两个表单共用密码框的内容，同时只开一个。
             var open = !cloudChangeUsernameOpen;
-            CloseUsernameChange();
+            CloseAccountForms();
             cloudChangeUsernameOpen = open;
-            cloudUsernameFormAccount = snapshot.AccountNumber;
-            cloudChangePasswordOpen = false;
+            cloudAccountFormFor = snapshot.AccountNumber;
         }
         var changeLabel = text.Get("修改密码", "Change password");
         if (canRename) DactUi.SameLineIfFits(DactUi.ButtonWidth(changeLabel));
         if (DactUi.Button(changeLabel + "##cloud-change-password", cloudChangePasswordOpen ? ButtonKind.Primary : ButtonKind.Secondary))
         {
-            // 两个表单共用密码框的内容，同时只开一个。
             var open = !cloudChangePasswordOpen;
-            CloseUsernameChange();
+            CloseAccountForms();
             cloudChangePasswordOpen = open;
+            cloudAccountFormFor = snapshot.AccountNumber;
         }
         var signOutLabel = text.Get("退出登录", "Sign out");
         DactUi.SameLineIfFits(DactUi.ButtonWidth(signOutLabel));
         if (DactUi.Button(signOutLabel + "##cloud-sign-out", disabled: snapshot.IsBusy))
         {
             cloud.Logout();
-            CloseUsernameChange();
+            CloseAccountForms();
         }
         if (canRename && cloudChangeUsernameOpen) DrawCloudUsernameChangeForm(snapshot);
-        if (cloudChangePasswordOpen)
-        {
-            cloudUsername = snapshot.Username ?? string.Empty;
-            DrawCloudPasswordResetForm(snapshot.IsBusy, hasLocalRecoveryKey: true);
-        }
+        if (cloudChangePasswordOpen) DrawCloudPasswordChangeForm(snapshot);
         DactUi.EndCard();
     }
 
-    private void CloseUsernameChange()
+    private void CloseAccountForms()
     {
-        cloudChangeUsernameOpen = false;
-        cloudUsernameChange = null;
-        cloudUsernameError = null;
+        cloudChangeUsernameOpen = cloudChangePasswordOpen = false;
+        cloudUsernameChange = cloudPasswordChange = null;
+        cloudUsernameError = cloudPasswordError = null;
         cloudNewUsername = string.Empty;
         ClearCloudSecrets();
     }
@@ -2134,6 +2154,33 @@ public sealed partial class ControlCenterWindow : Window
             cloudUsernameError = null;
             cloudUsernameChange = cloud.ChangeUsername(new(name, cloudPassword));
             cloudPassword = string.Empty;
+        }
+    }
+
+    // 已经登录也要机器人的重置码：只凭这台电脑开着就能改的话，借用电脑的人也能把账号改走。
+    private void DrawCloudPasswordChangeForm(CloudClientSnapshot snapshot)
+    {
+        DrawCloudDiscordEntry();
+        DactUi.BeginField(text.Get("一次性重置码", "One-time reset code"));
+        DactUi.Input("##cloud-change-code", ref cloudResetCode, text.Get("粘贴机器人提供的 DACT-RESET 码", "Paste the DACT-RESET code from the bot"), 96);
+        DactUi.EndField();
+        DrawSecretField(text.Get("新密码", "New password"), text.Get("至少 10 位", "At least 10 characters"), "##cloud-change-password-new", ref cloudPassword, 128);
+        DrawSecretField(text.Get("确认新密码", "Confirm new password"), text.Get("再次输入新密码", "Enter the new password again"),
+            "##cloud-change-password-again", ref cloudPasswordConfirmation, 128, text.Get("两次密码须相同，且至少 10 位。", "Passwords must match and contain at least 10 characters."));
+        DactUi.Hint(text.Get("其他电脑会退出登录，需要用新密码重新登录。好友、聊天和云备份不变。",
+            "Your other PCs are signed out and must sign in with the new password. Friends, chats and cloud backups stay the same."));
+        DrawAuthenticationPersistenceOption();
+        if (cloudPasswordChange is not null) DrawAuthStatusRow(text.SystemMessage("正在重置密码…"), false, "refresh", null);
+        else if (!string.IsNullOrEmpty(cloudPasswordError)) DrawAuthStatusRow(text.SystemMessage(cloudPasswordError), true, "close", null);
+        if (DactUi.Button(text.Get("确认修改密码", "Change password") + "##cloud-password-confirm", ButtonKind.Primary,
+                width: ImGui.GetContentRegionAvail().X,
+                disabled: snapshot.IsBusy || cloudPasswordChange is not null || string.IsNullOrWhiteSpace(cloudResetCode) ||
+                          cloudPassword.Length < 10 || cloudPassword != cloudPasswordConfirmation))
+        {
+            // 填好的内容留到改成功为止：重置码过期时只要换一个码，不用重打密码。
+            cloudPasswordError = null;
+            cloudPasswordChange = cloud.ChangePassword(new(snapshot.Username ?? string.Empty, cloudResetCode, cloudPassword, string.Empty,
+                cloudRememberLogin, CloudPasswordResetMethod.AdministratorCode));
         }
     }
 
@@ -2560,33 +2607,6 @@ public sealed partial class ControlCenterWindow : Window
             _ => status,
         };
 
-    private void DrawAccountSettings()
-    {
-        var snapshot = cloud.GetSnapshot();
-        DactTheme.TextColored(Gold, text.Get("账号", "Account"));
-        if (Friends is not null) Friends.DrawAccountName(snapshot);
-        else ImGui.TextUnformatted(snapshot.Username ?? string.Empty);
-        if (snapshot.SessionExpiresAt is { } expiresAt)
-        {
-            ImGui.TextDisabled(text.Format(
-                $"登录有效期至 {expiresAt.LocalDateTime:yyyy-MM-dd HH:mm}",
-                $"Session expires {expiresAt.LocalDateTime:yyyy-MM-dd HH:mm}"));
-        }
-        if (!snapshot.IsBusy && DactTheme.Button(text.Get("退出登录", "Sign out")))
-        {
-            cloud.Logout();
-            ClearCloudSecrets();
-        }
-
-        if (ImGui.CollapsingHeader(text.Get(
-                "修改密码",
-                "Change password")))
-        {
-            cloudUsername = snapshot.Username ?? string.Empty;
-            DrawCloudPasswordResetForm(snapshot.IsBusy, hasLocalRecoveryKey: true);
-        }
-    }
-
     private bool DrawSettingsPage()
     {
         if (!skinSettings.IsOpen) return DrawDiagnostics();
@@ -2729,6 +2749,14 @@ public sealed partial class ControlCenterWindow : Window
         var changed = false;
         const OverlayHotkeyModifiers defaultModifiers = OverlayHotkeyModifiers.Control | OverlayHotkeyModifiers.Shift;
         var enabled = configuration.SearchHotkeyActive();
+        if (configuration.SearchHotkeyYielded)
+        {
+            DactUi.ToggleRow(text.Get("全局搜索快捷键", "Search shortcut"), ref enabled, text.Get(
+                "「艾欧泽亚界面」插件正在运行，它的快捷搜索也能搜 DACT，所以这个快捷键暂时停用。停用或卸载那个插件后，会恢复你原来的设置。",
+                "The EorzeaUi plugin is running. Its quick search covers DACT too, so this shortcut is off for now. Your setting comes back when that plugin is disabled or removed."), disabled: true);
+            recordingSearchShortcut = false;
+            return false;
+        }
         if (DactUi.ToggleRow(text.Get("全局搜索快捷键", "Search shortcut"), ref enabled, text.Get(
                 "在游戏里任何时候都能按，不用先打开 DACT，只弹出搜索框；再按一次、按 Esc 或点别处关闭。",
                 "Works anywhere in the game without opening DACT and shows only the search box; press it again, Esc or click elsewhere to close.")))

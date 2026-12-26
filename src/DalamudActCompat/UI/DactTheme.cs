@@ -5,7 +5,7 @@ namespace DalamudActCompat.UI;
 
 internal sealed record SkinPalette(Vector4 Surface, Vector4 Raised, Vector4 Hover,
     Vector4 Gold, Vector4 Accent, Vector4 Text, Vector4 Muted, Vector4 Border, bool Light = false, bool Glass = false, bool Rain = false,
-    UltimateStyle? Ultimate = null, bool Knit = false);
+    UltimateStyle? Ultimate = null, bool Knit = false, bool Vapor = false);
 
 internal static partial class DactTheme
 {
@@ -43,7 +43,7 @@ internal static partial class DactTheme
     internal static int PlainButtonDepth { get; set; }
     public static string CurrentSkin { get; private set; } = SkinCatalog.Default;
     public static SkinPalette Palette { get; private set; } = DefaultPalette;
-    internal static bool UsesSolidControls => CurrentSkin != SkinCatalog.Default && !Palette.Light && !Palette.Glass;
+    internal static bool UsesSolidControls => CurrentSkin != SkinCatalog.Default && !Palette.Light && !Palette.Glass && !Palette.Vapor;
     private static readonly ImGuiCol[] FrameSlots = [ImGuiCol.WindowBg, ImGuiCol.ChildBg, ImGuiCol.PopupBg, ImGuiCol.Border, ImGuiCol.Separator,
         ImGuiCol.FrameBg, ImGuiCol.FrameBgHovered, ImGuiCol.FrameBgActive, ImGuiCol.Button,
         ImGuiCol.ButtonHovered, ImGuiCol.ButtonActive, ImGuiCol.Header, ImGuiCol.HeaderHovered,
@@ -76,6 +76,7 @@ internal static partial class DactTheme
         SkinCatalog.RainyWindow => new(Rgb(0x1D2C38), Rgb(0x2A3D4B) with { W = .92f }, Rgb(0x3C5666), Rgb(0xC6D9E1),
             Rgb(0x9CCAD9), Rgb(0xEDF4F7), Rgb(0xB0C4CE), Rgb(0x58717F), Rain: true),
         SkinCatalog.StarlightKnit => KnitSkin.Palette,
+        SkinCatalog.VaporMac => VaporMacSkin.Palette,
         _ when UltimateSkins.Palette(id) is { } ultimate => ultimate,
         _ => DefaultPalette,
     };
@@ -91,14 +92,19 @@ internal static partial class DactTheme
     public static Vector4 Tone(Vector4 original, Vector4 themed)
         => CurrentSkin == SkinCatalog.Default ? original : themed with { W = themed.W * original.W };
 
+    // 千禧粉梦's neon pink is for bars and outlines; as small text on its pale cards it is too faint to read.
+    private static Vector4 Ink(Vector4 color)
+        => Palette.Vapor && SameRgb(color, Palette.Accent) ? VaporMacSkin.AccentText with { W = color.W } : color;
+
     public static Vector4 Foreground(Vector4 color)
-        => (Palette.Light || Palette.Glass) && !IsPaletteColor(color) && .2126f * color.X + .7152f * color.Y + .0722f * color.Z > .4f
-            ? new Vector4(color.X * .45f, color.Y * .45f, color.Z * .45f, color.W) : color;
+        => (Palette.Light || Palette.Glass || Palette.Vapor) && !IsPaletteColor(color) && .2126f * color.X + .7152f * color.Y + .0722f * color.Z > .4f
+            ? new Vector4(color.X * .45f, color.Y * .45f, color.Z * .45f, color.W) : Ink(color);
 
     public static void TextColored(Vector4 color, string text) => ImGui.TextColored(Foreground(color), text);
 
     public static void PushStyleColor(ImGuiCol slot, Vector4 original)
     {
+        if (slot == ImGuiCol.Text) original = Ink(original);
         // Cards use Raised, so button overrides must resolve by control role
         // even when callers have already supplied a color from this palette.
         if (UsesSolidControls && slot is ImGuiCol.Button or ImGuiCol.ButtonHovered or ImGuiCol.ButtonActive)
@@ -107,8 +113,8 @@ internal static partial class DactTheme
             ImGui.PushStyleColor(slot, original.W == 0 || danger ? original : Color(slot, original));
             return;
         }
-        // Page containers must not stack opaque sheets over the glass window.
-        ImGui.PushStyleColor(slot, (Palette.Glass || Palette.Rain || Palette.Knit) && slot == ImGuiCol.ChildBg && SameRgb(original, Palette.Surface)
+        // Page containers must not stack opaque sheets over the glass/dreamcore window.
+        ImGui.PushStyleColor(slot, (Palette.Glass || Palette.Rain || Palette.Knit || Palette.Vapor) && slot == ImGuiCol.ChildBg && SameRgb(original, Palette.Surface)
             ? Vector4.Zero
             : CurrentSkin == SkinCatalog.Default || original.W == 0 || IsPaletteColor(original) ? original : Color(slot, original));
     }
@@ -129,7 +135,10 @@ internal static partial class DactTheme
             // The knitted cloth is painted on the window itself and shows through its containers.
             ImGuiCol.FrameBg when Palette.Knit => KnitSkin.Well,
             ImGuiCol.FrameBgHovered or ImGuiCol.FrameBgActive when Palette.Knit => Vector4.Lerp(KnitSkin.Well, Palette.Hover, .4f),
-            ImGuiCol.ChildBg when Palette.Glass || Palette.Rain || Palette.Knit => Vector4.Zero,
+            ImGuiCol.FrameBg when Palette.Vapor => VaporMacSkin.SurfaceSunken,
+            ImGuiCol.FrameBgHovered or ImGuiCol.FrameBgActive when Palette.Vapor => VaporMacSkin.ButtonHoverTop,
+            ImGuiCol.PopupBg when Palette.Vapor => VaporMacSkin.SurfaceSunken,
+            ImGuiCol.ChildBg when Palette.Glass || Palette.Rain || Palette.Knit || Palette.Vapor => Vector4.Zero,
             // Menus need their own contrast scrim above a busy game scene.
             ImGuiCol.PopupBg when Palette.Glass => Palette.Surface with { W = .96f },
             ImGuiCol.WindowBg or ImGuiCol.ChildBg or ImGuiCol.PopupBg => Palette.Surface,
@@ -168,8 +177,8 @@ internal static partial class DactTheme
             ImGui.PushStyleColor(ImGuiCol.ResizeGripHovered, Vector4.Zero);
             ImGui.PushStyleColor(ImGuiCol.ResizeGripActive, Vector4.Zero);
         }
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, Palette.Light || Palette.Glass ? 12 : 5);
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, Palette.Light || UsesSolidControls ? 1 : 0);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, Palette.Vapor ? 2 : Palette.Light || Palette.Glass ? 12 : 5);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, Palette.Light || Palette.Vapor || UsesSolidControls ? 1 : 0);
         if (Palette.Light)
         {
             // The game button has rounded end caps, unlike ImGui's rectangular
@@ -179,17 +188,18 @@ internal static partial class DactTheme
                 new Vector2(Math.Max(padding.X, 14 * Math.Max(.75f, ImGui.GetFontSize() / 17f)), padding.Y));
         }
         if (Palette.Glass) ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 14 * Math.Max(.75f, ImGui.GetFontSize() / 17f));
+        if (Palette.Vapor) ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 2 * Math.Max(.75f, ImGui.GetFontSize() / 17f));
         var extraColors = 0;
-        if (Palette.Glass || Palette.Rain || Palette.Knit || CurrentSkin == SkinCatalog.Obsidian)
+        if (Palette.Glass || Palette.Rain || Palette.Knit || Palette.Vapor || CurrentSkin == SkinCatalog.Obsidian)
         {
             foreach (var slot in new[] { ImGuiCol.TitleBg, ImGuiCol.TitleBgActive, ImGuiCol.ScrollbarBg })
-                ImGui.PushStyleColor(slot, Palette.Surface);
+                ImGui.PushStyleColor(slot, Palette.Vapor ? VaporMacSkin.SidebarBg : Palette.Surface);
             foreach (var slot in new[] { ImGuiCol.ScrollbarGrab, ImGuiCol.ScrollbarGrabHovered, ImGuiCol.ScrollbarGrabActive,
                          ImGuiCol.ResizeGrip, ImGuiCol.ResizeGripHovered, ImGuiCol.ResizeGripActive })
-                ImGui.PushStyleColor(slot, Palette.Muted with { W = .45f });
+                ImGui.PushStyleColor(slot, Palette.Vapor ? VaporMacSkin.BevelShadow : Palette.Muted with { W = .45f });
             extraColors = 9;
         }
-        return new Scope(FrameSlots.Length + (Palette.Light ? 3 : 0) + extraColors, Palette.Glass || Palette.Light ? 3 : 2);
+        return new Scope(FrameSlots.Length + (Palette.Light ? 3 : 0) + extraColors, Palette.Glass || Palette.Light || Palette.Vapor ? 3 : 2);
     }
 
     public static bool Button(string label, Vector2 size = default) => DrawButton(label, size, false);
@@ -228,6 +238,11 @@ internal static partial class DactTheme
         if (Palette.Knit)
         {
             KnitSkin.DrawWindow();
+            return true;
+        }
+        if (Palette.Vapor)
+        {
+            VaporMacSkin.DrawWindow();
             return true;
         }
         if (!Palette.Glass) return Palette.Light && GameAssets?.Window() == true;
@@ -286,6 +301,7 @@ internal static partial class DactTheme
     public static void DrawGamePopupFrame()
     {
         if (Palette.Light) GameAssets?.PopupFrame();
+        else if (Palette.Vapor) VaporMacSkin.DrawPopupFrame();
         else if (Palette.Glass || Palette.Rain) DrawGameWindow();
     }
 
@@ -340,14 +356,22 @@ internal static partial class DactTheme
         => Palette.Rain || Palette.Glass && GlassRenderer?.Ready == true || Palette.Light && GameAssets?.HasWindowTextures == true
             ? flags | ImGuiWindowFlags.NoBackground : flags & ~ImGuiWindowFlags.NoBackground;
 
-    public static bool IconButton(string id, GameSkinIcon icon, string fallback, Vector2 size)
+    // symbol is a DactIcons name. A text "×" sat off centre: how it lies in its line depends on the
+    // font the player picked in Dalamud.
+    public static bool IconButton(string id, GameSkinIcon icon, string symbol, Vector2 size)
     {
-        if (!Palette.Light || GameAssets is null) return Button(fallback + "##" + id, size);
+        void DrawSymbol(Vector2 at) => Kit.DactIcons.Draw(ImGui.GetWindowDrawList(), symbol, at + (size - new Vector2(16)) * .5f, 16, Foreground(Palette.Text));
+        if (!Palette.Light || GameAssets is null)
+        {
+            var clicked = Button("##" + id, size);
+            DrawSymbol(ImGui.GetItemRectMin());
+            return clicked;
+        }
         var pressed = ImGui.InvisibleButton(id, size);
         var min = ImGui.GetItemRectMin();
         var iconSize = Math.Min(size.X, size.Y);
         if (!GameAssets.Icon(icon, min + (size - new Vector2(iconSize)) * .5f, iconSize, ImGui.IsItemActive()))
-            ImGui.GetWindowDrawList().AddText(min, ImGui.GetColorU32(Palette.Text), fallback);
+            DrawSymbol(min);
         if (ShowKeyboardFocus) ImGui.GetWindowDrawList().AddRect(min, min + size, ImGui.GetColorU32(Palette.Accent), 4);
         return pressed;
     }
@@ -380,6 +404,25 @@ internal static partial class DactTheme
 
     public static bool Checkbox(string label, ref bool value)
     {
+        if (Palette.Vapor)
+        {
+            ImGui.PushStyleColor(ImGuiCol.FrameBg, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.FrameBgActive, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.CheckMark, Vector4.Zero);
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
+            var toggled = ImGui.Checkbox(label, ref value);
+            ImGui.PopStyleVar(); ImGui.PopStyleColor(4);
+            var fontScale = Math.Max(.75f, ImGui.GetFontSize() / 17f);
+            var frameHeight = ImGui.GetFrameHeight();
+            var box = Math.Min(frameHeight - 2, 18 * fontScale);
+            var boxMin = ImGui.GetItemRectMin() + new Vector2((frameHeight - box) * .5f);
+            if (toggled && value) VaporMacSkin.TriggerCheckSparkle(boxMin + new Vector2(box * .5f), fontScale);
+            var on = DalamudActCompat.UI.Kit.DactMotion.Float(ImGuiP.GetItemID(), value ? 1 : 0, DalamudActCompat.UI.Kit.DactMotion.Fast);
+            VaporMacSkin.DrawCheckbox(ImGui.GetWindowDrawList(), boxMin, box, on, ImGui.IsItemHovered(), false, fontScale);
+            if (ShowKeyboardFocus) ImGui.GetWindowDrawList().AddRect(boxMin - new Vector2(2), boxMin + new Vector2(box + 2), ImGui.GetColorU32(Palette.Accent), 2);
+            return toggled;
+        }
         if (Palette.Ultimate is { } ultimate)
         {
             // ImGui keeps the hit target, label and keyboard behaviour; only the box is repainted.
@@ -444,6 +487,30 @@ internal static partial class DactTheme
             list.PushClipRect(itemMin, itemMax, true);
             DrawButtonCaption(list, caption, itemMin, itemMax, ImGui.GetColorU32(textColor), held ? new Vector2(0, 1) : Vector2.Zero);
             list.PopClipRect();
+            return clicked;
+        }
+        if (Palette.Vapor && ImGui.GetStyle().Colors[(int)ImGuiCol.Button] is { W: > 0 } vaporFill)
+        {
+            var danger = !IsPaletteColor(vaporFill) && vaporFill.X > vaporFill.Y * 1.7f && vaporFill.X > vaporFill.Z * 1.7f;
+            ImGui.PushStyleColor(ImGuiCol.Text, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.Button, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.ButtonActive, Vector4.Zero);
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 0);
+            var clicked = small ? ImGui.SmallButton(label) : ImGui.Button(label, size);
+            ImGui.PopStyleVar(); ImGui.PopStyleColor(4);
+            if (!ImGui.IsItemVisible()) return clicked;
+            var vMin = ImGui.GetItemRectMin(); var vMax = ImGui.GetItemRectMax();
+            var vDraw = ImGui.GetWindowDrawList();
+            var fontScale = Math.Max(.75f, ImGui.GetFontSize() / 17f);
+            var held = ImGui.IsItemActive();
+            var look = OpenButtonDepth > 0 ? VaporMacSkin.ButtonLook.Primary : danger ? VaporMacSkin.ButtonLook.Danger : VaporMacSkin.ButtonLook.Secondary;
+            var ink = VaporMacSkin.DrawButton(vDraw, ImGuiP.GetItemID(), vMin, vMax, look, ImGui.IsItemHovered(), held, false, clicked, fontScale);
+            if (ShowKeyboardFocus) vDraw.AddRect(vMin - new Vector2(2), vMax + new Vector2(2), ImGui.GetColorU32(Palette.Accent), 3);
+            var caption = label.Split("##", 2)[0];
+            vDraw.PushClipRect(vMin, vMax, true);
+            DrawButtonCaption(vDraw, caption, vMin, vMax, ImGui.GetColorU32(ink), held ? new Vector2(1, 1) : Vector2.Zero);
+            vDraw.PopClipRect();
             return clicked;
         }
         if (Palette.Knit && ImGui.GetStyle().Colors[(int)ImGuiCol.Button] is { W: > 0 } wool)

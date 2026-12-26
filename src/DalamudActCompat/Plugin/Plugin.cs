@@ -17,6 +17,7 @@ using DalamudActCompat.Core.State;
 using DalamudActCompat.Encounters;
 using DalamudActCompat.Fflogs;
 using DalamudActCompat.Fflogs.Upload;
+using DalamudActCompat.Infrastructure;
 using DalamudActCompat.Infrastructure.Diagnostics;
 using DalamudActCompat.Account;
 using DalamudActCompat.Infrastructure.Cloud;
@@ -62,6 +63,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly PluginPaths paths;
     private readonly PluginLogger logger;
     private readonly LiquidGlassRenderer liquidGlass;
+    private readonly Func<bool> almondPluginRunning;
+    private readonly Func<bool> eorzeaUiRunning;
     private readonly ISharedImmediateTexture[] keepAliveTextures;
     private readonly ResourcePackManager resourcePackManager;
     private readonly UiText text;
@@ -606,6 +609,8 @@ public sealed class Plugin : IDalamudPlugin
         SkinCatalog.UltimateUnlocked = () => accountClient.Snapshot is { IsSignedIn: true, ActiveBan: null, UltimateSkinsUnlocked: true };
         liquidGlass = new LiquidGlassRenderer(error => logger.Error(error, "Liquid glass rendering failed; using the fallback surface."));
         DactTheme.GlassRenderer = liquidGlass;
+        almondPluginRunning = new RunningPluginWatch(services.PluginInterface, AlmondPluginDetector.IsAlmond).Running;
+        eorzeaUiRunning = new RunningPluginWatch(services.PluginInterface, plugin => plugin.InternalName == "EorzeaUi").Running;
         inGameOverlayRenderer = new InGameOverlayRenderer(textureProvider, text, SaveConfiguration, log);
         GameUiFusionPolicy.SyncDalamudUiHideFlags(pluginInterface.UiBuilder, configuration.OverlayFusion);
         var assetDirectory = Path.Combine(
@@ -618,6 +623,8 @@ public sealed class Plugin : IDalamudPlugin
         keepAliveTextures = [logoTexture, administratorIcon, sponsorIcon];
         var knitTexture = textureProvider.GetFromFile(Path.Combine(assetDirectory, "knit-skin.png"));
         KnitSkin.Source = () => knitTexture.GetWrapOrDefault();
+        var vaporLogoTexture = textureProvider.GetFromFile(Path.Combine(assetDirectory, "vapor-logo.png"));
+        VaporMacSkin.LogoSource = () => vaporLogoTexture.GetWrapOrDefault();
         var jobIcons = new JobIconTextureSet(
             textureProvider,
             Path.Combine(assetDirectory, "JobIcons"));
@@ -643,7 +650,10 @@ public sealed class Plugin : IDalamudPlugin
             logoTexture,
             zoneNameLocalizer.Localize,
             SaveConfiguration,
-            SendEncounterSummaryToChat);
+            SendEncounterSummaryToChat)
+        {
+            JobIcons = jobIcons,
+        };
         meterWindow = new MeterWindow(
             meterService,
             fflogsEstimateService,
@@ -833,16 +843,7 @@ public sealed class Plugin : IDalamudPlugin
                     RecoveryKey = request.RecoveryKey,
                     RememberLogin = request.RememberLogin,
                 }),
-                request => StartAccountRequest(new AccountRequest
-                {
-                    Operation = AccountProtocol.ResetPassword,
-                    Username = request.Username,
-                    ResetCode = request.ResetCode,
-                    Password = request.NewPassword,
-                    RecoveryKey = request.RecoveryKey,
-                    UseRecoveryKey = request.Method == CloudPasswordResetMethod.RecoveryKey,
-                    RememberLogin = request.RememberLogin,
-                }),
+                request => StartAccountRequest(AccountPasswordChange.Request(request)),
                 () => StartAccountRequest(new AccountRequest { Operation = AccountProtocol.Logout }),
                 () =>
                 {
@@ -864,8 +865,10 @@ public sealed class Plugin : IDalamudPlugin
                 () => accountBackups.RestorePreview,
                 () => accountClient.Problem is not null,
                 accountClient.Retry,
-                ChangeUsername,
-                rememberedUsername));
+                request => RunAccountForm(token => accountClient.SendAsync(new AccountRequest
+                    { Operation = AccountProtocol.ChangeUsername, Username = request.Username, Password = request.Password }, token)),
+                rememberedUsername,
+                request => RunAccountForm(token => AccountPasswordChange.RunAsync(request, next => accountClient.SendAsync(next, token)))));
         friendsNotificationSound = new FriendsNotificationSound(
             pluginAssemblyDirectory,
             message => logger.Warning(message),
@@ -1128,6 +1131,7 @@ public sealed class Plugin : IDalamudPlugin
         DactTheme.GameAssets = null;
         DactTheme.UltimateAssets = null;
         KnitSkin.Source = null;
+        VaporMacSkin.LogoSource = null;
         SkinCatalog.UltimateUnlocked = () => false;
         services.CommandManager.RemoveHandler(CommandName);
         searchIpc.Dispose();
@@ -1206,6 +1210,8 @@ public sealed class Plugin : IDalamudPlugin
         if (DactTheme.Palette.Ultimate is { } plate) DactTheme.UltimateAssets?.Icon(plate.BackingIcon);
         if (DactTheme.Palette.Knit) KnitSkin.KeepAlive();
         KnitSkin.Paused = services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat];
+        if (DactTheme.Palette.Vapor) VaporMacSkin.KeepAlive();
+        VaporMacSkin.Paused = services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat];
         var noticeAccount = appearanceAccount.CanUseDact ? appearanceAccount : CloudClientSnapshot.SignedOut();
         cloudAdministratorNotice.Update(noticeAccount);
         // Serialize the two celebrations so their windows and confirmation buttons
@@ -1228,6 +1234,7 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
         if (SkinCatalog.ClaimSeasonal(configuration.Appearance, DateTime.Now) is { } gift) settingsWindow.ReceiveSkin(gift);
+        if (SkinCatalog.ClaimAlmond(configuration.Appearance, almondPluginRunning) is { } almondGift) settingsWindow.ReceiveSkin(almondGift);
         var fusionSettings = configuration.OverlayFusion ??= new GameUiFusionSettings();
         GameUiFusionPolicy.SyncDalamudUiHideFlags(services.PluginInterface.UiBuilder, fusionSettings);
         var fusionContext = GameUiFusionPolicy.Capture(
@@ -1270,6 +1277,7 @@ public sealed class Plugin : IDalamudPlugin
             meterWindowSystem.Draw();
         }
         // The search shortcut works with DACT closed too, so it is polled here, not in a window.
+        configuration.SearchHotkeyYielded = eorzeaUiRunning();
         if (searchHotkey.Poll(SearchHotkey.GameTextInputActive)) searchWindow.ToggleSearch();
         using var appearanceFrame = DactTheme.PushFrame();
         windowSystem.Draw();
@@ -2911,15 +2919,14 @@ public sealed class Plugin : IDalamudPlugin
         => StartCloudOperation(token => accountClient.SendAsync(request, token));
 
     // 表单要等这一次的结果。状态栏里的消息是所有云操作共用的，分不清是谁失败了。
-    private Task<string?> ChangeUsername(CloudUsernameChangeRequest request)
+    private Task<string?> RunAccountForm(Func<CancellationToken, Task<AccountResponse>> send)
     {
         var result = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = StartCloudOperation(async token =>
         {
             try
             {
-                var response = await accountClient.SendAsync(new AccountRequest
-                    { Operation = AccountProtocol.ChangeUsername, Username = request.Username, Password = request.Password }, token).ConfigureAwait(false);
+                var response = await send(token).ConfigureAwait(false);
                 result.TrySetResult(response.Ok ? null : response.Message ?? string.Empty);
             }
             finally

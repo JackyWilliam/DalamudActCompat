@@ -22,21 +22,21 @@ internal static class DactUi
     private static SkinPalette P => DactTheme.Palette;
 
     // Derived colours use the formulas of dsl.js, so every skin palette restyles them.
-    public static Vector4 DividerColor => P.Knit ? KnitSkin.Rim : P.Border with { W = P.Border.W * .55f };
-    public static Vector4 CardBorder => P.Knit ? KnitSkin.PatchEdge : P.Border with { W = P.Border.W * .75f };
+    public static Vector4 DividerColor => P.Knit ? KnitSkin.Rim : P.Vapor ? VaporMacSkin.BevelShadow : P.Border with { W = P.Border.W * .55f };
+    public static Vector4 CardBorder => P.Knit ? KnitSkin.PatchEdge : P.Vapor ? VaporMacSkin.BorderDark : P.Border with { W = P.Border.W * .75f };
     // Ultimate nameplates set fields into a groove with the metal frame as their rim.
-    public static Vector4 Field => P.Ultimate is { } u ? u.Groove : P.Knit ? KnitSkin.Well : P.Surface;
-    public static Vector4 FieldBorder => P.Ultimate is { } u ? u.Frame with { W = .55f } : P.Knit ? P.Border with { W = .75f } : P.Muted with { W = .16f };
+    public static Vector4 Field => P.Ultimate is { } u ? u.Groove : P.Knit ? KnitSkin.Well : P.Vapor ? VaporMacSkin.SurfaceSunken : P.Surface;
+    public static Vector4 FieldBorder => P.Ultimate is { } u ? u.Frame with { W = .55f } : P.Knit ? P.Border with { W = .75f } : P.Vapor ? VaporMacSkin.BorderDark : P.Muted with { W = .16f };
     public static Vector4 Primary => Vector4.Lerp(P.Hover, P.Accent, .35f) with { W = 1 };
     public static Vector4 AccentSoft => P.Accent with { W = .14f };
     public static Vector4 GoldSoft => P.Gold with { W = .16f };
     public static Vector4 Off => P.Muted with { W = .12f };
-    public static Vector4 HintColor => P.Muted with { W = .82f };
+    public static Vector4 HintColor => P.Vapor ? VaporMacSkin.TextSecondary : P.Muted with { W = .82f };
     public static readonly Vector4 Danger = new(.878f, .424f, .424f, 1);
     public static Vector4 DangerSoft => Danger with { W = .14f };
     public static readonly Vector4 DangerFill = new(.290f, .122f, .137f, 1);
     public static readonly Vector4 DangerText = new(.953f, .714f, .714f, 1);
-    public static Vector4 BadgeRed => P.Knit ? KnitSkin.Badge : new(.851f, .325f, .310f, 1);
+    public static Vector4 BadgeRed => P.Knit ? KnitSkin.Badge : P.Vapor ? VaporMacSkin.DangerRed : new(.851f, .325f, .310f, 1);
 
     public static uint U32(Vector4 color) => ImGui.GetColorU32(color);
 
@@ -48,6 +48,23 @@ internal static class DactUi
     // skins keep ImGui's tooltip.
     public static void Tooltip(string text)
     {
+        if (P.Vapor)
+        {
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10, 7) * S);
+            ImGui.PushStyleVar(ImGuiStyleVar.PopupBorderSize, 0);
+            ImGui.PushStyleColor(ImGuiCol.PopupBg, Vector4.Zero);
+            ImGuiP.BeginTooltipEx(ImGuiTooltipFlags.OverridePreviousTooltip, ImGuiWindowFlags.None);
+            VaporMacSkin.DrawPopupFrame();
+            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 32);
+            ImGui.PushStyleColor(ImGuiCol.Text, VaporMacSkin.TextPrimary);
+            ImGui.TextUnformatted(text);
+            ImGui.PopStyleColor();
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+            ImGui.PopStyleColor();
+            ImGui.PopStyleVar(2);
+            return;
+        }
         if (!P.Light || DactTheme.GameAssets is not { HasWindowTextures: true } game)
         {
             ImGui.SetTooltip(text);
@@ -91,6 +108,7 @@ internal static class DactUi
     public static void DrawSkinPane()
     {
         if (SkinPane) DactTheme.DrawGameWindow();
+        else if (P.Vapor) VaporMacSkin.DrawPopupFrame();
         else if (P.Light) DactTheme.GameAssets?.PopupFrame();
     }
 
@@ -170,19 +188,20 @@ internal static class DactUi
     }
 
     // Draws text so its line box is vertically centred in [top, top + height].
-    public static void DrawText(ImDrawListPtr draw, Vector2 at, float height, string value, Vector4 color, int size = DactFonts.Body)
+    public static void DrawText(ImDrawListPtr draw, Vector2 at, float height, string value, Vector4 color, int size = DactFonts.Body, bool rawColor = false)
     {
         using var font = DactFonts.Push(size);
         var line = ImGui.GetTextLineHeight();
-        draw.AddText(new Vector2(MathF.Round(at.X), MathF.Round(at.Y + (height - line) * .5f)), U32(DactTheme.Foreground(color)), value);
+        draw.AddText(new Vector2(MathF.Round(at.X), MathF.Round(at.Y + (height - line) * .5f)), U32(rawColor ? color : DactTheme.Foreground(color)), value);
     }
 
     public static void Divider()
     {
         var min = ImGui.GetCursorScreenPos();
         var width = ImGui.GetContentRegionAvail().X;
-        ImGui.Dummy(new Vector2(width, Math.Max(1, S)));
+        ImGui.Dummy(new Vector2(width, Math.Max(1, P.Vapor ? 2 * S : S)));
         if (P.Knit) KnitSkin.DrawSeam(ImGui.GetWindowDrawList(), min, min + new Vector2(width, 0), S);
+        else if (P.Vapor) VaporMacSkin.DrawDivider(ImGui.GetWindowDrawList(), min, width, S);
         else ImGui.GetWindowDrawList().AddRectFilled(min, min + new Vector2(width, Math.Max(1, S)), U32(DividerColor));
     }
 
@@ -232,6 +251,14 @@ internal static class DactUi
                 ButtonKind.Danger => KnitSkin.ButtonLook.Danger,
                 _ => KnitSkin.ButtonLook.Normal,
             }, hovered, held, disabled, content, S);
+        else if (P.Vapor)
+            ink = VaporMacSkin.DrawButton(draw, ImGuiP.GetItemID(), min, min + size, kind switch
+            {
+                ButtonKind.Primary => VaporMacSkin.ButtonLook.Primary,
+                ButtonKind.Danger => VaporMacSkin.ButtonLook.Danger,
+                ButtonKind.Ghost => VaporMacSkin.ButtonLook.Ghost,
+                _ => VaporMacSkin.ButtonLook.Secondary,
+            }, hovered, held, disabled, clicked, S);
         else
         {
             var target = kind == ButtonKind.Ghost
@@ -242,13 +269,14 @@ internal static class DactUi
         }
         var x = min.X + (size.X - content) * .5f;
         var press = held ? S : 0;
+        var pressX = P.Vapor && held ? S : 0;
         if (icon is not null)
         {
-            DactIcons.Draw(draw, icon, new Vector2(x, min.Y + (height - 14 * S) * .5f + press), 14 * S, ink with { W = alpha });
+            DactIcons.Draw(draw, icon, new Vector2(x + pressX, min.Y + (height - 14 * S) * .5f + press), 14 * S, ink with { W = alpha });
             x += 20 * S;
         }
-        DrawText(draw, new Vector2(x, min.Y + press), height, caption, ink with { W = alpha });
-        FocusRing(min, min + size, 6);
+        DrawText(draw, new Vector2(x + pressX, min.Y + press), height, caption, ink with { W = alpha }, rawColor: P.Vapor && kind == ButtonKind.Danger);
+        FocusRing(min, min + size, P.Vapor ? 2 : 6);
         return clicked && !disabled;
     }
 
@@ -277,6 +305,17 @@ internal static class DactUi
             FocusRing(min, min + box, 6);
             return clicked;
         }
+        if (P.Vapor)
+        {
+            var held = ImGui.IsItemActive();
+            var vDraw = ImGui.GetWindowDrawList();
+            var vInk = VaporMacSkin.DrawIconButton(vDraw, ImGuiP.GetItemID(), min, min + box, hovered, held, clicked, icon == "close", S);
+            var nudge = held ? new Vector2(MathF.Max(1f, MathF.Floor(S))) : Vector2.Zero;
+            DactIcons.Draw(vDraw, icon, min + (box - new Vector2(14 * S)) * .5f + nudge, 14 * S, vInk);
+            if (tooltip is not null && hovered) Tooltip(tooltip);
+            FocusRing(min, min + box, 2);
+            return clicked;
+        }
         var fill = DactMotion.Color(ImGuiP.GetItemID(), background ?? P.Hover with { W = hovered ? 1 : 0 }, DactMotion.Fast);
         var draw = ImGui.GetWindowDrawList();
         if (fill.W > 0) draw.AddRectFilled(min, min + box, U32(fill), 6 * S);
@@ -295,7 +334,11 @@ internal static class DactUi
         if (disabled) ImGui.BeginDisabled();
         var clicked = ImGui.InvisibleButton(id, size);
         if (disabled) ImGui.EndDisabled();
-        if (clicked && !disabled) value = !value;
+        if (clicked && !disabled)
+        {
+            value = !value;
+            if (P.Vapor && value) VaporMacSkin.TriggerCheckSparkle(ImGui.GetItemRectMin() + size * .5f, S);
+        }
         var min = ImGui.GetItemRectMin();
         var hover = DactMotion.Float(ImGui.GetID(id + "##hover"), ImGui.IsItemHovered() && !disabled ? 1 : 0, DactMotion.Fast);
         DrawToggle(ImGui.GetWindowDrawList(), min, ImGuiP.GetItemID(), value, hover, disabled);
@@ -311,6 +354,11 @@ internal static class DactUi
         if (P.Knit)
         {
             KnitSkin.DrawToggle(draw, min, on, KnitSkin.Knitted(id + 1, value ? 1 : 0), hover, disabled, S);
+            return;
+        }
+        if (P.Vapor)
+        {
+            VaporMacSkin.DrawToggle(draw, min, on, hover, disabled, S);
             return;
         }
         var size = new Vector2(34, 20) * S;
@@ -364,6 +412,14 @@ internal static class DactUi
         var alpha = disabled ? .45f : 1;
         var box = min + new Vector2(0, 3 * S);
         var draw = ImGui.GetWindowDrawList();
+        if (P.Vapor)
+        {
+            if (clicked && !disabled && value) VaporMacSkin.TriggerCheckSparkle(box + new Vector2(9 * S), S);
+            VaporMacSkin.DrawCheckbox(draw, box, 18 * S, on, !disabled && ImGui.IsItemHovered(), disabled, S);
+            if (textWidth > 0) DrawText(draw, min + new Vector2(26 * S, 0), 24 * S, shown, P.Text with { W = alpha }, size);
+            FocusRing(box, box + new Vector2(18 * S), 2);
+            return clicked && !disabled;
+        }
         if (P.Ultimate is { } plate && !disabled)
         {
             UltimateSkins.DrawCheckbox(draw, box, 18 * S, value, ImGui.IsItemHovered(), plate, S);
@@ -454,6 +510,12 @@ internal static class DactUi
         var min = ImGui.GetCursorScreenPos();
         ImGui.Dummy(size);
         var draw = ImGui.GetWindowDrawList();
+        if (P.Vapor)
+        {
+            VaporMacSkin.DrawPill(draw, min, size, label, tone, dot, S);
+            if (label != full && ImGui.IsItemHovered()) Tooltip(full);
+            return;
+        }
         draw.AddRectFilled(min, min + size, U32(fill), 11 * S);
         var x = min.X + 9 * S;
         if (dot)
@@ -480,6 +542,11 @@ internal static class DactUi
         };
         if (P.Knit) fill = KnitSkin.Well;
         var size = new Vector2(PillWidth(label, dot), 22 * S);
+        if (P.Vapor)
+        {
+            VaporMacSkin.DrawPill(draw, min, size, label, tone, dot, S);
+            return;
+        }
         draw.AddRectFilled(min, min + size, U32(fill), 11 * S);
         var x = min.X + 9 * S;
         if (dot)
@@ -495,6 +562,13 @@ internal static class DactUi
         var label = count > 99 ? "99+" : count.ToString();
         var width = Math.Max(18 * S, TextWidth(label, DactFonts.Tiny) + 12 * S);
         var min = new Vector2(rightCenter.X - width, rightCenter.Y - 9 * S);
+        if (P.Vapor)
+        {
+            VaporMacSkin.DrawBevelRect(draw, min, min + new Vector2(width, 18 * S), raised: true, fillColor: VaporMacSkin.DangerRed, rounding: 2 * S, outerOutline: true, scale: S);
+            var vTextWidth = TextWidth(label, DactFonts.Tiny);
+            DrawText(draw, new Vector2(min.X + (width - vTextWidth) * .5f, min.Y), 18 * S, label, new Vector4(1, 1, 1, 1), DactFonts.Tiny, rawColor: true);
+            return;
+        }
         draw.AddRectFilled(min, min + new Vector2(width, 18 * S), U32(BadgeRed), 9 * S);
         var textWidth = TextWidth(label, DactFonts.Tiny);
         DrawText(draw, new Vector2(min.X + (width - textWidth) * .5f, min.Y), 18 * S, label, new Vector4(1, 1, 1, 1), DactFonts.Tiny);
@@ -521,8 +595,10 @@ internal static class DactUi
             var tile = tiles[i];
             var min = origin + new Vector2(i * (width + gap), 0);
             if (P.Knit) KnitSkin.DrawPatchShadow(draw, min, min + new Vector2(width, height), S);
-            draw.AddRectFilled(min, min + new Vector2(width, height), U32(P.Raised), 10 * S);
-            draw.AddRect(min, min + new Vector2(width, height), U32(CardBorder), 10 * S, ImDrawFlags.None, Math.Max(1, S));
+            else if (P.Vapor) VaporMacSkin.DrawCardShadow(draw, min, min + new Vector2(width, height), S);
+            draw.AddRectFilled(min, min + new Vector2(width, height), U32(P.Raised), (P.Vapor ? 2 : 10) * S);
+            if (P.Vapor) VaporMacSkin.DrawCardOverlay(draw, min, min + new Vector2(width, height), titled: true, S);
+            else draw.AddRect(min, min + new Vector2(width, height), U32(CardBorder), 10 * S, ImDrawFlags.None, Math.Max(1, S));
             if (P.Knit)
             {
                 KnitSkin.DrawStitches(draw, min, min + new Vector2(width, height), S);
@@ -595,7 +671,8 @@ internal static class DactUi
             highlightScrollPending = false;
         }
         var page = P.Knit ? KnitCardShadow(new Vector2(width, Math.Max(1, height))) : default;
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 10 * S);
+        if (P.Vapor) VaporCardShadow(new Vector2(width, Math.Max(1, height)));
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, (P.Vapor ? 2 : 10) * S);
         ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, Math.Max(1, S));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(padding * S));
         ImGui.PushStyleColor(ImGuiCol.ChildBg, P.Raised);
@@ -610,6 +687,14 @@ internal static class DactUi
         OpenCards.Push((key, padding, visible, highlighted, title is not null));
         if (title is not null) Text(title, P.Gold);
         return true;
+    }
+
+    private static void VaporCardShadow(Vector2 size)
+    {
+        var min = ImGui.GetCursorScreenPos();
+        var available = ImGui.GetContentRegionAvail();
+        VaporMacSkin.DrawCardShadow(ImGui.GetWindowDrawList(), min, min + new Vector2(size.X > 0 ? size.X : available.X + size.X,
+            size.Y > 0 ? size.Y : available.Y + size.Y), S);
     }
 
     // A knitted card's lower edge lies on the page, outside the card's own window. Returns the part
@@ -635,6 +720,8 @@ internal static class DactUi
         ImGui.EndChild();
         ImGui.PopStyleColor(2);
         ImGui.PopStyleVar(3);
+        if (P.Vapor && visible)
+            VaporMacSkin.DrawCardOverlay(ImGui.GetWindowDrawList(), ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), titled, S);
         // Nameplate skins mark each titled card on its left rim at the title line.
         if (titled && P.Ultimate is { } plate)
             UltimateSkins.DrawCardMark(ImGui.GetWindowDrawList(), new Vector2(ImGui.GetItemRectMin().X, ImGui.GetItemRectMin().Y + padding * S + 11 * S), S, plate);
@@ -780,7 +867,8 @@ internal static class DactUi
         var hover = DactMotion.Float(key, !disabled && (ImGui.IsItemHovered() || open) ? 1 : 0, DactMotion.Fast);
         var alpha = disabled ? .45f : 1;
         var draw = ImGui.GetWindowDrawList();
-        if (P.Light) DrawLightSelect(draw, min, max, preview, hover, open, disabled, pill ? 14 * S : 8 * S);
+        if (P.Vapor) VaporMacSkin.DrawSelectBox(draw, min, max, preview, hover, open, disabled, S);
+        else if (P.Light) DrawLightSelect(draw, min, max, preview, hover, open, disabled, pill ? 14 * S : 8 * S);
         else
         {
             var fill = Vector4.Lerp(Field, Vector4.Lerp(Field, P.Hover, .5f), hover);
@@ -938,7 +1026,8 @@ internal static class DactUi
     public static bool BeginPanel(string id, Vector2 size, float padding = 14, float gap = 12, ImGuiWindowFlags flags = ImGuiWindowFlags.None)
     {
         var page = P.Knit ? KnitCardShadow(size) : default;
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 10 * S);
+        if (P.Vapor) VaporCardShadow(size);
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, (P.Vapor ? 2 : 10) * S);
         ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, Math.Max(1, S));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(padding * S));
         ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, 8 * S);
@@ -950,6 +1039,10 @@ internal static class DactUi
             KnitSkin.DrawScrollbar();
             KnitSkin.DrawPatch(page, visible, S);
         }
+        else if (P.Vapor)
+        {
+            VaporMacSkin.DrawScrollbar();
+        }
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, gap) * S);
         return visible;
     }
@@ -960,6 +1053,8 @@ internal static class DactUi
         ImGui.EndChild();
         ImGui.PopStyleColor(2);
         ImGui.PopStyleVar(4);
+        if (P.Vapor)
+            VaporMacSkin.DrawCardOverlay(ImGui.GetWindowDrawList(), ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), titled: false, S);
     }
 
     // ---- Tabs (dsl tabs): labels 18 px apart with an accent underline that slides.
@@ -976,7 +1071,13 @@ internal static class DactUi
         for (var i = 0; i < items.Length; i++) { lefts[i] = x; x += widths[i] + 18 * S; }
         var index = Math.Clamp(active, 0, items.Length - 1);
         var line = DactMotion.Point(ImGui.GetID(id), new Vector2(lefts[index], widths[index]), DactMotion.Normal);
-        draw.AddRectFilled(origin + new Vector2(line.X, height - 2 * S), origin + new Vector2(line.X + line.Y, height), U32(P.Accent), S);
+        if (P.Vapor)
+            draw.AddRectFilledMultiColor(
+                origin + new Vector2(line.X, height - 3 * S), origin + new Vector2(line.X + line.Y, height),
+                U32(VaporMacSkin.BreathingNeon(0f, 1.5f)), U32(VaporMacSkin.BreathingNeon(MathF.PI, 1.5f)),
+                U32(VaporMacSkin.BreathingNeon(MathF.PI, 1.5f)), U32(VaporMacSkin.BreathingNeon(0f, 1.5f)));
+        else
+            draw.AddRectFilled(origin + new Vector2(line.X, height - 2 * S), origin + new Vector2(line.X + line.Y, height), U32(P.Accent), S);
         var changed = false;
         for (var i = 0; i < items.Length; i++)
         {
@@ -1062,6 +1163,7 @@ internal static class DactUi
         for (var i = 0; i < items.Length; i++) { lefts[i] = x; x += widths[i] + 2 * S; }
         var key = ImGui.GetID(id);
         if (P.Knit) KnitSkin.DrawSegments(draw, key, min, new Vector2(total, height), 3 * S, lefts, widths, Math.Clamp(active, 0, items.Length - 1), S);
+        else if (P.Vapor) VaporMacSkin.DrawSegmented(draw, key, min, new Vector2(total, height), lefts, widths, Math.Clamp(active, 0, items.Length - 1), S);
         else
         {
             var slide = DactMotion.Point(key, new Vector2(lefts[Math.Clamp(active, 0, items.Length - 1)], widths[Math.Clamp(active, 0, items.Length - 1)]), DactMotion.Normal);
@@ -1112,6 +1214,10 @@ internal static class DactUi
             var front = origin.X + 7 * S + KnitSkin.Knitted(key + 1, fraction) * (track.X - 14 * S);
             KnitSkin.DrawSlider(draw, origin.X, origin.X + track.X, knobX, front, railY, active, S);
         }
+        else if (P.Vapor)
+        {
+            VaporMacSkin.DrawSlider(draw, origin, track.X, track.Y, knobX, hovered, active, S);
+        }
         else
         {
             draw.AddRectFilled(new Vector2(origin.X, railY - 2 * S), new Vector2(origin.X + track.X, railY + 2 * S), U32(P.Hover), 2 * S);
@@ -1142,7 +1248,7 @@ internal static class DactUi
         var revealed = RevealedSecrets.Contains(key);
         var line = ImGui.GetTextLineHeight();
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(10 * S, (30 * S - line) * .5f));
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 6 * S);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, (P.Vapor ? 2 : 6) * S);
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, Math.Max(1, S));
         // The border eases to accent while typing (last frame's focus, as ImGui reports it after
         // the item); easing hides the one frame a chat field spends unfocused between messages.
@@ -1189,7 +1295,7 @@ internal static class DactUi
     {
         var line = ImGui.GetTextLineHeight();
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(10 * S, (30 * S - line) * .5f));
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 6 * S);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, (P.Vapor ? 2 : 6) * S);
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, Math.Max(1, S));
         ImGui.PushStyleColor(ImGuiCol.FrameBg, Field);
         ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, Field);

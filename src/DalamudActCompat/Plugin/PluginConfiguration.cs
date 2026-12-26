@@ -106,8 +106,13 @@ public sealed class PluginConfiguration : IPluginConfiguration
     public int SearchHotkeyKey { get; set; } = 0x4B;
     public OverlayHotkeyModifiers SearchHotkeyModifiers { get; set; } = OverlayHotkeyModifiers.Control | OverlayHotkeyModifiers.Shift;
 
+    // Set while the EorzeaUi plugin runs: its own quick search covers DACT as well, so two search
+    // boxes would compete. Internal, so it is not written to the configuration file and the
+    // player's own choice comes back unchanged once that plugin is gone.
+    internal bool SearchHotkeyYielded { get; set; }
+
     // A method, not a property, so it is not written to the configuration file.
-    public bool SearchHotkeyActive() => SearchHotkeyEnabled && SearchHotkeyKey != 0;
+    public bool SearchHotkeyActive() => SearchHotkeyEnabled && SearchHotkeyKey != 0 && !SearchHotkeyYielded;
 
     // 场景方案: per content type meter/overlay presets; off until the player enables it.
     public ScenePresetSettings Scenes { get; set; } = new();
@@ -463,7 +468,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         OverlayWindows = CreateDefaultOverlayWindows();
         Meter = new MeterSettings();
         var appearance = new UiSkinSettings();
-        SkinCatalog.KeepSeasonal(Appearance, appearance);
+        SkinCatalog.KeepGranted(Appearance, appearance);
         Appearance = appearance;
         Fflogs = new FflogsSettings();
         EmbeddedPlugins = new EmbeddedPluginSettings();
@@ -519,7 +524,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         Meter = snapshot.Meter;
         // Cloud restore replaces the file before updating the running configuration.
         // Keep discoveries in memory too, or the next save erases the restored unlocks.
-        SkinCatalog.KeepSeasonal(Appearance, snapshot.Appearance);
+        SkinCatalog.KeepGranted(Appearance, snapshot.Appearance);
         Appearance = snapshot.Appearance;
         Fflogs = snapshot.Fflogs;
         EmbeddedPlugins = snapshot.EmbeddedPlugins;

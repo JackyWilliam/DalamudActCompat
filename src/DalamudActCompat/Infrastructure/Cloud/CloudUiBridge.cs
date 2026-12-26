@@ -53,7 +53,8 @@ public sealed class CloudUiBridge
         Func<bool>? canRetryAccountProgram = null,
         Action? retryAccountProgram = null,
         Func<CloudUsernameChangeRequest, Task<string?>>? changeUsername = null,
-        RememberedUsername? rememberedUsername = null)
+        RememberedUsername? rememberedUsername = null,
+        Func<CloudPasswordResetRequest, Task<string?>>? changePassword = null)
     {
         GetSnapshot = getSnapshot;
         Register = register;
@@ -76,6 +77,7 @@ public sealed class CloudUiBridge
         RetryAccountProgram = retryAccountProgram ?? (() => { });
         ChangeUsername = changeUsername ?? (_ => Task.FromResult<string?>(null));
         RememberedUsername = rememberedUsername ?? new RememberedUsername(null);
+        ChangePassword = changePassword ?? (_ => Task.FromResult<string?>(null));
     }
 
     internal Func<CloudClientSnapshot> GetSnapshot { get; }
@@ -103,4 +105,6 @@ public sealed class CloudUiBridge
     // 结果为 null 表示改好了，否则是失败原因。
     internal Func<CloudUsernameChangeRequest, Task<string?>> ChangeUsername { get; }
     internal RememberedUsername RememberedUsername { get; }
+    // 登录着改密码，结果的意思和 ChangeUsername 一样。没登录时找回密码用 ResetPassword。
+    internal Func<CloudPasswordResetRequest, Task<string?>> ChangePassword { get; }
 }

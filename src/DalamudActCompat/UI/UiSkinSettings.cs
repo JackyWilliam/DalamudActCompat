@@ -25,7 +25,7 @@ public sealed class UiSkinSettings
         // cloud backup. Keep them so restoring here and uploading again cannot reset that
         // device's choice; Resolve already renders the default for anything unavailable.
         changed |= UnlockedEasterEggs.RemoveWhere(id =>
-            string.IsNullOrWhiteSpace(id) || SkinCatalog.IsKnown(id) && !SkinCatalog.IsEasterEgg(id) && !SkinCatalog.IsSeasonal(id)) > 0;
+            string.IsNullOrWhiteSpace(id) || SkinCatalog.IsKnown(id) && !SkinCatalog.IsEasterEgg(id) && !SkinCatalog.IsGranted(id)) > 0;
         if (string.IsNullOrWhiteSpace(SelectedSkin))
         {
             SelectedSkin = SkinCatalog.Default;
@@ -36,7 +36,7 @@ public sealed class UiSkinSettings
 }
 
 internal sealed record SkinDefinition(string Id, string ChineseName, string EnglishName, int SponsorTier = 0, bool EasterEgg = false, bool Ultimate = false,
-    bool Seasonal = false);
+    bool Seasonal = false, bool Almond = false);
 
 internal static class SkinCatalog
 {
@@ -60,6 +60,7 @@ internal static class SkinCatalog
     public const string UltimateFutures = "ultimate-fru";
 
     public const string StarlightKnit = "starlight-knit";
+    public const string VaporMac = "vapor-mac";
 
     // The active account owns a permanent reward. The account program merges server
     // grants and its account-bound outbox; restoring ordinary preferences grants nothing.
@@ -77,6 +78,7 @@ internal static class SkinCatalog
         new(LiquidGlass, "澄光流璃", "Lucent Glass", EasterEgg: true),
         new(Obsidian, "无相玄墨", "Obsidian Void", EasterEgg: true),
         new(RainyWindow, "听雨窗", "Rain on Glass", EasterEgg: true),
+        new(VaporMac, "千禧粉梦", "Vapor Platinum", Almond: true),
         new(UltimateBahamut, "巴哈姆特绝境战", "The Unending Coil of Bahamut", Ultimate: true),
         new(UltimateWeapon, "究极神兵绝境战", "The Weapon's Refrain", Ultimate: true),
         new(UltimateAlexander, "亚历山大绝境战", "The Epic of Alexander", Ultimate: true),
@@ -88,11 +90,14 @@ internal static class SkinCatalog
     public static bool IsKnown(string id) => All.Any(skin => skin.Id == id);
     public static bool IsEasterEgg(string id) => All.Any(skin => skin.Id == id && skin.EasterEgg);
     public static bool IsSeasonal(string id) => All.Any(skin => skin.Id == id && skin.Seasonal);
+    // Skins DACT adds by itself, without the player looking for them: the seasonal gift and the one
+    // for AlmondPlugins users.
+    public static bool IsGranted(string id) => All.Any(skin => skin.Id == id && (skin.Seasonal || skin.Almond));
     public static bool IsUltimate(string id) => All.Any(skin => skin.Id == id && skin.Ultimate);
 
     public static bool IsAvailable(string id, UiSkinSettings settings, bool signedIn, int sponsorTier)
         => All.FirstOrDefault(skin => skin.Id == id) is { } skin &&
-           (!skin.EasterEgg && !skin.Seasonal || settings.UnlockedEasterEggs.Contains(id)) &&
+           (!skin.EasterEgg && !IsGranted(id) || settings.UnlockedEasterEggs.Contains(id)) &&
            (skin.SponsorTier == 0 || signedIn && sponsorTier >= skin.SponsorTier) &&
            (!skin.Ultimate || signedIn && UltimateUnlocked());
 
@@ -105,9 +110,14 @@ internal static class SkinCatalog
     public static string? ClaimSeasonal(UiSkinSettings settings, DateTime today)
         => today is { Month: 12, Day: >= 25 } && settings.UnlockedEasterEggs.Add(StarlightKnit) ? StarlightKnit : null;
 
+    // Running any AlmondPlugins plugin once keeps 千禧粉梦 for good, also after that plugin is
+    // removed. Returns the skin the first time only.
+    public static string? ClaimAlmond(UiSkinSettings settings, Func<bool> almondRunning)
+        => !settings.UnlockedEasterEggs.Contains(VaporMac) && almondRunning() && settings.UnlockedEasterEggs.Add(VaporMac) ? VaporMac : null;
+
     // A restored backup may predate a gift, and unlike easter eggs it cannot be found again.
-    public static void KeepSeasonal(UiSkinSettings from, UiSkinSettings to)
-        => to.UnlockedEasterEggs.UnionWith(from.UnlockedEasterEggs.Where(IsSeasonal));
+    public static void KeepGranted(UiSkinSettings from, UiSkinSettings to)
+        => to.UnlockedEasterEggs.UnionWith(from.UnlockedEasterEggs.Where(IsGranted));
 
     // Keep the user's choice during a logout/reconnect, but render the default
     // until the current account is verified. An administrator role grants no skin.

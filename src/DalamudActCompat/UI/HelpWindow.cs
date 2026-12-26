@@ -126,15 +126,19 @@ public sealed class HelpWindow : Window
             var draw = ImGui.GetWindowDrawList();
             var line = Math.Max(1, s);
             DrawHeader(min, size.X, 48 * s);
-            draw.AddRectFilled(new Vector2(min.X, min.Y + 48 * s), new Vector2(min.X + size.X, min.Y + 48 * s + line), DactUi.U32(DactUi.DividerColor));
+            if (!DactTheme.Palette.Vapor)
+                draw.AddRectFilled(new Vector2(min.X, min.Y + 48 * s), new Vector2(min.X + size.X, min.Y + 48 * s + line), DactUi.U32(DactUi.DividerColor));
 
-            var bodyTop = min.Y + 48 * s + line;
+            var bodyTop = min.Y + 48 * s + (DactTheme.Palette.Vapor ? 3 * s : line);
             // 艾欧泽亚: the pages, the topic list and their divider stop above the frame's bottom rim.
             var bodyHeight = min.Y + size.Y - DactTheme.GameFrameBottomInset - bodyTop;
             ImGui.SetCursorScreenPos(new Vector2(min.X, bodyTop));
+            if (DactTheme.Palette.Vapor)
+                VaporMacSkin.DrawSidebarBackdrop(draw, new Vector2(min.X + 2 * line, bodyTop), new Vector2(min.X + 196 * s, bodyTop + bodyHeight - 2 * line), s);
             DrawSidebar(bodyHeight);
             var separatorX = min.X + 196 * s;
-            draw.AddRectFilled(new Vector2(separatorX, bodyTop), new Vector2(separatorX + line, bodyTop + bodyHeight), DactUi.U32(DactUi.DividerColor));
+            if (!DactTheme.Palette.Vapor)
+                draw.AddRectFilled(new Vector2(separatorX, bodyTop), new Vector2(separatorX + line, bodyTop + bodyHeight), DactUi.U32(DactUi.DividerColor));
 
             ImGui.SetCursorScreenPos(new Vector2(separatorX + line, bodyTop));
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(22, 18) * s);
@@ -142,6 +146,7 @@ public sealed class HelpWindow : Window
             ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
             if (ImGui.BeginChild("help-document-content", new Vector2(-1, bodyHeight), false, ImGuiWindowFlags.AlwaysUseWindowPadding))
             {
+                if (DactTheme.Palette.Vapor) VaporMacSkin.DrawScrollbar();
                 // Every way to another page (sidebar, a search result, a topic opened from DACT)
                 // starts it at the top. Scrolling had been reset on the sidebar, not on this pane.
                 var view = string.IsNullOrWhiteSpace(searchQuery) ? selectedPage.ToString() : "search";
@@ -158,6 +163,7 @@ public sealed class HelpWindow : Window
             ImGui.EndChild();
             ImGui.PopStyleColor();
             ImGui.PopStyleVar(2);
+            if (DactTheme.Palette.Vapor) VaporMacSkin.DrawOverlayEffects(draw, s);
         }
         finally
         {
@@ -193,16 +199,20 @@ public sealed class HelpWindow : Window
     {
         var s = DactUi.S;
         var draw = ImGui.GetWindowDrawList();
+        if (DactTheme.Palette.Vapor) VaporMacSkin.DrawTitleBar(draw, min, width, height, s);
         var logo = new Vector2(min.X + 14 * s, min.Y + (height - 26 * s) * .5f);
-        draw.AddImageRounded(logoTexture.GetWrapOrEmpty().Handle, logo, logo + new Vector2(26 * s), Vector2.Zero, Vector2.One,
-            ImGui.GetColorU32(Vector4.One), 6 * s);
         var title = text.Get("使用帮助", "Help");
         var x = logo.X + 26 * s + 10 * s;
+        var subtitle = text.Get("使用文档", "User guide");
+        var dragLeft = x + DactUi.TextWidth(title) + 10 * s + DactUi.TextWidth(subtitle, DactFonts.Small) + 8 * s;
+        if (DactTheme.Palette.Vapor)
+            VaporMacSkin.DrawTitlePlate(draw, new Vector2(logo.X - 6 * s, min.Y + 6 * s), new Vector2(dragLeft, min.Y + height - 6 * s), s);
+        if (DactTheme.Palette.Vapor) VaporMacSkin.DrawLogo(draw, logo, 26 * s);
+        else draw.AddImageRounded(logoTexture.GetWrapOrEmpty().Handle, logo, logo + new Vector2(26 * s), Vector2.Zero, Vector2.One,
+            ImGui.GetColorU32(Vector4.One), 6 * s);
         DactUi.DrawText(draw, new Vector2(x, min.Y), height, title, DactTheme.Palette.Text);
         x += DactUi.TextWidth(title) + 10 * s;
-        var subtitle = text.Get("使用文档", "User guide");
         DactUi.DrawText(draw, new Vector2(x, min.Y), height, subtitle, DactUi.HintColor, DactFonts.Small);
-        var dragLeft = x + DactUi.TextWidth(subtitle, DactFonts.Small) + 8 * s;
 
         var right = min.X + width - 10 * s - 28 * s;
         ImGui.SetCursorScreenPos(new Vector2(right, min.Y + (height - 28 * s) * .5f));
@@ -684,6 +694,8 @@ public sealed class HelpWindow : Window
                     "On Account & Cloud, see your account name, account ID and how long you stay signed in, sign out, or change your username or password."),
                 text.Get("用户名不能和别人重复，30 天可以改一次，要输入当前密码。改完其他电脑会退出登录，用新用户名重新登录；ID、好友、聊天和云备份不变。",
                     "Usernames are unique and can be changed once every 30 days with your current password. Your other PCs are then signed out and sign in with the new username; your ID, friends, chats and cloud backups stay the same."),
+                text.Get("改密码要用 Discord 机器人给的重置码：在 Discord 私聊 DACT，输入 /dact，点「找回密码」选择账号，把重置码粘贴到「修改密码」里。改完其他电脑会退出登录，好友、聊天和云备份不变。",
+                    "Changing your password takes a reset code from the Discord bot: message DACT on Discord, type /dact, choose Recover password and copy the code into Change password. Your other PCs are then signed out; friends, chats and cloud backups stay the same."),
                 text.Get("一个账号最多同时登录 5 台电脑。在第 6 台登录时，会按电脑名列出已登录的设备，选一台登出或全部登出后继续；被登出的电脑下次要重新输入密码。",
                     "An account can be signed in on up to 5 PCs at once. Signing in on a sixth lists the signed-in devices by computer name; sign one or all of them out to continue. Signed-out PCs ask for the password next time.")));
         DrawCard("help-account-recovery", text.Get("找回账号", "Recovering your account"), () =>
@@ -692,8 +704,8 @@ public sealed class HelpWindow : Window
                 "Once your account is linked to Discord, you can recover it and its cloud backups after a forgotten password or on a new PC: message DACT on Discord, type /dact and follow the menu.")));
         DrawCard("help-account-friends", text.Get("好友", "Friends"), () =>
             Paragraph(text.Get(
-                "点侧栏「好友」打开好友页，可以添加好友、聊天；右键好友可以设置备注，备注随账号在各设备同步。有未读消息时「好友」旁会显示数字。",
-                "Click Friends in the sidebar to add friends and chat. Right-click a friend to set a note; notes sync across your devices with your account. The unread count shows next to Friends.")));
+                "点侧栏「好友」打开好友页，可以聊天，也可以在「添加」里按用户名或按账号 ID 查找并添加好友；右键好友可以设置备注，备注随账号在各设备同步。有未读消息时「好友」旁会显示数字。",
+                "Click Friends in the sidebar to chat, or to find and add friends under Add, by username or by account ID. Right-click a friend to set a note; notes sync across your devices with your account. The unread count shows next to Friends.")));
         DrawCard("help-account-settings", text.Get("设置", "Settings"), () =>
         {
             Bullets(
@@ -1042,7 +1054,7 @@ public sealed class HelpWindow : Window
             Entry(HelpPage.Extensions, "help-extension-update", "更新后还是旧版本", "Old version after update", "重启共享、抹茶或通用 Host。", "Restart the shared, Matcha or generic Host.", "重启 ACT 工具箱 更新 restart host"),
             Entry(HelpPage.Account, "help-account-cloud", "云同步", "Cloud sync", "自动备份、预览恢复和回滚。", "Automatic backup, restore preview and rollback.", "云备份 恢复 回滚 同步 backup restore"),
             Entry(HelpPage.Account, "help-account-recovery", "找回账号", "Recover your account", "通过 Discord 找回账号和云备份。", "Recover your account and backups through Discord.", "忘记密码 找回 换电脑 Discord recovery"),
-            Entry(HelpPage.Account, "help-account-friends", "好友", "Friends", "添加好友、聊天和备注。", "Add friends, chat and set notes.", "好友 聊天 备注 friends note"),
+            Entry(HelpPage.Account, "help-account-friends", "好友", "Friends", "按用户名或账号 ID 添加好友、聊天和备注。", "Add friends by username or account ID, chat and set notes.", "好友 聊天 备注 账号 ID 查找 friends note account ID"),
             Entry(HelpPage.Account, "help-account-account", "账号", "Account", "账号名、账号 ID、登录有效期、退出登录、修改用户名和密码、5 台设备上限。", "Account name and ID, sign-in expiry, sign out, username, password and the 5-device limit.", "账号 用户名 改名 ID username 登录 有效期 退出 密码 设备 电脑 上限 登出 account password sign out device limit"),
             Entry(HelpPage.Account, "help-account-settings", "设置", "Settings", "皮肤、账号、解析器、语言和恢复出厂设置。", "Skins, account, parser, language and factory reset.", "皮肤 赞助 语言 快捷按钮 恢复出厂 skins language"),
             Entry(HelpPage.Troubleshooting, "help-troubleshooting-status", "先看运行状态", "Check runtime status", "找到第一个不正常的组件。", "Find the first component that is not running.", "/actcompat status 初始化 运行状态"),

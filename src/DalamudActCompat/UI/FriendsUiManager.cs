@@ -65,7 +65,9 @@ internal sealed partial class FriendsUiManager : IDisposable
     private float drawerProgress, anchorAlpha = 1;
     private CloudPresenceSettings? editingSettings, submittedSettings;
     private bool settingsDirty, shareSubmission, presenceChangedElsewhere, privacySaveUnconfirmed;
-    private string search = "";
+    // 按用户名、按账号 ID 各有自己的输入框和结果。lookupMode 是最近一次查找用的那一种。
+    private string search = "", searchNumber = "";
+    private int searchMode, lookupMode;
     private string? removeId, removeName;
     private string? remarkRelationId;
     private string remarkDraft = "", remarkError = "";
@@ -97,7 +99,7 @@ internal sealed partial class FriendsUiManager : IDisposable
     public void SetAnchor(Vector2 position, Vector2 size, float alpha = 1, uint windowId = 0)
     { anchor = position; anchorSize = size; anchorAlpha = alpha; anchorWindowId = windowId; }
     public void ToggleDrawer() { drawerOpen = !drawerOpen; if (drawerOpen) controller.Refresh(); }
-    public void Hide() { drawerOpen = false; drawerProgress = 0; friendSection = 0; windows.Clear(); search = ""; toastUntil = 0; editingSettings = submittedSettings = null; settingsDirty = presenceChangedElsewhere = privacySaveUnconfirmed = false; remarkRelationId = null; remarkDraft = remarkError = ""; submittedRemark = null; openRemarkEditor = false; incoming.ClearVisible(); stopNotificationSound?.Invoke(); }
+    public void Hide() { drawerOpen = false; drawerProgress = 0; friendSection = 0; windows.Clear(); search = searchNumber = ""; searchMode = lookupMode = 0; toastUntil = 0; editingSettings = submittedSettings = null; settingsDirty = presenceChangedElsewhere = privacySaveUnconfirmed = false; remarkRelationId = null; remarkDraft = remarkError = ""; submittedRemark = null; openRemarkEditor = false; incoming.ClearVisible(); stopNotificationSound?.Invoke(); }
     public void Draw(bool mainVisible, bool inCombat)
     {
         var state = Snapshot;

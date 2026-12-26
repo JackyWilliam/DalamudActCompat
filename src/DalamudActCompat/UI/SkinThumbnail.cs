@@ -18,6 +18,7 @@ internal static class SkinThumbnail
         var max = min + size;
         draw.PushClipRect(min, max, true);
         if (skinId is null) DrawMystery(draw, min, size);
+        else if (DactTheme.For(skinId).Vapor) VaporMacSkin.DrawThumbnail(draw, min, size);
         else if (!DactTheme.For(skinId).Knit || !KnitSkin.DrawThumbnail(draw, min, size)) DrawSkin(draw, DactTheme.For(skinId), min, max);
         draw.PopClipRect();
     }

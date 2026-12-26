@@ -25,8 +25,7 @@ public sealed partial class ControlCenterWindow
         {
             cloudUsernameFilledFor = cloud.RememberedUsername.SignIns;
             // 账号页的表单和登录页共用密码框；登录自己失效时，没提交的密码不能留到这里。
-            CloseUsernameChange();
-            cloudChangePasswordOpen = false;
+            CloseAccountForms();
             cloudUsername = cloud.RememberedUsername.Username ?? string.Empty;
         }
         if (string.IsNullOrWhiteSpace(cloudUsername) && !string.IsNullOrWhiteSpace(snapshot.Username))

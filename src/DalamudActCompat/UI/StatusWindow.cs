@@ -122,14 +122,17 @@ public sealed class StatusWindow : Window
             var size = ImGui.GetWindowSize();
             var line = Math.Max(1, s);
             DrawHeader(min, size.X, 48 * s);
-            ImGui.GetWindowDrawList().AddRectFilled(new Vector2(min.X, min.Y + 48 * s), new Vector2(min.X + size.X, min.Y + 48 * s + line),
-                DactUi.U32(DactUi.DividerColor));
-            ImGui.SetCursorScreenPos(new Vector2(min.X, min.Y + 48 * s + line));
+            if (!DactTheme.Palette.Vapor)
+                ImGui.GetWindowDrawList().AddRectFilled(new Vector2(min.X, min.Y + 48 * s), new Vector2(min.X + size.X, min.Y + 48 * s + line),
+                    DactUi.U32(DactUi.DividerColor));
+            var contentTop = min.Y + 48 * s + (DactTheme.Palette.Vapor ? 3 * s : line);
+            ImGui.SetCursorScreenPos(new Vector2(min.X, contentTop));
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(22, 18) * s);
             ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, 8 * s);
             ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
-            if (ImGui.BeginChild("runtime-status-content", new Vector2(-1, size.Y - 48 * s - line), false, ImGuiWindowFlags.AlwaysUseWindowPadding))
+            if (ImGui.BeginChild("runtime-status-content", new Vector2(-1, min.Y + size.Y - contentTop), false, ImGuiWindowFlags.AlwaysUseWindowPadding))
             {
+                if (DactTheme.Palette.Vapor) VaporMacSkin.DrawScrollbar();
                 ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 14) * s);
                 DrawStatusContent();
                 ImGui.PopStyleVar();
@@ -137,6 +140,7 @@ public sealed class StatusWindow : Window
             ImGui.EndChild();
             ImGui.PopStyleColor();
             ImGui.PopStyleVar(2);
+            if (DactTheme.Palette.Vapor) VaporMacSkin.DrawOverlayEffects(ImGui.GetWindowDrawList(), s);
         }
         finally
         {
@@ -148,16 +152,20 @@ public sealed class StatusWindow : Window
     {
         var s = DactUi.S;
         var draw = ImGui.GetWindowDrawList();
+        if (DactTheme.Palette.Vapor) VaporMacSkin.DrawTitleBar(draw, min, width, height, s);
         var logo = new Vector2(min.X + 14 * s, min.Y + (height - 26 * s) * .5f);
-        draw.AddImageRounded(logoTexture.GetWrapOrEmpty().Handle, logo, logo + new Vector2(26 * s), Vector2.Zero, Vector2.One,
-            ImGui.GetColorU32(Vector4.One), 6 * s);
         var title = text.Get("运行状态", "Runtime status");
         var x = logo.X + 36 * s;
+        var version = ControlCenterWindow.FormatVersionLabel(typeof(StatusWindow).Assembly.GetName().Version);
+        var dragLeft = x + DactUi.TextWidth(title) + 10 * s + DactUi.TextWidth(version, DactFonts.Small) + 8 * s;
+        if (DactTheme.Palette.Vapor)
+            VaporMacSkin.DrawTitlePlate(draw, new Vector2(logo.X - 6 * s, min.Y + 6 * s), new Vector2(dragLeft, min.Y + height - 6 * s), s);
+        if (DactTheme.Palette.Vapor) VaporMacSkin.DrawLogo(draw, logo, 26 * s);
+        else draw.AddImageRounded(logoTexture.GetWrapOrEmpty().Handle, logo, logo + new Vector2(26 * s), Vector2.Zero, Vector2.One,
+            ImGui.GetColorU32(Vector4.One), 6 * s);
         DactUi.DrawText(draw, new Vector2(x, min.Y), height, title, DactTheme.Palette.Text);
         x += DactUi.TextWidth(title) + 10 * s;
-        var version = ControlCenterWindow.FormatVersionLabel(typeof(StatusWindow).Assembly.GetName().Version);
         DactUi.DrawText(draw, new Vector2(x, min.Y), height, version, DactUi.HintColor, DactFonts.Small);
-        var dragLeft = x + DactUi.TextWidth(version, DactFonts.Small) + 8 * s;
 
         var right = min.X + width - 10 * s - 28 * s;
         ImGui.SetCursorScreenPos(new Vector2(right, min.Y + (height - 28 * s) * .5f));

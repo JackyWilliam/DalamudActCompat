@@ -82,7 +82,7 @@ internal static partial class DactTheme
                     ? button : null;
                 // Solid fills use the atlas white pixel too. Limit icon/text
                 // recoloring to glyph UVs so glass's white scrims remain white.
-                if (replacement is null && vertex.Uv != solidUv && (Palette.Light || Palette.Glass))
+                if (replacement is null && vertex.Uv != solidUv && (Palette.Light || Palette.Glass || Palette.Vapor))
                 {
                     foreach (var color in FileDialogIconColors)
                         if (rgb == (ImGui.ColorConvertFloat4ToU32(color) & 0x00ffffff))

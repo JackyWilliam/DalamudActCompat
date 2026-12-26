@@ -158,6 +158,8 @@ internal static class SystemStatusText
         // local errors; keep protocol codes and server behavior untouched.
         ["操作过于频繁，请稍后重试。"] = "Too many requests. Please try again shortly.",
         ["请输入完整账号名。"] = "Enter the full account name.",
+        ["账号 ID 只能是数字。"] = "An account ID contains digits only.",
+        ["今天按账号 ID 查找的次数已用完，请明天再试，或按用户名查找。"] = "You have used today's searches by account ID. Try again tomorrow, or search by username.",
         ["好友申请不存在。"] = "Friend request not found.",
         ["好友备注最多40字，不能包含换行或控制字符。"] = "Friend notes allow up to 40 characters, without line breaks or control characters.",
         ["当前不是好友。"] = "You are not currently friends.",

@@ -357,19 +357,24 @@ internal sealed partial class FriendsUiManager
 
     private void DrawAddFriend(FriendsChatSnapshot state)
     {
-        ImGui.TextDisabled(uiText.Get("通过完整的 DACT 账号名查找", "Search by the full DACT account name"));
-        ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##friend-username", uiText.Get("输入完整账号名", "Enter the full account name"), ref search, 32);
-        ImGui.BeginDisabled(state.Busy || string.IsNullOrWhiteSpace(search));
-        if (DactTheme.Button(uiText.Get("查找账号", "Find account"), new(-1, 0))) controller.Lookup(search);
+        // One per line: side by side they do not fit the drawer with large fonts.
+        var modes = SearchModes();
+        for (var mode = 0; mode < modes.Length; mode++) ImGui.RadioButton(modes[mode], ref searchMode, mode);
+        ImGui.PushStyleColor(ImGuiCol.Text, ImGui.GetColorU32(ImGuiCol.TextDisabled)); ImGui.TextWrapped(SearchHint()); ImGui.PopStyleColor();
+        ImGui.SetNextItemWidth(-1);
+        if (searchMode == 1) ImGui.InputTextWithHint("##friend-number", SearchPlaceholder(), ref searchNumber, 16);
+        else ImGui.InputTextWithHint("##friend-username", SearchPlaceholder(), ref search, 32);
+        ImGui.BeginDisabled(state.Busy || !CanSearch());
+        if (DactTheme.Button(uiText.Get("查找账号", "Find account"), new(-1, 0))) StartSearch();
         ImGui.EndDisabled();
-        if (state.Lookup?.User is { } found)
+        if (searchMode == lookupMode && state.Lookup?.User is { } found)
         {
             AccountIdentityBadge.Text(administratorIcon, found.Username, found.IsAdmin, DactTheme.Palette.Text, sponsorIcon, found.SponsorTier, text: uiText);
             ImGui.BeginDisabled(state.Busy || state.Lookup.Relationship is "friend" or "outgoing");
             if (DactTheme.Button(state.Lookup.Relationship == "incoming" ? uiText.Get("同意互加", "Accept request") : state.Lookup.Relationship == "friend" ? uiText.Get("已经是好友", "Already friends") : state.Lookup.Relationship == "outgoing" ? uiText.Get("申请已发出", "Request sent") : uiText.Get("发送好友申请", "Send friend request"))) controller.Request(found.Username);
             ImGui.EndDisabled();
         }
-        if (state.State == "ready") ImGui.TextWrapped(uiText.SystemMessage(state.Status));
+        if (searchMode == lookupMode && state.State == "ready") ImGui.TextWrapped(uiText.SystemMessage(state.Status));
     }
 
     private void DrawFriendRequests(FriendsChatSnapshot state)

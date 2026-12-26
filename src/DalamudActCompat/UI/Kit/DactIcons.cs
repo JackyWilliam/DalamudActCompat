@@ -13,6 +13,7 @@ internal static partial class DactIcons
 
     public static void Draw(ImDrawListPtr draw, string name, Vector2 min, float size, Vector4 color)
     {
+        if (DactTheme.Palette.Vapor && VaporMacIcons.Draw(draw, name, min, size, color)) return;
         if (!Strokes.TryGetValue(name, out var strokes) || color.W <= 0) return;
         var unit = size / 16f;
         var thickness = Math.Max(1, 1.5f * unit);

@@ -102,6 +102,7 @@ public sealed class SimplifiedHomeWindow : Window
         ImGui.Dummy(new Vector2(1, 4 * s));
         if (DactUi.Button(text.Get("退出精简模式", "Exit simplified mode") + "##exit-simplified", ButtonKind.Primary, width: ImGui.GetContentRegionAvail().X))
             exitSimplifiedMode();
+        if (DactTheme.Palette.Vapor) VaporMacSkin.DrawOverlayEffects(ImGui.GetWindowDrawList(), s);
     }
 
     private void DrawCloseButton()
@@ -120,6 +121,13 @@ public sealed class SimplifiedHomeWindow : Window
         var availableWidth = ImGui.GetContentRegionAvail().X;
         var startX = ImGui.GetCursorPosX() + Math.Max(0, (availableWidth - logoSize) * 0.5f);
         ImGui.SetCursorPosX(startX);
+        if (DactTheme.Palette.Vapor)
+        {
+            var min = ImGui.GetCursorScreenPos();
+            VaporMacSkin.DrawLogo(ImGui.GetWindowDrawList(), min, logoSize);
+            ImGui.Dummy(new Vector2(logoSize));
+            return;
+        }
         var wrap = logoTexture.GetWrapOrEmpty();
         ImGui.Image(wrap.Handle, new Vector2(logoSize));
     }

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text;
 using Dalamud.Bindings.ImGui;
+using DalamudActCompat.Account;
 using DalamudActCompat.Infrastructure.Cloud;
 using DalamudActCompat.UI.Kit;
 
@@ -409,12 +410,14 @@ internal sealed partial class FriendsUiManager
         var s = DactUi.S;
         var palette = DactTheme.Palette;
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 10) * s);
-        DactUi.Hint(uiText.Get("通过完整的 DACT 账号名查找", "Search by the full DACT account name"));
-        DactUi.Input("##friend-username", ref search, uiText.Get("输入完整账号名", "Enter the full account name"), 32);
+        DactUi.Segmented("friends-search-mode", SearchModes(), ref searchMode, ImGui.GetContentRegionAvail().X);
+        DactUi.Hint(SearchHint());
+        if (searchMode == 1) DactUi.Input("##friend-number", ref searchNumber, SearchPlaceholder(), 16);
+        else DactUi.Input("##friend-username", ref search, SearchPlaceholder(), 32);
         if (DactUi.Button(uiText.Get("查找账号", "Find account") + "##lookup", width: ImGui.GetContentRegionAvail().X,
-                disabled: state.Busy || string.IsNullOrWhiteSpace(search)))
-            controller.Lookup(search);
-        if (state.Lookup?.User is { } found)
+                disabled: state.Busy || !CanSearch()))
+            StartSearch();
+        if (searchMode == lookupMode && state.Lookup?.User is { } found)
         {
             var start = ImGui.GetCursorScreenPos();
             var width = ImGui.GetContentRegionAvail().X;
@@ -437,8 +440,31 @@ internal sealed partial class FriendsUiManager
             ImGui.SetCursorScreenPos(start + new Vector2(0, height));
             ImGui.Dummy(Vector2.Zero);
         }
-        if (state.State == "ready" && !string.IsNullOrEmpty(state.Status)) DactUi.Hint(uiText.SystemMessage(state.Status));
+        // Also when the lookup was refused (daily limit, invalid input): only the friends list shows
+        // other errors, so without this the button would seem to do nothing.
+        if (searchMode == lookupMode && !string.IsNullOrEmpty(state.Status)) DactUi.Hint(uiText.SystemMessage(state.Status));
         ImGui.PopStyleVar();
+    }
+
+    // ---- Finding people, shared with the drawer
+
+    private string[] SearchModes() => [uiText.Get("按用户名", "By username"), uiText.Get("按账号 ID", "By ID")];
+
+    private string SearchHint() => searchMode == 1
+        ? uiText.Get("对方在「账号与云同步」的「账号」里能看到账号 ID，点一下就能复制。", "Your friend's account ID is under Account on Account & Cloud. Clicking it copies it.")
+        : uiText.Get("要输入对方完整的用户名。", "Enter your friend's full username.");
+
+    private string SearchPlaceholder() => searchMode == 1
+        ? uiText.Get("账号 ID，只有数字", "Account ID, digits only")
+        : uiText.Get("完整的用户名", "Full username");
+
+    private bool CanSearch() => searchMode == 1
+        ? AccountFriends.TryParseAccountNumber(searchNumber, out _)
+        : !string.IsNullOrWhiteSpace(search) && !search.Contains('#');
+
+    private void StartSearch()
+    {
+        if (searchMode == 1 ? controller.LookupNumber(searchNumber) : controller.Lookup(search)) lookupMode = searchMode;
     }
 
     // ---- Right column
