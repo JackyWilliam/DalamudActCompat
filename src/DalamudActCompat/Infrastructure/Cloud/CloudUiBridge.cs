@@ -14,6 +14,8 @@ internal sealed record CloudLoginRequest(
     string RecoveryKey,
     bool RememberLogin);
 
+internal sealed record CloudUsernameChangeRequest(string Username, string Password);
+
 internal enum CloudPasswordResetMethod
 {
     RecoveryKey,
@@ -49,7 +51,9 @@ public sealed class CloudUiBridge
         Action? cancelDeviceLimit = null,
         Func<PortableConfigurationBackupPreview?>? getRestorePreview = null,
         Func<bool>? canRetryAccountProgram = null,
-        Action? retryAccountProgram = null)
+        Action? retryAccountProgram = null,
+        Func<CloudUsernameChangeRequest, Task<string?>>? changeUsername = null,
+        RememberedUsername? rememberedUsername = null)
     {
         GetSnapshot = getSnapshot;
         Register = register;
@@ -70,6 +74,8 @@ public sealed class CloudUiBridge
         GetRestorePreview = getRestorePreview ?? (() => null);
         CanRetryAccountProgram = canRetryAccountProgram ?? (() => false);
         RetryAccountProgram = retryAccountProgram ?? (() => { });
+        ChangeUsername = changeUsername ?? (_ => Task.FromResult<string?>(null));
+        RememberedUsername = rememberedUsername ?? new RememberedUsername(null);
     }
 
     internal Func<CloudClientSnapshot> GetSnapshot { get; }
@@ -94,4 +100,7 @@ public sealed class CloudUiBridge
     // (quarantined by antivirus software, for example).
     internal Func<bool> CanRetryAccountProgram { get; }
     internal Action RetryAccountProgram { get; }
+    // 结果为 null 表示改好了，否则是失败原因。
+    internal Func<CloudUsernameChangeRequest, Task<string?>> ChangeUsername { get; }
+    internal RememberedUsername RememberedUsername { get; }
 }

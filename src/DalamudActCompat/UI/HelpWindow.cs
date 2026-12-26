@@ -680,8 +680,10 @@ public sealed class HelpWindow : Window
         });
         DrawCard("help-account-account", text.Get("账号", "Account"), () =>
             Bullets(
-                text.Get("在「账号与云同步」页查看账号名和登录有效期，退出登录或修改密码。",
-                    "On Account & Cloud, see your account name and how long you stay signed in, sign out or change your password."),
+                text.Get("在「账号与云同步」页查看账号名、账号 ID 和登录有效期，退出登录，修改用户名或密码。",
+                    "On Account & Cloud, see your account name, account ID and how long you stay signed in, sign out, or change your username or password."),
+                text.Get("用户名不能和别人重复，30 天可以改一次，要输入当前密码。改完其他电脑会退出登录，用新用户名重新登录；ID、好友、聊天和云备份不变。",
+                    "Usernames are unique and can be changed once every 30 days with your current password. Your other PCs are then signed out and sign in with the new username; your ID, friends, chats and cloud backups stay the same."),
                 text.Get("一个账号最多同时登录 5 台电脑。在第 6 台登录时，会按电脑名列出已登录的设备，选一台登出或全部登出后继续；被登出的电脑下次要重新输入密码。",
                     "An account can be signed in on up to 5 PCs at once. Signing in on a sixth lists the signed-in devices by computer name; sign one or all of them out to continue. Signed-out PCs ask for the password next time.")));
         DrawCard("help-account-recovery", text.Get("找回账号", "Recovering your account"), () =>
@@ -1041,7 +1043,7 @@ public sealed class HelpWindow : Window
             Entry(HelpPage.Account, "help-account-cloud", "云同步", "Cloud sync", "自动备份、预览恢复和回滚。", "Automatic backup, restore preview and rollback.", "云备份 恢复 回滚 同步 backup restore"),
             Entry(HelpPage.Account, "help-account-recovery", "找回账号", "Recover your account", "通过 Discord 找回账号和云备份。", "Recover your account and backups through Discord.", "忘记密码 找回 换电脑 Discord recovery"),
             Entry(HelpPage.Account, "help-account-friends", "好友", "Friends", "添加好友、聊天和备注。", "Add friends, chat and set notes.", "好友 聊天 备注 friends note"),
-            Entry(HelpPage.Account, "help-account-account", "账号", "Account", "账号名、登录有效期、退出登录、修改密码和 5 台设备上限。", "Account name, sign-in expiry, sign out, password and the 5-device limit.", "账号 登录 有效期 退出 密码 设备 电脑 上限 登出 account password sign out device limit"),
+            Entry(HelpPage.Account, "help-account-account", "账号", "Account", "账号名、账号 ID、登录有效期、退出登录、修改用户名和密码、5 台设备上限。", "Account name and ID, sign-in expiry, sign out, username, password and the 5-device limit.", "账号 用户名 改名 ID username 登录 有效期 退出 密码 设备 电脑 上限 登出 account password sign out device limit"),
             Entry(HelpPage.Account, "help-account-settings", "设置", "Settings", "皮肤、账号、解析器、语言和恢复出厂设置。", "Skins, account, parser, language and factory reset.", "皮肤 赞助 语言 快捷按钮 恢复出厂 skins language"),
             Entry(HelpPage.Troubleshooting, "help-troubleshooting-status", "先看运行状态", "Check runtime status", "找到第一个不正常的组件。", "Find the first component that is not running.", "/actcompat status 初始化 运行状态"),
             Entry(HelpPage.Troubleshooting, "help-troubleshooting-restart", "重启对应的组件", "Restart the right component", "解析器、共享、抹茶和通用 Host 各管什么。", "What the parser and each Host are responsible for.", "重启 解析器 Host reload 卫月"),

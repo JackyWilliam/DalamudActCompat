@@ -154,7 +154,7 @@ public sealed class EncounterService : IAsyncDisposable
         // history file, or copied in by hand) stay on the plain newest-N rule, which bounds
         // them without wiping the only copy of fights the list no longer has.
         DeleteOldFiles(paths.EncounterLogDirectory, "*.json", limit, "encounter snapshot", Pinned);
-        DeleteOldFiles(getCombatLogDirectory(), "Network_*.log", limit, "network log");
+        DeleteOldFiles(getCombatLogDirectory(), "Network_*.log", limit, "network log", KeepNetworkLog);
 
         bool? Pinned(FileInfo file)
         {
@@ -163,6 +163,12 @@ public sealed class EncounterService : IAsyncDisposable
             return dropped.Contains(id) ? false : null;
         }
     }
+
+    // Every parser start leaves a log, and many stay empty. Counted, they would push out the
+    // logs that hold fights. Recent ones stay: a parser that is just starting may be about to
+    // open its new log.
+    private static bool? KeepNetworkLog(FileInfo file)
+        => file.Length > 0 ? null : file.LastWriteTimeUtc > DateTime.UtcNow.AddDays(-1);
 
     // Snapshots are written as "<start time>-<encounter id>.json".
     private static Guid? SnapshotId(FileInfo file)
@@ -189,8 +195,11 @@ public sealed class EncounterService : IAsyncDisposable
         FileInfo[] files;
         try
         {
-            files = new DirectoryInfo(directory)
-                .EnumerateFiles(searchPattern, SearchOption.TopDirectoryOnly)
+            // Size and time are read file by file: a directory listing keeps the values a still
+            // open log had when it was opened, so the active log would look old and empty.
+            files = Directory.GetFiles(directory, searchPattern)
+                .Select(static path => new FileInfo(path))
+                .Where(static file => file.Exists)
                 .OrderByDescending(static file => file.LastWriteTimeUtc)
                 .ThenByDescending(static file => file.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();

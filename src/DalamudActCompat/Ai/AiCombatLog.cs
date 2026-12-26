@@ -41,7 +41,9 @@ internal static class AiCombatLog
         playerName = LogName(playerName);
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory) || string.IsNullOrWhiteSpace(playerName)) return null;
         // The daily log and the archived sessions; only files written during the fight matter.
-        var files = new DirectoryInfo(directory).EnumerateFiles("Network_*.log")
+        // The times are read file by file: a directory listing shows when a still open log was
+        // opened, not when it was last written, and would hide the fight that just ended.
+        var files = Directory.GetFiles(directory, "Network_*.log").Select(path => new FileInfo(path))
             .Where(file => file.LastWriteTimeUtc >= start.UtcDateTime.AddMinutes(-1) && file.CreationTimeUtc <= end.UtcDateTime.AddMinutes(1))
             .OrderBy(file => file.CreationTimeUtc)
             .ToArray();

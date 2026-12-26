@@ -105,7 +105,11 @@ public sealed record CloudClientSnapshot(
     string? SkinSyncError = null,
     // Set when sign-in was refused because the account is on its device limit; the login
     // page then asks which devices to sign out.
-    CloudDeviceLimit? DeviceLimit = null)
+    CloudDeviceLimit? DeviceLimit = null,
+    // 账号 ID：从 1 开始的数字，按注册先后分配，永远不变。旧服务器不返回，为空时界面不显示 ID 和改名。
+    string? AccountNumber = null,
+    // 下次可以改用户名的时间；为空表示现在就能改。
+    DateTimeOffset? UsernameChangeAvailableAt = null)
 {
     // A remembered login proves identity, not Discord ownership. Only a status
     // returned for this session may release the runtime and its functional UI.

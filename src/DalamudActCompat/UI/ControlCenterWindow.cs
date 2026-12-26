@@ -2009,6 +2009,13 @@ public sealed partial class ControlCenterWindow : Window
     }
 
     private bool cloudChangePasswordOpen;
+    private bool cloudChangeUsernameOpen;
+    private string cloudNewUsername = string.Empty;
+    private string? cloudUsernameFormAccount;
+    private Task<string?>? cloudUsernameChange;
+    private string? cloudUsernameError;
+    // 登录页和好友搜索的输入框（包括已经发布的版本）最多收 32 字节，更长的名字改得成却输不进去。
+    private const int UsernameBytes = 32;
 
     private void DrawCloudAccountCard(CloudClientSnapshot snapshot)
     {
@@ -2031,24 +2038,103 @@ public sealed partial class ControlCenterWindow : Window
                 DactUi.Hint(text.Format(
                     $"登录有效期至 {expiresAt.LocalDateTime:yyyy-MM-dd HH:mm}",
                     $"Session expires {expiresAt.LocalDateTime:yyyy-MM-dd HH:mm}"));
+            // 云服务还没更新时没有 ID，也不能改名。
+            if (snapshot.AccountNumber is { Length: > 0 } number)
+            {
+                DactUi.Hint(text.Format($"账号 ID：{number}", $"Account ID: {number}"));
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+                    DactUi.Tooltip(text.Get("每个账号的 ID 都不同，改用户名也不会变。点一下复制。",
+                        "Every account has its own ID, and it stays the same when the username changes. Click to copy."));
+                }
+                if (ImGui.IsItemClicked()) ImGui.SetClipboardText(number);
+            }
         }
         ImGui.EndGroup();
         ImGui.SetCursorScreenPos(new Vector2(start.X, Math.Max(ImGui.GetItemRectMax().Y, start.Y + 40 * s) + 12 * s));
+        if (cloudUsernameChange is { IsCompleted: true } change)
+        {
+            cloudUsernameChange = null;
+            cloudUsernameError = change.Result;
+            if (cloudUsernameError is null) CloseUsernameChange();
+        }
+        // RPets 切换了账号：为上一个账号填的内容不能留给这一个。
+        if (cloudChangeUsernameOpen && cloudUsernameFormAccount != snapshot.AccountNumber) CloseUsernameChange();
+        var canRename = !string.IsNullOrEmpty(snapshot.AccountNumber);
+        if (canRename && DactUi.Button(text.Get("修改用户名", "Change username") + "##cloud-change-username",
+                cloudChangeUsernameOpen ? ButtonKind.Primary : ButtonKind.Secondary))
+        {
+            var open = !cloudChangeUsernameOpen;
+            CloseUsernameChange();
+            cloudChangeUsernameOpen = open;
+            cloudUsernameFormAccount = snapshot.AccountNumber;
+            cloudChangePasswordOpen = false;
+        }
         var changeLabel = text.Get("修改密码", "Change password");
+        if (canRename) DactUi.SameLineIfFits(DactUi.ButtonWidth(changeLabel));
         if (DactUi.Button(changeLabel + "##cloud-change-password", cloudChangePasswordOpen ? ButtonKind.Primary : ButtonKind.Secondary))
-            cloudChangePasswordOpen = !cloudChangePasswordOpen;
-        ImGui.SameLine(0, 8 * s);
-        if (DactUi.Button(text.Get("退出登录", "Sign out") + "##cloud-sign-out", disabled: snapshot.IsBusy))
+        {
+            // 两个表单共用密码框的内容，同时只开一个。
+            var open = !cloudChangePasswordOpen;
+            CloseUsernameChange();
+            cloudChangePasswordOpen = open;
+        }
+        var signOutLabel = text.Get("退出登录", "Sign out");
+        DactUi.SameLineIfFits(DactUi.ButtonWidth(signOutLabel));
+        if (DactUi.Button(signOutLabel + "##cloud-sign-out", disabled: snapshot.IsBusy))
         {
             cloud.Logout();
-            ClearCloudSecrets();
+            CloseUsernameChange();
         }
+        if (canRename && cloudChangeUsernameOpen) DrawCloudUsernameChangeForm(snapshot);
         if (cloudChangePasswordOpen)
         {
             cloudUsername = snapshot.Username ?? string.Empty;
             DrawCloudPasswordResetForm(snapshot.IsBusy, hasLocalRecoveryKey: true);
         }
         DactUi.EndCard();
+    }
+
+    private void CloseUsernameChange()
+    {
+        cloudChangeUsernameOpen = false;
+        cloudUsernameChange = null;
+        cloudUsernameError = null;
+        cloudNewUsername = string.Empty;
+        ClearCloudSecrets();
+    }
+
+    private void DrawCloudUsernameChangeForm(CloudClientSnapshot snapshot)
+    {
+        if (snapshot.UsernameChangeAvailableAt is { } next && next > DateTimeOffset.UtcNow)
+        {
+            DactUi.Hint(text.Format(
+                $"用户名每 30 天可以改一次，下次可以改的时间：{next.LocalDateTime:yyyy-MM-dd HH:mm}",
+                $"The username can be changed once every 30 days. Next change available: {next.LocalDateTime:yyyy-MM-dd HH:mm}"));
+            return;
+        }
+        DactUi.BeginField(text.Get("新用户名", "New username"));
+        DactUi.Input("##cloud-new-username", ref cloudNewUsername, text.Get("3 到 32 位字母、数字或下划线，中文最多 10 个字", "3–32 letters, digits or underscores, or up to 10 Chinese characters"), 128);
+        var name = cloudNewUsername.Trim();
+        var tooLong = System.Text.Encoding.UTF8.GetByteCount(name) > UsernameBytes;
+        if (tooLong) DactUi.Wrapped(text.Get("太长了：字母和数字最多 32 个，中文最多 10 个字。", "Too long: at most 32 letters or digits, or 10 Chinese characters."), DactUi.Danger, DactFonts.Small);
+        DactUi.EndField();
+        DrawSecretField(text.Get("当前密码", "Current password"), text.Get("请输入密码", "Enter your password"), "##cloud-username-password", ref cloudPassword, 128);
+        DactUi.Hint(text.Get(
+            "不能和别人的用户名重复，30 天可以改一次。改完用新用户名登录，密码、ID、好友、聊天和云备份都不变；旧用户名会一直为你保留，别人不能用。",
+            "The name must not be taken, and it can be changed once every 30 days. Afterwards sign in with the new username; your password, ID, friends, chats and cloud backups stay the same. Your old username stays reserved for you."));
+        DactUi.Hint(text.Get("其他电脑会退出登录，需要用新用户名重新登录。", "Your other PCs are signed out and must sign in with the new username."));
+        if (cloudUsernameChange is not null) DrawAuthStatusRow(text.SystemMessage("正在修改用户名…"), false, "refresh", null);
+        else if (!string.IsNullOrEmpty(cloudUsernameError)) DrawAuthStatusRow(text.SystemMessage(cloudUsernameError), true, "close", null);
+        if (DactUi.Button(text.Get("确认修改用户名", "Confirm new username") + "##cloud-username-confirm", ButtonKind.Primary,
+                width: ImGui.GetContentRegionAvail().X,
+                disabled: snapshot.IsBusy || cloudUsernameChange is not null || name.Length < 3 || tooLong || name == snapshot.Username || cloudPassword.Length == 0))
+        {
+            cloudUsernameError = null;
+            cloudUsernameChange = cloud.ChangeUsername(new(name, cloudPassword));
+            cloudPassword = string.Empty;
+        }
     }
 
     // Cloud versions are kept per game region (two each). Counts, "latest backup" and sync

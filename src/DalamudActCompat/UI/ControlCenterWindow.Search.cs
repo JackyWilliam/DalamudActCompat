@@ -162,7 +162,7 @@ public sealed partial class ControlCenterWindow
         Setting("refresh", "备份与恢复", "Backups and restore", "账号与云同步", "Account & Cloud", cloudPage, "cloud-backup");
         Setting("shield", "Discord 账号找回", "Discord account recovery", "账号与云同步", "Account & Cloud", cloudPage, "cloud-discord");
         Setting("users", "邀请好友 / 邀请码", "Invite friends", "账号与云同步", "Account & Cloud", cloudPage, "cloud-invitations");
-        Setting("edit", "修改密码 / 退出登录", "Change password / sign out", "账号与云同步 · 账号", "Account & Cloud · Account", cloudPage, "cloud-account");
+        Setting("edit", "修改用户名 / 修改密码 / 退出登录", "Change username / change password / sign out", "账号与云同步 · 账号", "Account & Cloud · Account", cloudPage, "cloud-account");
 
         var settings = Page.Diagnostics;
         void ResetSettingsSubpages() { scenesPage = false; audioPage = false; }
@@ -416,14 +416,68 @@ public sealed partial class ControlCenterWindow
         }
         ImGui.Dummy(new Vector2(width, 22 * s));
         if (activate is null) return false;
-        // A result opens the control center at that place (help topics open the help window
-        // instead); a switch was already toggled in its row.
-        activate.Open();
-        if (activate.Group == 2) return true;
-        if (!IsOpen || visibilityTransition == VisibilityTransition.Closing) ShowAnimated();
-        else focusOnNextDraw = true;
+        OpenFromOutside(activate);
         return true;
     }
+
+    // A result opens the control center at that place (help topics open the help window
+    // instead); a switch was already toggled in its row.
+    private void OpenFromOutside(SearchEntry entry)
+    {
+        entry.Open();
+        if (entry.Group == 2) return;
+        if (!IsOpen || visibilityTransition == VisibilityTransition.Closing) ShowAnimated();
+        else focusOnNextDraw = true;
+    }
+
+    // The index as other plugins see it (SearchIpc). Keywords hold the Chinese and English names
+    // whatever the interface language, so they double as an id that survives a language change.
+    internal List<(string Id, int Group, string Title, string Where, string Keywords, bool? On)> ListSharedSearch()
+        => SharedSearchIndex()
+            .Select(entry => (SharedSearchId(entry), entry.Group, entry.Title, entry.Where, entry.Keywords, entry.Get?.Invoke()))
+            .ToList();
+
+    internal bool OpenSharedSearch(string id)
+    {
+        if (FindSharedSearch(id) is not { } entry) return false;
+        OpenFromOutside(entry);
+        return true;
+    }
+
+    internal bool SetSharedSearch(string id, bool on)
+    {
+        if (FindSharedSearch(id) is not { Get: { } get, Set: { } set }) return false;
+        // Setting a value it already has would still save, and 精简模式 would restart its windows.
+        if (get() != on) set(on);
+        // An overlay refuses to open while the parser is stopped, so report what really happened.
+        return get() == on;
+    }
+
+    private SearchEntry? FindSharedSearch(string id) => SharedSearchIndex().Find(entry => SharedSearchId(entry) == id);
+
+    // The search index plus every overlay in the list as an open/close switch. The overlays are
+    // not in BuildSearchIndex because the AI assistant sends that catalogue to its provider, and
+    // players name their overlays themselves.
+    private List<SearchEntry> SharedSearchIndex()
+    {
+        var entries = BuildSearchIndex(cloud.GetSnapshot());
+        var templates = getOverlayTemplates();
+        foreach (var name in RegisteredOverlayNames())
+        {
+            var template = templates.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
+            entries.Add(new(0, "layers", OverlayDisplayName(name), $"{text.Get("悬浮窗", "Overlays")} · {OverlayKind(name, template)}", $"{name} 悬浮窗 Overlays",
+                () =>
+                {
+                    selectedPage = Page.Overlays;
+                    SelectManagedOverlay(name);
+                },
+                () => configuration.OverlayWindows.TryGetValue(name, out var settings) && settings.IsVisible,
+                open => { if (open) openHtmlOverlay(name); else closeHtmlOverlay(name); }));
+        }
+        return entries;
+    }
+
+    private static string SharedSearchId(SearchEntry entry) => $"{entry.Group}:{entry.Keywords}";
 
     // One result row (dsl result): icon, title and where it lives; switches toggle in place.
     private SearchEntry? DrawSearchResult(SearchEntry entry, bool selected, float width)

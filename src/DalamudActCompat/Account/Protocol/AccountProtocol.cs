@@ -49,6 +49,9 @@ public static class AccountProtocol
     public const string ResolveDeviceLimit = "resolve-device-limit";
     public const string CancelDeviceLimit = "cancel-device-limit";
     public const string ResetPassword = "reset-password";
+
+    // Username 是新用户名，Password 是当前密码。
+    public const string ChangeUsername = "change-username";
     public const string Logout = "logout";
     public const string RecheckBan = "recheck-ban";
     public const string CreateDiscordCode = "create-discord-code";
@@ -155,7 +158,7 @@ public sealed class AccountRequest
     public string? PluginFile { get; init; }
     public string? PluginSignature { get; init; }
 
-    // 登录、注册、重置密码、封禁复查
+    // 登录、注册、重置密码、改用户名、封禁复查
     public string? Username { get; init; }
     public string? Password { get; init; }
     public string? ActivationKey { get; init; }

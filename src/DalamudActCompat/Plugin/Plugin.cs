@@ -92,6 +92,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ControlCenterWindow settingsWindow;
     private readonly HelpWindow helpWindow;
     private readonly SearchWindow searchWindow;
+    private readonly SearchIpc searchIpc;
     private readonly FeedbackWindow feedbackWindow;
     private readonly SearchHotkey searchHotkey;
     private readonly StatusWindow statusWindow;
@@ -218,6 +219,7 @@ public sealed class Plugin : IDalamudPlugin
     // snapshot as already observed so normal game startup does not look like a logout.
     private int observedCloudAuthenticationState;
     private readonly DiscordBindingNotifications discordBindingNotifications = new();
+    private readonly RememberedUsername rememberedUsername;
     private IActiveNotification? discordBindingNotification;
     private int cloudRuntimeAuthorized;
     private bool cloudRuntimeInitialized;
@@ -324,6 +326,8 @@ public sealed class Plugin : IDalamudPlugin
                 paths.ConfigDirectory, paths.CloudRollbackDirectory,
                 pluginInterface.AssemblyLocation.FullName, pluginSignature),
             logger);
+        rememberedUsername = new RememberedUsername(Path.Combine(paths.ConfigDirectory, RememberedUsername.FileName),
+            error => logger.Warning($"The remembered username could not be read or saved. {error.Message}"));
         accountBackups = new AccountBackups(accountClient, new PortableConfigurationBackupService(), paths.ConfigDirectory);
         var configuredLogDirectory = string.IsNullOrWhiteSpace(configuration.LogDirectory)
             ? paths.CombatLogDirectory
@@ -859,7 +863,9 @@ public sealed class Plugin : IDalamudPlugin
                 accountClient.CancelDeviceLimit,
                 () => accountBackups.RestorePreview,
                 () => accountClient.Problem is not null,
-                accountClient.Retry));
+                accountClient.Retry,
+                ChangeUsername,
+                rememberedUsername));
         friendsNotificationSound = new FriendsNotificationSound(
             pluginAssemblyDirectory,
             message => logger.Warning(message),
@@ -1044,6 +1050,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             HelpMessage = "Open Control Center. Args: on, off, meter, detail, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
         });
+        searchIpc = new SearchIpc(pluginInterface, settingsWindow, IsDactAccessAllowed);
 
         lifecycle = new PluginLifecycle(
             parserEngine,
@@ -1123,6 +1130,7 @@ public sealed class Plugin : IDalamudPlugin
         KnitSkin.Source = null;
         SkinCatalog.UltimateUnlocked = () => false;
         services.CommandManager.RemoveHandler(CommandName);
+        searchIpc.Dispose();
         services.PluginInterface.UiBuilder.Draw -= Draw;
         DalamudActCompat.UI.Kit.DactFonts.Dispose();
         services.PluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
@@ -1277,6 +1285,7 @@ public sealed class Plugin : IDalamudPlugin
     private void SynchronizeCloudAuthenticationState()
     {
         var account = accountClient.Snapshot;
+        rememberedUsername.Update(account);
         ShowDiscordBindingNotification(account);
         var authenticated = account.CanUseDact && Volatile.Read(ref cloudAccessBlocked) == 0;
         var nextState = authenticated ? 1 : 0;
@@ -2900,6 +2909,28 @@ public sealed class Plugin : IDalamudPlugin
 
     private void StartAccountRequest(AccountRequest request)
         => StartCloudOperation(token => accountClient.SendAsync(request, token));
+
+    // 表单要等这一次的结果。状态栏里的消息是所有云操作共用的，分不清是谁失败了。
+    private Task<string?> ChangeUsername(CloudUsernameChangeRequest request)
+    {
+        var result = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = StartCloudOperation(async token =>
+        {
+            try
+            {
+                var response = await accountClient.SendAsync(new AccountRequest
+                    { Operation = AccountProtocol.ChangeUsername, Username = request.Username, Password = request.Password }, token).ConfigureAwait(false);
+                result.TrySetResult(response.Ok ? null : response.Message ?? string.Empty);
+            }
+            finally
+            {
+                // 被封禁或卸载打断时没有结果；这些情况有自己的界面。
+                result.TrySetResult(string.Empty);
+            }
+        });
+        if (!started) result.TrySetResult("另一个操作还没结束，请稍后再试。");
+        return result.Task;
+    }
 
     private void StartCloudUpload()
         => StartCloudOperation(token => RunCloudFileOperationAsync(

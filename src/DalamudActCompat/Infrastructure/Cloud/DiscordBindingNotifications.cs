@@ -13,6 +13,7 @@ internal enum DiscordBindingNotice
 internal sealed class DiscordBindingNotifications
 {
     private string? username;
+    private string? accountNumber;
     private DiscordBindingNotice? previous;
 
     internal DiscordBindingNotice? Update(CloudClientSnapshot account)
@@ -20,14 +21,17 @@ internal sealed class DiscordBindingNotifications
         if (!account.IsSignedIn || account.ActiveBan is not null)
         {
             username = null;
+            accountNumber = null;
             previous = null;
             return null;
         }
         if (!string.Equals(username, account.Username, StringComparison.Ordinal))
         {
             username = account.Username;
-            previous = null;
+            // 改用户名不是换账号，不用再提示一次“绑定验证成功”。
+            if (accountNumber is null || accountNumber != account.AccountNumber) previous = null;
         }
+        accountNumber = account.AccountNumber;
 
         var next = !string.IsNullOrWhiteSpace(account.RecoveryStatusError) ? DiscordBindingNotice.Failed :
             account.Recovery is null ? DiscordBindingNotice.Verifying :

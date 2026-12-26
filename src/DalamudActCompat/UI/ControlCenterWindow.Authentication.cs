@@ -15,8 +15,20 @@ public sealed partial class ControlCenterWindow
     private bool authOtherRecoveryOpen;
     private readonly Dictionary<string, float> authFormHeights = new(StringComparer.Ordinal);
 
+    // -1：打开游戏后第一次到登录页也要填。
+    private int cloudUsernameFilledFor = -1;
+
     private void DrawAuthenticationGate(CloudClientSnapshot snapshot)
     {
+        // 每次回到登录页只填一遍；每帧都填的话，输入框永远清不空，也就换不了账号。
+        if (cloudUsernameFilledFor != cloud.RememberedUsername.SignIns)
+        {
+            cloudUsernameFilledFor = cloud.RememberedUsername.SignIns;
+            // 账号页的表单和登录页共用密码框；登录自己失效时，没提交的密码不能留到这里。
+            CloseUsernameChange();
+            cloudChangePasswordOpen = false;
+            cloudUsername = cloud.RememberedUsername.Username ?? string.Empty;
+        }
         if (string.IsNullOrWhiteSpace(cloudUsername) && !string.IsNullOrWhiteSpace(snapshot.Username))
             cloudUsername = snapshot.Username;
         DrawAuthenticationFrame("auth-" + cloudAuthenticationPage, () => DrawCloudAuthentication(snapshot));
@@ -180,6 +192,12 @@ public sealed partial class ControlCenterWindow
         var s = DactUi.S;
         DrawAuthenticationUsername();
         DrawSecretField(text.Get("密码", "Password"), text.Get("请输入密码", "Enter your password"), "##cloud-password", ref cloudPassword, 128);
+        var rememberUsername = cloud.RememberedUsername.Enabled;
+        if (DactUi.Checkbox(text.Get("记住用户名", "Remember username") + "##auth-remember-name", ref rememberUsername))
+            cloud.RememberedUsername.SetEnabled(rememberUsername);
+        if (ImGui.IsItemHovered())
+            DactUi.Tooltip(text.Get("只在这台电脑上保存用户名，不保存密码。关掉会立即删除已保存的用户名。",
+                "Saves only the username, never the password, on this PC. Turning it off deletes the saved username right away."));
         // 记住登录状态 on the left, 忘记密码？ at the right end of the same row.
         var rowStart = ImGui.GetCursorPos();
         var width = ImGui.GetContentRegionAvail().X;
