@@ -96,6 +96,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly HelpWindow helpWindow;
     private readonly SearchWindow searchWindow;
     private readonly SearchIpc searchIpc;
+    private readonly CalloutIpc calloutIpc;
     private readonly FeedbackWindow feedbackWindow;
     private readonly SearchHotkey searchHotkey;
     private readonly StatusWindow statusWindow;
@@ -1062,6 +1063,7 @@ public sealed class Plugin : IDalamudPlugin
             HelpMessage = "Open Control Center. Args: on, off, meter, detail, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
         });
         searchIpc = new SearchIpc(pluginInterface, settingsWindow, IsDactAccessAllowed);
+        calloutIpc = new CalloutIpc(pluginInterface, nativeAudioManager, IsDactAccessAllowed, logger);
 
         lifecycle = new PluginLifecycle(
             parserEngine,
@@ -1144,6 +1146,7 @@ public sealed class Plugin : IDalamudPlugin
         SkinCatalog.UltimateUnlocked = () => false;
         services.CommandManager.RemoveHandler(CommandName);
         searchIpc.Dispose();
+        calloutIpc.Dispose();
         services.PluginInterface.UiBuilder.Draw -= Draw;
         DalamudActCompat.UI.Kit.DactFonts.Dispose();
         services.PluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;

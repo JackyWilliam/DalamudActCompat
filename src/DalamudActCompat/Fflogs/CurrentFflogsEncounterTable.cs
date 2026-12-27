@@ -13,7 +13,8 @@ internal sealed record FflogsRankingScope(
     string DisplayRegion,
     string CacheRegion,
     string? ServerRegion,
-    int? Partition);
+    int? Partition,
+    bool FindNewestPartition = false);
 
 internal static class CurrentFflogsEncounterTable
 {
@@ -22,6 +23,7 @@ internal static class CurrentFflogsEncounterTable
     // reviewable data change and prevents stale cached encounters from opening.
     internal const int ZoneId = 73;
     internal const string ZoneName = "AAC Heavyweight";
+    private const int LegacyUltimatesZoneId = 59;
     internal const string RankingMetric = "dps";
     private static readonly FflogsRankingScope ChineseRankingScope = new(
         "CN",
@@ -35,6 +37,15 @@ internal static class CurrentFflogsEncounterTable
         "GLOBAL-LATEST",
         null,
         null);
+    // China's partition number differs between FFLogs zones and grows with every patch (Dragonsong's
+    // Reprise is at 39 while the savage tier is at 9), and FFLogs' own "latest" is the global one.
+    // The service therefore looks the newest Chinese partition up in the zone's own list.
+    private static readonly FflogsRankingScope ChineseUltimateRankingScope = new(
+        "CN",
+        "CN-LATEST",
+        "CN",
+        null,
+        FindNewestPartition: true);
 
     private static readonly IReadOnlyDictionary<uint, DutyEntry> Duties =
         new Dictionary<uint, DutyEntry>
@@ -47,6 +58,16 @@ internal static class CurrentFflogsEncounterTable
             [1325] = new(103, "The Tyrant", 101),
             [1326] = new(104, "Lindwurm", 100),
             [1327] = new(104, "Lindwurm", 101, 105, "Lindwurm II"),
+            // Ultimates keep their rankings open for the whole expansion. FFLogs lists the older ones
+            // together as "Ultimates (Legacy)" with new numbers, gives each current one its own zone,
+            // and calls their only difficulty Normal (100).
+            [733] = new(1073, "The Unending Coil of Bahamut", 100, ZoneId: LegacyUltimatesZoneId),
+            [777] = new(1074, "The Weapon's Refrain", 100, ZoneId: LegacyUltimatesZoneId),
+            [887] = new(1075, "The Epic of Alexander", 100, ZoneId: LegacyUltimatesZoneId),
+            [968] = new(1076, "Dragonsong's Reprise", 100, ZoneId: LegacyUltimatesZoneId),
+            [1122] = new(1077, "The Omega Protocol", 100, ZoneId: LegacyUltimatesZoneId),
+            [1238] = new(1079, "Futures Rewritten", 100, ZoneId: 65),
+            [1363] = new(1085, "Dancing Mad", 100, ZoneId: 76),
         };
 
     private static readonly HashSet<int> EncounterIds =
@@ -55,6 +76,11 @@ internal static class CurrentFflogsEncounterTable
                 ? new[] { duty.PhaseOneEncounterId, phaseTwoId }
                 : new[] { duty.PhaseOneEncounterId })
             .ToHashSet();
+
+    private static readonly IReadOnlyDictionary<int, int> UltimateZones =
+        Duties.Values
+            .Where(static duty => duty.ZoneId != ZoneId)
+            .ToDictionary(static duty => duty.PhaseOneEncounterId, static duty => duty.ZoneId);
 
     private static readonly HashSet<(int EncounterId, int Difficulty)> Rankings =
         Duties.Values
@@ -90,22 +116,34 @@ internal static class CurrentFflogsEncounterTable
     internal static FflogsRankingScope GetRankingScope(bool chineseRegion)
         => chineseRegion ? ChineseRankingScope : GlobalRankingScope;
 
+    // The population one encounter is compared with; no encounter means the raid tier's.
+    internal static FflogsRankingScope GetEncounterScope(bool chineseRegion, int? encounterId)
+        => chineseRegion && encounterId is { } id && UltimateZones.ContainsKey(id)
+            ? ChineseUltimateRankingScope
+            : GetRankingScope(chineseRegion);
+
+    internal static int GetZoneId(int? encounterId)
+        => encounterId is { } id && UltimateZones.TryGetValue(id, out var zoneId) ? zoneId : ZoneId;
+
+    // FFLogs ranks an ultimate as one fight from pull to kill. ACT may close a record at a phase
+    // change, so the record in progress alone would compare one phase with whole-fight rankings.
+    internal static bool RanksWholePull(uint? territoryId)
+        => territoryId is { } id && Duties.TryGetValue(id, out var duty) && duty.ZoneId != ZoneId;
+
     internal static bool TryGetRankingScope(
+        int encounterId,
         string region,
         int? partition,
         out FflogsRankingScope scope)
     {
-        if (string.Equals(region, ChineseRankingScope.CacheRegion, StringComparison.OrdinalIgnoreCase) &&
-            partition == ChineseRankingScope.Partition)
+        foreach (var chineseRegion in new[] { true, false })
         {
-            scope = ChineseRankingScope;
-            return true;
-        }
-        if (string.Equals(region, GlobalRankingScope.CacheRegion, StringComparison.OrdinalIgnoreCase) &&
-            partition == GlobalRankingScope.Partition)
-        {
-            scope = GlobalRankingScope;
-            return true;
+            scope = GetEncounterScope(chineseRegion, encounterId);
+            if (string.Equals(region, scope.CacheRegion, StringComparison.OrdinalIgnoreCase) &&
+                partition == scope.Partition)
+            {
+                return true;
+            }
         }
 
         scope = null!;
@@ -154,5 +192,6 @@ internal static class CurrentFflogsEncounterTable
         string PhaseOneEncounterName,
         int Difficulty,
         int? PhaseTwoEncounterId = null,
-        string? PhaseTwoEncounterName = null);
+        string? PhaseTwoEncounterName = null,
+        int ZoneId = ZoneId);
 }

@@ -132,6 +132,12 @@ public sealed class NativeAudioManager : IDisposable
         nativeQueueWorker = Task.Run(RunNativeQueueAsync);
     }
 
+    /// <summary>
+    /// Raised once for each line DACT is asked to speak, before the backend choice and the mute
+    /// switch, on the caller's thread.
+    /// </summary>
+    internal event Action<string, string>? SpeechRequested;
+
     public bool Speak(string text, string source = "dact")
     {
         if (Volatile.Read(ref disposed) != 0 || string.IsNullOrWhiteSpace(text))
@@ -145,6 +151,7 @@ public sealed class NativeAudioManager : IDisposable
             normalizedText = normalizedText[..MaxSpeechCharacters];
         }
 
+        SpeechRequested?.Invoke(normalizedText, source);
         var settings = SnapshotSettings();
         if (settings.MuteAllTts)
         {
@@ -176,6 +183,7 @@ public sealed class NativeAudioManager : IDisposable
             return true;
         }
 
+        SpeechRequested?.Invoke(text.Trim(), source);
         var settings = SnapshotSettings();
         if (settings.MuteAllTts)
         {

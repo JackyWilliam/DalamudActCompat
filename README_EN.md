@@ -133,7 +133,7 @@ Diagnostic and development commands also include `/actcompat host`, `stop`, `sam
 - **rDPS** is estimated locally from combat events and party-buff attribution. It is not the authoritative FFLogs result.
 - **HPS** uses the full pull duration from engagement to end, including transitions and untargetable periods.
 - **Highest hit** keeps the largest single hit in the current encounter, replaces it only with a larger hit, and resets for the next encounter.
-- **FFLogs percentile estimate** applies the current encounter data to cached curves for immediate reference. It is not an uploaded parse ranking.
+- **FFLogs percentile estimate** covers the latest raid tier (Normal and Savage) and every Ultimate; it applies the current encounter data to cached curves for immediate reference. It is not an uploaded parse ranking.
 - **`--`** means that no valid value is available yet; it does not mean zero.
 
 After combat ends, the live meter retains the previous result until meaningful data from the next pull replaces it from zero. Duty wipes follow the same rule. Encounter History keeps the whole duty visit in one folder and stores each pull as a separate child record. ACT segments created during phase transitions are merged internally instead of appearing as separate pulls.

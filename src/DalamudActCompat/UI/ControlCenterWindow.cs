@@ -3323,10 +3323,10 @@ public sealed partial class ControlCenterWindow : Window
                     text.Get("国服使用 CN 分区，国际服使用 FFLogs 最新全球分区。", "China uses the CN partition; Global uses the latest FFLogs global partition."));
             var activeEncounter = fflogsEstimateService.ActiveEncounter;
             var where = activeEncounter is null
-                ? text.Get("当前不在最新团队副本榜单中，不会加载历史榜单。",
-                    "The current territory is outside the latest raid tier; historical rankings will not be loaded.")
+                ? text.Get("当前区域没有支持的榜单，不会加载。",
+                    "The current area has no supported ranking, so none will be loaded.")
                 : $"Territory {activeEncounter.TerritoryId}  ·  {activeEncounter.EncounterName}  ·  " +
-                  $"FFLogs #{activeEncounter.EncounterId}  ·  {(activeEncounter.Difficulty == 101 ? "Savage" : "Normal")}";
+                  $"FFLogs #{activeEncounter.EncounterId}  ·  {(CurrentFflogsEncounterTable.RanksWholePull(activeEncounter.TerritoryId) ? "Ultimate" : activeEncounter.Difficulty == 101 ? "Savage" : "Normal")}";
             var region = text.Get("榜单区域跟随主页的游戏区域。", "The ranking region follows the game region on Home.");
             DactUi.Hint(text.IsChinese ? where + region : where + " " + region);
             if (activeEncounter?.Phase > 1)
@@ -3411,9 +3411,12 @@ public sealed partial class ControlCenterWindow : Window
             FflogsFailureKind.InvalidResponse => text.Get("FFLogs 未返回可用的响应或榜单数据。", "FFLogs did not return usable response/ranking data."),
             _ => string.Empty,
         };
+        // Said in the player's language: the service's own English sentence read like a failure.
+        if (status.FailureKind is null && status.State == FflogsEstimateState.InactiveContent)
+            return text.Get("Parse 预估支持最新一层的团队副本（普通和零式）和所有绝境战，进入后自动匹配。",
+                "The Parse estimate covers the latest raid tier (Normal and Savage) and every Ultimate, and matches automatically once you enter one.");
         if (status.FailureKind is null)
-            return status.State is FflogsEstimateState.Error or FflogsEstimateState.InactiveContent
-                ? status.Message : string.Empty;
+            return status.State is FflogsEstimateState.Error ? status.Message : string.Empty;
 
         var retry = status.RetryAt is { } retryAt
             ? text.Format($"下次请求不早于 {retryAt.ToLocalTime():MM-dd HH:mm:ss}。", $"Next request no earlier than {retryAt.ToLocalTime():MM-dd HH:mm:ss}.")

@@ -87,7 +87,10 @@ public sealed class FflogsEstimateService : IAsyncDisposable
     private readonly object backgroundTaskLock = new();
     private readonly HashSet<Task> backgroundTasks = [];
     private IReadOnlyList<FflogsEncounterCatalogEntry> encounters = [];
-    private DateTimeOffset catalogFetchedAt;
+    // Both by FFLogs zone: the raid tier and the ultimates live in different ones, and each is
+    // only asked for once somebody enters it.
+    private readonly Dictionary<int, DateTimeOffset> catalogFetchedAt = [];
+    private readonly Dictionary<int, int[]> standardPartitions = [];
     private FflogsEstimateStatus status = new(FflogsEstimateState.Disabled, "FFLogs estimation is disabled.");
     private string accessToken = string.Empty;
     private DateTimeOffset accessTokenExpiresAt;
@@ -151,7 +154,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         {
             lock (cacheLock)
             {
-                var scope = GetRankingScope();
+                var scope = GetRankingScope(ActiveEncounter?.EncounterId);
                 var matchingCurves = curves.Values
                     .Where(curve => CurveMatchesScope(curve, scope))
                     .ToArray();
@@ -190,7 +193,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
 
     public FflogsEstimate? GetEstimate(Encounter encounter)
     {
-        encounter = encounter.FflogsRankingEncounter ?? encounter;
+        encounter = ResolveRankedFight(encounter);
         var localPlayer = encounter.Combatants.FirstOrDefault(static combatant => combatant.IsLocalPlayer);
         return localPlayer is null
             ? null
@@ -202,7 +205,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         string combatantId,
         string combatantName)
     {
-        encounter = encounter.FflogsRankingEncounter ?? encounter;
+        encounter = ResolveRankedFight(encounter);
         var combatant = ResolveRankingCombatant(encounter, combatantId, combatantName);
         return combatant is null
             ? null
@@ -218,7 +221,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         }
         var canRefresh = HasApiAccess(settings);
 
-        var rankingEncounter = encounter.FflogsRankingEncounter ?? encounter;
+        var rankingEncounter = ResolveRankedFight(encounter);
         if (rankingEncounter.EffectiveDuration.TotalSeconds < 15)
         {
             return encounter;
@@ -373,7 +376,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
 
         var specName = ToFflogsSpecName(combatant.Job);
         var key = CurveKey(
-            GetRankingScope(),
+            GetRankingScope(activeEncounter.EncounterId),
             activeEncounter.EncounterId,
             activeEncounter.Difficulty,
             specName);
@@ -423,7 +426,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
             return;
         }
 
-        encounter = encounter.FflogsRankingEncounter ?? encounter;
+        encounter = ResolveRankedFight(encounter);
 
         var specNames = ResolveFflogsSpecs(encounter);
         if (specNames.Count == 0)
@@ -438,6 +441,11 @@ public sealed class FflogsEstimateService : IAsyncDisposable
             QueueCurveLoad(specName);
         }
     }
+
+    private static Encounter ResolveRankedFight(Encounter encounter)
+        => CurrentFflogsEncounterTable.RanksWholePull(encounter.TerritoryId)
+            ? encounter
+            : encounter.FflogsRankingEncounter ?? encounter;
 
     internal static Combatant? ResolveRankingCombatant(
         Encounter encounter,
@@ -660,7 +668,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         var encounterId = activeEncounter.EncounterId;
         var generation = requestGuard.Synchronize(settings);
         var difficulty = activeEncounter.Difficulty;
-        var scope = GetRankingScope();
+        var scope = GetRankingScope(encounterId);
         var loadKey = $"{generation}:{CurveKey(scope, encounterId, difficulty, specName)}";
         if (!loading.TryAdd(loadKey, 0))
         {
@@ -672,7 +680,10 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         {
             try
             {
-                await EnsureCatalogAsync(generation, cancellationToken).ConfigureAwait(false);
+                await EnsureCatalogAsync(
+                    CurrentFflogsEncounterTable.GetZoneId(encounterId),
+                    generation,
+                    cancellationToken).ConfigureAwait(false);
                 var curve = await BuildCurveAsync(
                     scope,
                     encounterId,
@@ -688,7 +699,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
                 await SaveCacheAsync(cancellationToken).ConfigureAwait(false);
                 RecordRequestSuccess(generation);
                 var currentEncounter = ActiveEncounter;
-                if (scope == GetRankingScope() &&
+                if (scope == GetRankingScope(currentEncounter?.EncounterId) &&
                     currentEncounter?.EncounterId == encounterId &&
                     currentEncounter.Difficulty == difficulty)
                 {
@@ -731,7 +742,8 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         if (!CanUseApi(settings))
             return;
         var generation = requestGuard.Synchronize(settings);
-        var loadKey = $"catalog:{generation}";
+        var zoneId = CurrentFflogsEncounterTable.GetZoneId(ActiveEncounter?.EncounterId);
+        var loadKey = $"catalog:{generation}:{zoneId}";
         if (!loading.TryAdd(loadKey, 0))
         {
             return;
@@ -742,7 +754,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         {
             try
             {
-                if (await EnsureCatalogAsync(generation, cancellationToken, forceRefresh).ConfigureAwait(false))
+                if (await EnsureCatalogAsync(zoneId, generation, cancellationToken, forceRefresh).ConfigureAwait(false))
                     RecordRequestSuccess(generation);
                 var activeEncounter = ActiveEncounter;
                 if (activeEncounter is null)
@@ -777,12 +789,18 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         }
     }
 
-    private async Task<bool> EnsureCatalogAsync(long generation, CancellationToken cancellationToken, bool forceRefresh = false)
+    private async Task<bool> EnsureCatalogAsync(
+        int zoneId,
+        long generation,
+        CancellationToken cancellationToken,
+        bool forceRefresh = false)
     {
         requestGuard.Check(generation);
         lock (cacheLock)
         {
-            if (!forceRefresh && encounters.Count > 0 && !IsExpired(catalogFetchedAt, 24))
+            if (!forceRefresh &&
+                catalogFetchedAt.TryGetValue(zoneId, out var fetchedAt) &&
+                !IsExpired(fetchedAt, 24))
             {
                 return false;
             }
@@ -796,13 +814,14 @@ public sealed class FflogsEstimateService : IAsyncDisposable
                   name
                   frozen
                   encounters { id name }
+                  partitions { id name }
                 }
               }
             }
             """;
         using var document = await QueryAsync(
             query,
-            new { zoneId = CurrentFflogsEncounterTable.ZoneId },
+            new { zoneId },
             generation,
             cancellationToken).ConfigureAwait(false);
         var result = new List<FflogsEncounterCatalogEntry>();
@@ -810,21 +829,24 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         if (zone.ValueKind == JsonValueKind.Null)
         {
             throw new InvalidOperationException(
-                $"The current FFLogs zone {CurrentFflogsEncounterTable.ZoneId} was not found.");
+                $"The current FFLogs zone {zoneId} was not found.");
         }
 
         var frozen = zone.TryGetProperty("frozen", out var frozenValue) && frozenValue.ValueKind == JsonValueKind.True;
-        if (frozen)
+        // A frozen raid tier means a newer one is out and this table is behind. A frozen ultimate is
+        // still that fight's only ranking and stays readable, so it is used as it stands.
+        if (frozen && zoneId == CurrentFflogsEncounterTable.ZoneId)
         {
             throw new InvalidOperationException(
-                $"FFLogs zone {CurrentFflogsEncounterTable.ZoneId} is frozen; update the current duty table before loading rankings.");
+                $"FFLogs zone {zoneId} is frozen; update the current duty table before loading rankings.");
         }
 
         var zoneName = zone.GetProperty("name").GetString() ?? CurrentFflogsEncounterTable.ZoneName;
         foreach (var encounter in zone.GetProperty("encounters").EnumerateArray())
         {
             var encounterId = encounter.GetProperty("id").GetInt32();
-            if (!CurrentFflogsEncounterTable.IsSupportedEncounter(encounterId))
+            if (!CurrentFflogsEncounterTable.IsSupportedEncounter(encounterId) ||
+                CurrentFflogsEncounterTable.GetZoneId(encounterId) != zoneId)
             {
                 continue;
             }
@@ -844,11 +866,70 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         requestGuard.Check(generation);
         lock (cacheLock)
         {
-            encounters = result;
-            catalogFetchedAt = DateTimeOffset.UtcNow;
+            encounters = encounters
+                .Where(entry => CurrentFflogsEncounterTable.GetZoneId(entry.Id) != zoneId)
+                .Concat(result)
+                .ToArray();
+            standardPartitions[zoneId] = ReadStandardPartitions(zone);
+            catalogFetchedAt[zoneId] = DateTimeOffset.UtcNow;
         }
         await SaveCacheAsync(cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    // Newest first. A partition is one patch of one region, split again into standard and
+    // non-standard party line-ups; the estimate compares with standard parties, as FFLogs does.
+    private static int[] ReadStandardPartitions(JsonElement zone)
+        => !zone.TryGetProperty("partitions", out var partitions) || partitions.ValueKind != JsonValueKind.Array
+            ? []
+            : partitions.EnumerateArray()
+                .Select(static partition => (
+                    Id: partition.GetProperty("id").GetInt32(),
+                    Name: partition.GetProperty("name").GetString()?.TrimStart() ?? string.Empty))
+                .Where(static partition => partition.Id > 0 && partition.Name.Length > 0 &&
+                    !partition.Name.StartsWith("Non", StringComparison.OrdinalIgnoreCase) &&
+                    !partition.Name.StartsWith('非'))
+                .Select(static partition => partition.Id)
+                .OrderDescending()
+                .ToArray();
+
+    // The list does not say which region a partition belongs to. Asking for Chinese rankings in
+    // another region's partition returns none, so the newest one with any is China's current one,
+    // or its last patch for a job nobody has cleared with since.
+    private async Task<(FflogsRankingScope Scope, FflogsRankingPage FirstPage)> FindNewestPartitionAsync(
+        FflogsRankingScope scope,
+        int encounterId,
+        int difficulty,
+        string specName,
+        long generation,
+        CancellationToken cancellationToken)
+    {
+        int[] candidates;
+        lock (cacheLock)
+        {
+            candidates = standardPartitions.GetValueOrDefault(
+                CurrentFflogsEncounterTable.GetZoneId(encounterId)) ?? [];
+        }
+
+        foreach (var partition in candidates)
+        {
+            var candidate = scope with { Partition = partition };
+            var page = await FetchRankingPageAsync(
+                candidate,
+                encounterId,
+                difficulty,
+                specName,
+                1,
+                generation,
+                cancellationToken).ConfigureAwait(false);
+            if (page.Amounts.Count > 0)
+            {
+                return (candidate, page);
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"FFLogs lists no {scope.DisplayRegion} partition with rankings for encounter {encounterId} and this job.");
     }
 
     private async Task<FflogsCurveCacheEntry> BuildCurveAsync(
@@ -867,14 +948,25 @@ public sealed class FflogsEstimateService : IAsyncDisposable
 
         lock (cacheLock)
         {
-            if (!encounters.Any(entry => entry.Id == encounterId && !entry.Frozen))
+            if (!encounters.Any(entry => entry.Id == encounterId))
             {
                 throw new InvalidOperationException(
                     $"FFLogs encounter {encounterId} is not in the active ranking catalog.");
             }
         }
 
+        var requestScope = scope;
         var pages = new Dictionary<int, FflogsRankingPage>();
+        if (scope.FindNewestPartition)
+        {
+            (requestScope, pages[1]) = await FindNewestPartitionAsync(
+                scope,
+                encounterId,
+                difficulty,
+                specName,
+                generation,
+                cancellationToken).ConfigureAwait(false);
+        }
         async Task<FflogsRankingPage> GetPage(int page)
         {
             if (pages.TryGetValue(page, out var cached))
@@ -883,7 +975,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
             }
 
             var fetched = await FetchRankingPageAsync(
-                scope,
+                requestScope,
                 encounterId,
                 difficulty,
                 specName,
@@ -1198,17 +1290,24 @@ public sealed class FflogsEstimateService : IAsyncDisposable
                 return;
             }
 
+            // Only the raid tier's catalog is reused after a restart: an ultimate also needs its
+            // partition list, which this file does not hold, and that costs one request per session.
             encounters = (cache.Encounters ?? [])
                 .Where(static encounter =>
                     CurrentFflogsEncounterTable.IsSupportedEncounter(encounter.Id) &&
+                    CurrentFflogsEncounterTable.GetZoneId(encounter.Id) == CurrentFflogsEncounterTable.ZoneId &&
                     !encounter.Frozen)
                 .ToArray();
-            catalogFetchedAt = encounters.Count > 0 ? cache.CatalogFetchedAt : default;
+            if (encounters.Count > 0)
+            {
+                catalogFetchedAt[CurrentFflogsEncounterTable.ZoneId] = cache.CatalogFetchedAt;
+            }
             foreach (var curve in cache.Curves ?? [])
             {
                 if (CurrentFflogsEncounterTable.IsSupportedRanking(curve.EncounterId, curve.Difficulty) &&
                     curve.FormatVersion == CurrentCurveFormatVersion &&
                     CurrentFflogsEncounterTable.TryGetRankingScope(
+                        curve.EncounterId,
                         curve.Region,
                         curve.Partition,
                         out var scope) &&
@@ -1241,8 +1340,11 @@ public sealed class FflogsEstimateService : IAsyncDisposable
             lock (cacheLock)
             {
                 curveSnapshot = curves.Values.ToArray();
-                encounterSnapshot = encounters.ToArray();
-                fetchedAtSnapshot = catalogFetchedAt;
+                encounterSnapshot = encounters
+                    .Where(static entry =>
+                        CurrentFflogsEncounterTable.GetZoneId(entry.Id) == CurrentFflogsEncounterTable.ZoneId)
+                    .ToArray();
+                fetchedAtSnapshot = catalogFetchedAt.GetValueOrDefault(CurrentFflogsEncounterTable.ZoneId);
             }
             var document = new FflogsCacheDocument(fetchedAtSnapshot, encounterSnapshot, curveSnapshot);
             Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
@@ -1349,8 +1451,8 @@ public sealed class FflogsEstimateService : IAsyncDisposable
     private static bool IsExpired(DateTimeOffset fetchedAt, int hours)
         => fetchedAt == default || fetchedAt.AddHours(Math.Clamp(hours, 1, 168)) <= DateTimeOffset.UtcNow;
 
-    private FflogsRankingScope GetRankingScope()
-        => CurrentFflogsEncounterTable.GetRankingScope(useChineseRankings());
+    private FflogsRankingScope GetRankingScope(int? encounterId)
+        => CurrentFflogsEncounterTable.GetEncounterScope(useChineseRankings(), encounterId);
 
     private static bool CurveMatchesScope(
         FflogsCurveCacheEntry curve,
