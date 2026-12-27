@@ -891,11 +891,11 @@ public sealed class SettingsWindow : Window
     {
         var changed = false;
         var identityMode = configuration.Meter.PlayerIdentityMode;
-        if (DactTheme.BeginCombo(text.Get("玩家 ID 显示", "Player identity"), PlayerIdentityModeLabel(identityMode)))
+        if (DactTheme.BeginCombo(text.Get("玩家 ID 显示", "Player identity"), PlayerIdentityFormatter.ModeLabel(identityMode, text)))
         {
-            foreach (var mode in Enum.GetValues<PlayerIdentityMode>())
+            foreach (var mode in PlayerIdentityFormatter.Modes)
             {
-                if (ImGui.Selectable(PlayerIdentityModeLabel(mode), mode == identityMode))
+                if (ImGui.Selectable(PlayerIdentityFormatter.ModeLabel(mode, text), mode == identityMode))
                 {
                     configuration.Meter.PlayerIdentityMode = mode;
                     changed = true;
@@ -919,11 +919,4 @@ public sealed class SettingsWindow : Window
 
         return changed;
     }
-
-    private string PlayerIdentityModeLabel(PlayerIdentityMode mode) => mode switch
-    {
-        PlayerIdentityMode.Job => text.Get("用职业替换 ID", "Replace names with jobs"),
-        PlayerIdentityMode.Anonymous => text.Get("匿名编号", "Anonymous numbering"),
-        _ => text.Get("显示原始 ID", "Show original names"),
-    };
 }

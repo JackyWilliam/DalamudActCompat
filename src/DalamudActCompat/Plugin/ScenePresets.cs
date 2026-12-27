@@ -66,6 +66,7 @@ internal sealed class ScenePresetController
     private readonly IClientState clientState;
     private readonly ICondition condition;
     private readonly IDataManager data;
+    private readonly IReadOnlySet<uint> highEndTerritories;
     private readonly Action<bool> setMeterVisible;
     private readonly Func<string, bool> openOverlay;
     private readonly Action<string> closeOverlay;
@@ -79,12 +80,13 @@ internal sealed class ScenePresetController
     private uint lastDetectedConditionId;
 
     public ScenePresetController(PluginConfiguration configuration, IClientState clientState, ICondition condition, IDataManager data,
-        Action<bool> setMeterVisible, Func<string, bool> openOverlay, Action<string> closeOverlay, Action save)
+        IReadOnlySet<uint> highEndTerritories, Action<bool> setMeterVisible, Func<string, bool> openOverlay, Action<string> closeOverlay, Action save)
     {
         this.configuration = configuration;
         this.clientState = clientState;
         this.condition = condition;
         this.data = data;
+        this.highEndTerritories = highEndTerritories;
         this.setMeterVisible = setMeterVisible;
         this.openOverlay = openOverlay;
         this.closeOverlay = closeOverlay;
@@ -137,8 +139,8 @@ internal sealed class ScenePresetController
         if (!inDuty) return (SceneKind.Field, placeName);
         var duty = conditionId > 0 ? data.GetExcelSheet<ContentFinderCondition>().GetRowOrDefault(conditionId) : null;
         var dutyName = duty?.Name.ToString() is { Length: > 0 } text ? text : placeName;
-        // The game marks savage, ultimate, extreme and other high-end duties itself.
-        return (duty?.HighEndDuty == true ? SceneKind.HighEnd : SceneKind.Normal, dutyName);
+        // The same duties 开荒进度 records: the game's own mark misses extremes and older savages.
+        return (highEndTerritories.Contains(territory) ? SceneKind.HighEnd : SceneKind.Normal, dutyName);
     }
 
     private void Apply(SceneKind kind)

@@ -468,18 +468,34 @@ public sealed partial class MeterStyleEditorWindow
         if (selectedKind == MeterWindowKind.Horizontal)
         {
             var itemWidth = (int)MathF.Round(profile.ItemWidth);
-            if (Field(text.Get("模块宽度", "Module width"), text.Get("调整横向滑动序列中每名玩家占用的宽度。", "Sets each player's width in the horizontal carousel."),
+            if (Field(text.Get("卡片最大宽度", "Maximum card width"),
+                    text.Get("所有玩家平分窗口的宽度，每张卡片最宽到这里；窄到看不清时自动换行。", "Players share the width of the window, each card up to this wide. Cards that would become too narrow to read wrap to another row."),
                     () => DactUi.SliderInt("##horizontal-module-width", ref itemWidth, 140, 420, $"{itemWidth} px", trackWidth)))
             {
                 profile.ItemWidth = itemWidth;
                 changed = true;
             }
-            var fitItems = profile.FitItemsToWindow;
-            if (DactUi.ToggleRow(text.Get("窗口放不下时收窄模块", "Shrink modules to fit the window"), ref fitItems,
-                    text.Get("窗口放不下所有玩家时，把每名玩家的模块平均收窄到刚好放下，最宽不超过上面设置的模块宽度；窄到看不清时仍然左右滑动。",
-                        "When the window cannot hold everyone, each player's module narrows evenly until all fit, never wider than the module width above. Below a readable width the row scrolls instead.")))
+            var card = profile.CardColor ?? profile.BackgroundColor ?? MeterBackground.DefaultColor;
+            if (Field(text.Get("卡片颜色", "Card color"), null, () => ColorField("card", ref card)))
             {
-                profile.FitItemsToWindow = fitItems;
+                profile.CardColor = card;
+                // As with the panel: a color picked for invisible cards should be visible.
+                if (MeterBackground.CardOpacity(profile) == 0) profile.CardOpacity = null;
+                changed = true;
+            }
+            var cardOpacity = (int)MathF.Round(MeterBackground.CardOpacity(profile) * 100);
+            if (Field(text.Get("卡片不透明度", "Card opacity"),
+                    text.Get("只调整卡片和信息栏的底色与边框，不影响职业色条和文字；0% 时只剩色条和文字。",
+                        "Changes the fill and frame of the cards and the info bar, not the job bars or text. At 0% only bars and text remain."),
+                    () => DactUi.SliderInt("##profile-card-opacity", ref cardOpacity, 0, 100, $"{cardOpacity}%", trackWidth)))
+            {
+                profile.CardOpacity = cardOpacity / 100f;
+                changed = true;
+            }
+            if (DactUi.Button(text.Get("恢复默认卡片", "Reset cards") + "##reset-cards"))
+            {
+                profile.CardColor = null;
+                profile.CardOpacity = null;
                 changed = true;
             }
         }
@@ -549,7 +565,7 @@ public sealed partial class MeterStyleEditorWindow
         }
         // The swatch shows the automatic colour until one is picked, so opening the picker
         // starts from what the meter is drawing now.
-        var automaticText = MeterBackground.Text(profile);
+        var automaticText = MeterBackground.Text(profile, cards: selectedKind == MeterWindowKind.Horizontal);
         var textColor = profile.TextColor ?? new Vector3(automaticText.X, automaticText.Y, automaticText.Z);
         if (Field(text.Get("文字颜色", "Text color"),
                 text.Get("改名字和普通文字的颜色，标签的灰色随之变化；冰蓝、金色等强调色不变。各统计模板分别保存。",
@@ -782,6 +798,14 @@ public sealed partial class MeterStyleEditorWindow
             DactUi.Wrapped(text.Get(
                 "在队伍汇总区显示：本场全队总伤害 ÷ 有效战斗时长；切换职能分栏或只显示自己不会缩小统计范围。",
                 "Shown in the team summary: total encounter damage / effective combat time. Role and self-only views keep the full team total."), DactUi.HintColor, DactFonts.Small, width);
+            return false;
+        }
+        if (selectedKind == MeterWindowKind.Horizontal)
+        {
+            DactUi.Wrapped(text.Get(
+                "排名用的数字放大显示在职业色条里，其余槽位按列表顺序两个一行排在下面；全队汇总显示在卡片下方。",
+                "The ranking number is the large one in the coloured bar. The other slots follow below in list order, two to a line; team totals appear under the cards."),
+                DactUi.HintColor, DactFonts.Small, width);
             return false;
         }
         DactUi.Wrapped(text.Get(

@@ -221,6 +221,17 @@ internal static class DiagnosticReportBuilder
             $"dropped={host.DroppedMessages}; progress={host.HostAcknowledgedSequence}/{host.LastWrittenSequence}");
         report.AppendLine(
             $"resources={host.HostWorkingSetBytes / (1024d * 1024d):0.0} MiB; threads={host.HostThreadCount}");
+        // The limits apply to private memory, which can be far above the working set on the line above.
+        var memory = host.MemoryProtection;
+        if (memory.State != HostMemoryProtectionState.Disabled)
+        {
+            report.AppendLine(
+                $"memory-protection={memory.State}; private={host.HostPrivateBytes / (1024d * 1024d):0.0} MiB; " +
+                $"peak-private={memory.PeakPrivateBytes / (1024d * 1024d):0.0} MiB; " +
+                $"available={host.AvailablePhysicalMemoryBytes / (1024d * 1024d):0.0} MiB; " +
+                $"breaches={memory.BreachCount}; last-breach={memory.LastBreachAt?.ToString("O") ?? "never"}");
+        }
+
         if (!string.IsNullOrWhiteSpace(host.HealthDetail))
         {
             report.AppendLine($"detail={host.HealthDetail}");

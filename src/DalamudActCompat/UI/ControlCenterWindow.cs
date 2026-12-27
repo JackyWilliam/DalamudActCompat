@@ -3189,10 +3189,10 @@ public sealed partial class ControlCenterWindow : Window
     private bool DrawPlayerIdentityControls()
     {
         var changed = false;
-        var modes = Enum.GetValues<PlayerIdentityMode>();
+        var modes = PlayerIdentityFormatter.Modes;
         DactUi.BeginField(text.Get("玩家 ID 显示", "Player identity"));
         var index = Array.IndexOf(modes, configuration.Meter.PlayerIdentityMode);
-        if (DactUi.Select("player-identity", modes.Select(PlayerIdentityModeLabel).ToArray(), ref index) &&
+        if (DactUi.Select("player-identity", modes.Select(mode => PlayerIdentityFormatter.ModeLabel(mode, text)).ToArray(), ref index) &&
             index >= 0 && modes[index] != configuration.Meter.PlayerIdentityMode)
         {
             configuration.Meter.PlayerIdentityMode = modes[index];
@@ -3447,13 +3447,6 @@ public sealed partial class ControlCenterWindow : Window
             logger.Error(ex, $"Could not open URL: {url}");
         }
     }
-
-    private string PlayerIdentityModeLabel(PlayerIdentityMode mode) => mode switch
-    {
-        PlayerIdentityMode.Job => text.Get("用职业替换 ID", "Replace names with jobs"),
-        PlayerIdentityMode.Anonymous => text.Get("匿名编号", "Anonymous numbering"),
-        _ => text.Get("显示原始 ID", "Show original names"),
-    };
 
     internal static void PushTheme()
     {

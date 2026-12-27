@@ -22,10 +22,8 @@ public sealed class MeterWindow : Window
     internal const float DefaultExpandedWindowWidth = 500;
     internal const float DefaultExpandedWindowHeight = 420;
     private const float CompactWindowMinimumHeight = 60;
-    private const float EmptyStateHeight = 42;
-    private const float EncounterHeaderHeight = 44;
-    private const float CompactDragHandleHeight = 26;
-    private const float CompactToggleSize = 26;
+    // The line height the meter's fixed sizes were drawn for.
+    private const float DesignLineHeight = 17;
     private const float WindowResizeAnimationDurationSeconds = 0.18f;
     private const float TableRightPadding = 9;
     private const float ColumnSpacing = 3;
@@ -41,11 +39,14 @@ public sealed class MeterWindow : Window
     private const float RankColumnWidth = 28;
     private const float IdentityColumnWidth = 150;
     private static readonly Vector4 NavyRaised = new(0.075f, 0.10f, 0.15f, 0.94f);
-    private static readonly Vector4 NavyHover = new(0.11f, 0.16f, 0.23f, 0.96f);
-    private static readonly Vector4 Gold = new(0.90f, 0.81f, 0.55f, 1);
+    internal static readonly Vector4 NavyHover = new(0.11f, 0.16f, 0.23f, 0.96f);
+    internal static readonly Vector4 NavyButton = new(0.10f, 0.14f, 0.20f, 0.96f);
+    internal static readonly Vector4 Frame = new(0.62f, 0.52f, 0.28f, 0.85f);
+    internal static readonly Vector4 HighestDamageColor = new(0.94f, 0.68f, 0.48f, 1);
+    internal static readonly Vector4 Gold = new(0.90f, 0.81f, 0.55f, 1);
     private static readonly Vector4 LocalRateBright = new(1.0f, 0.94f, 0.42f, 1);
-    private static readonly Vector4 IceBlue = new(0.38f, 0.72f, 0.90f, 1);
-    private static readonly Vector4 HealingGreen = new(0.48f, 0.88f, 0.62f, 1);
+    internal static readonly Vector4 IceBlue = new(0.38f, 0.72f, 0.90f, 1);
+    internal static readonly Vector4 HealingGreen = new(0.48f, 0.88f, 0.62f, 1);
 
     private readonly MeterService meterService;
     private readonly FflogsEstimateService fflogsEstimateService;
@@ -252,7 +253,7 @@ public sealed class MeterWindow : Window
         ImGui.PushStyleColor(ImGuiCol.WindowBg, MeterBackground.Color(settings.ClassicWindow));
         ImGui.PushStyleColor(
             ImGuiCol.Border,
-            ApplyBackgroundOpacity(new Vector4(0.62f, 0.52f, 0.28f, 0.85f), backgroundOpacity));
+            ApplyBackgroundOpacity(Frame, backgroundOpacity));
         ImGui.PushStyleColor(
             ImGuiCol.Separator,
             ApplyBackgroundOpacity(new Vector4(0.50f, 0.42f, 0.24f, 0.75f), backgroundOpacity));
@@ -342,10 +343,13 @@ public sealed class MeterWindow : Window
     {
         var width = ImGui.GetContentRegionAvail().X;
         var start = ImGui.GetCursorScreenPos();
+        var lineHeight = ImGui.GetTextLineHeight();
+        var stateHeight = EmptyStateHeight(lineHeight);
+        var toggleSize = HeaderButtonHeight(lineHeight);
         var toggleStart = new Vector2(
-            start.X + width - CompactToggleSize - 6,
-            start.Y + ((EmptyStateHeight - CompactToggleSize) * 0.5f));
-        var toggleEnd = toggleStart + new Vector2(CompactToggleSize, CompactToggleSize);
+            start.X + width - toggleSize - 6,
+            start.Y + ((stateHeight - toggleSize) * 0.5f));
+        var toggleEnd = toggleStart + new Vector2(toggleSize, toggleSize);
         var historyLabel = text.Get("历史", "History");
         var historyWidth = Math.Max(42, ImGui.CalcTextSize(historyLabel).X + 12);
         var historyEnd = new Vector2(toggleStart.X - 5, toggleEnd.Y);
@@ -354,7 +358,7 @@ public sealed class MeterWindow : Window
                             ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
         var historyHovered = CanInteractWithCompactToggle(settings) &&
                              ImGui.IsMouseHoveringRect(historyStart, historyEnd);
-        ImGui.InvisibleButton("empty-meter-drag", new Vector2(width, EmptyStateHeight));
+        ImGui.InvisibleButton("empty-meter-drag", new Vector2(width, stateHeight));
         HandleHeaderDrag(settings, allowStart: !toggleHovered && !historyHovered);
         HandleCompactModeToggle(settings, toggleHovered);
         if (historyHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
@@ -366,7 +370,7 @@ public sealed class MeterWindow : Window
         var drawList = ImGui.GetWindowDrawList();
         drawList.AddRectFilled(
             start,
-            start + new Vector2(width, EmptyStateHeight),
+            start + new Vector2(width, stateHeight),
             ImGui.GetColorU32(MeterBackground.Fill(settings.ClassicWindow, NavyRaised)),
             6);
         var textWidth = Math.Max(20, historyStart.X - start.X - 16);
@@ -377,7 +381,7 @@ public sealed class MeterWindow : Window
                 text.Get("● 等待战斗数据", "● Waiting for encounter data"),
                 textWidth));
         MeterBackground.AddText(drawList,
-            start + new Vector2(10, 23),
+            start + new Vector2(10, EmptyStateSecondLine(lineHeight)),
             ImGui.GetColorU32(MeterBackground.Muted(new Vector4(0.66f, 0.69f, 0.74f, 1))),
             TrimToWidth(
                 text.Get("解析开始后会自动显示排行", "Rankings appear automatically when parsing begins"),
@@ -398,6 +402,11 @@ public sealed class MeterWindow : Window
         DrawCompactModeToggle(drawList, settings, toggleStart, toggleEnd, toggleHovered);
     }
 
+    // Enlarged text needs a wider header for the history and export buttons, but they stay for as
+    // long as a word of the title still fits: at 150% the default window is wide enough.
+    internal static bool ShowsQuickButtons(float width, float minimumWidth, float lineHeight, float titleRoom)
+        => width >= minimumWidth && (lineHeight <= DesignLineHeight || titleRoom >= lineHeight * 2);
+
     private void DrawEncounterHeader(
         Encounter encounter,
         MeterSettings settings,
@@ -405,8 +414,13 @@ public sealed class MeterWindow : Window
     {
         var width = ImGui.GetContentRegionAvail().X;
         var start = ImGui.GetCursorScreenPos();
-        var toggleStart = new Vector2(start.X + width - CompactToggleSize - 6, start.Y + 9);
-        var toggleEnd = toggleStart + new Vector2(CompactToggleSize, CompactToggleSize);
+        var lineHeight = ImGui.GetTextLineHeight();
+        var headerHeight = EncounterHeaderHeight(lineHeight);
+        var toggleSize = HeaderButtonHeight(lineHeight);
+        var toggleStart = new Vector2(
+            start.X + width - toggleSize - 6,
+            start.Y + MathF.Floor((headerHeight - toggleSize) * 0.5f));
+        var toggleEnd = toggleStart + new Vector2(toggleSize, toggleSize);
         var rankingButtonWidth = Math.Max(54, ImGui.CalcTextSize(text.Get("HPS 榜", "HPS")).X + 14);
         var audienceButtonWidth = Math.Max(58, ImGui.CalcTextSize(text.Get("24 人本", "24-player")).X + 18);
         var audienceEnd = new Vector2(toggleStart.X - 5, toggleEnd.Y);
@@ -414,15 +428,22 @@ public sealed class MeterWindow : Window
         var rankingEnd = new Vector2(audienceStart.X - 5, toggleEnd.Y);
         var rankingStart = new Vector2(rankingEnd.X - rankingButtonWidth, toggleStart.Y);
 
-        var showQuickButtons = !embeddedPreview && width >= 330;
+        var stateIconSize = Math.Max(24, MathF.Ceiling(lineHeight + 7));
+        var titleOffset = stateIconSize + 12;
         var exportLabel = text.Get("导出", "Export");
         var historyLabel = meterService.IsViewingReplay
             ? text.Get("回放", "Replay")
             : meterService.IsViewingHistory
                 ? text.Get("历史", "Hist")
                 : text.Get("场次", "Log");
-        var exportWidth = showQuickButtons ? Math.Max(40, ImGui.CalcTextSize(exportLabel).X + 12) : 0;
-        var historyWidth = showQuickButtons ? Math.Max(40, ImGui.CalcTextSize(historyLabel).X + 12) : 0;
+        var exportWidth = Math.Max(40, ImGui.CalcTextSize(exportLabel).X + 12);
+        var historyWidth = Math.Max(40, ImGui.CalcTextSize(historyLabel).X + 12);
+        var titleRoom = rankingStart.X - exportWidth - historyWidth - 16 - start.X - titleOffset;
+        var showQuickButtons = !embeddedPreview && ShowsQuickButtons(width, 330, lineHeight, titleRoom);
+        if (!showQuickButtons)
+        {
+            exportWidth = historyWidth = 0;
+        }
         var exportEnd = new Vector2(rankingStart.X - 5, toggleEnd.Y);
         var exportStart = new Vector2(exportEnd.X - exportWidth, toggleStart.Y);
         var historyEnd = new Vector2(exportStart.X - 5, toggleEnd.Y);
@@ -438,7 +459,7 @@ public sealed class MeterWindow : Window
                             ImGui.IsMouseHoveringRect(exportStart, exportEnd);
         var historyHovered = showQuickButtons && CanInteractWithCompactToggle(settings) &&
                              ImGui.IsMouseHoveringRect(historyStart, historyEnd);
-        ImGui.InvisibleButton("meter-header-drag", new Vector2(width, EncounterHeaderHeight));
+        ImGui.InvisibleButton("meter-header-drag", new Vector2(width, headerHeight));
         if (!embeddedPreview)
         {
             HandleHeaderDrag(
@@ -493,18 +514,18 @@ public sealed class MeterWindow : Window
         var drawList = ImGui.GetWindowDrawList();
         drawList.AddRectFilled(
             start,
-            start + new Vector2(width, EncounterHeaderHeight),
+            start + new Vector2(width, headerHeight),
             ImGui.GetColorU32(MeterBackground.Fill(settings.ClassicWindow, NavyRaised)),
             6);
-        DrawEncounterStateIcon(drawList, encounter, start + new Vector2(9, 5));
+        DrawEncounterStateIcon(drawList, encounter, start + new Vector2(9, 5), stateIconSize);
         var buttonsLeftEdge = showQuickButtons ? historyStart.X : rankingStart.X;
         var titleRight = Math.Max(
-            start.X + 36,
+            start.X + titleOffset,
             buttonsLeftEdge - 6);
         MeterBackground.AddText(drawList,
-            start + new Vector2(36, 6),
+            start + new Vector2(titleOffset, 6),
             ImGui.GetColorU32(MeterBackground.Foreground(Gold)),
-            TrimToWidth(LocalizeEncounterTitle(encounter), titleRight - start.X - 36));
+            TrimToWidth(LocalizeEncounterTitle(encounter), titleRight - start.X - titleOffset));
         string subtitle;
         if (!string.IsNullOrEmpty(quickFeedbackText) && Environment.TickCount64 < quickFeedbackExpiresAt)
         {
@@ -527,9 +548,9 @@ public sealed class MeterWindow : Window
             }
         }
         MeterBackground.AddText(drawList,
-            start + new Vector2(36, 24),
+            start + new Vector2(titleOffset, HeaderSecondLine(lineHeight)),
             ImGui.GetColorU32(MeterBackground.Muted(new Vector4(0.66f, 0.69f, 0.74f, 1))),
-            TrimToWidth(subtitle, titleRight - start.X - 36));
+            TrimToWidth(subtitle, titleRight - start.X - titleOffset));
         if (showQuickButtons)
         {
             var historyAccent = meterService.IsViewingHistory || meterService.IsViewingReplay ? Gold : IceBlue;
@@ -743,7 +764,7 @@ public sealed class MeterWindow : Window
         bool hovered,
         Vector4 accent)
     {
-        var fill = hovered ? NavyHover : new Vector4(0.10f, 0.14f, 0.20f, 0.96f);
+        var fill = hovered ? NavyHover : NavyButton;
         drawList.AddRectFilled(
             start,
             end,
@@ -793,25 +814,33 @@ public sealed class MeterWindow : Window
     {
         var width = ImGui.GetContentRegionAvail().X;
         var start = ImGui.GetCursorScreenPos();
-        var toggleStart = new Vector2(start.X + width - CompactToggleSize, start.Y);
-        var toggleEnd = toggleStart + new Vector2(CompactToggleSize, CompactToggleSize);
-        var rankingStart = toggleStart - new Vector2(CompactToggleSize + 5, 0);
-        var rankingEnd = rankingStart + new Vector2(CompactToggleSize);
+        var handleHeight = HeaderButtonHeight(ImGui.GetTextLineHeight());
+        var toggleStart = new Vector2(start.X + width - handleHeight, start.Y);
+        var toggleEnd = toggleStart + new Vector2(handleHeight, handleHeight);
+        // As wide as its label, like the button in the full header; a square the size of the
+        // arrow let "DPS 榜" run underneath the arrow beside it.
+        var rankingWidth = Math.Max(
+            handleHeight,
+            Math.Max(
+                ImGui.CalcTextSize(text.Get("HPS 榜", "HPS")).X,
+                ImGui.CalcTextSize(text.Get("DPS 榜", "DPS")).X) + 14);
+        var rankingStart = toggleStart - new Vector2(rankingWidth + 5, 0);
+        var rankingEnd = rankingStart + new Vector2(rankingWidth, handleHeight);
         var toggleHovered = CanInteractWithCompactToggle(settings) &&
                             ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
         var rankingHovered = CanInteractWithCompactToggle(settings) &&
                              ImGui.IsMouseHoveringRect(rankingStart, rankingEnd);
-        ImGui.InvisibleButton("meter-compact-drag", new Vector2(width, CompactDragHandleHeight));
+        ImGui.InvisibleButton("meter-compact-drag", new Vector2(width, handleHeight));
         HandleHeaderDrag(settings, allowStart: !toggleHovered && !rankingHovered);
         HandleCompactModeToggle(settings, toggleHovered);
         HandleRankingModeToggle(settings, rankingHovered);
         var drawList = ImGui.GetWindowDrawList();
         if (!settings.IsLocked && ImGui.IsItemHovered() && !toggleHovered)
         {
-            var centerY = start.Y + (CompactDragHandleHeight * 0.5f);
+            var centerY = start.Y + (handleHeight * 0.5f);
             drawList.AddLine(
                 new Vector2(start.X + 8, centerY),
-                new Vector2(toggleStart.X - 8, centerY),
+                new Vector2(rankingStart.X - 8, centerY),
                 ImGui.GetColorU32(new Vector4(Gold.X, Gold.Y, Gold.Z, 0.65f)),
                 2);
         }
@@ -954,9 +983,9 @@ public sealed class MeterWindow : Window
         var targetHeight = settings.ClassicAllianceView
             ? MathF.Ceiling(
                 (style.WindowPadding.Y * 2) +
-                (settings.ShowHeader ? EncounterHeaderHeight : CompactDragHandleHeight) +
+                TopSectionHeight(settings.ShowHeader, ImGui.GetTextLineHeight()) +
                 style.ItemSpacing.Y +
-                34 +
+                AllianceTileHeight(ImGui.GetTextLineHeight()) +
                 2)
             : CalculateCompactWindowHeight(
                 settings.ShowHeader,
@@ -976,7 +1005,8 @@ public sealed class MeterWindow : Window
         }
 
         var targetHeight = CalculateEmptyStateWindowHeight(
-            ImGui.GetStyle().WindowPadding.Y);
+            ImGui.GetStyle().WindowPadding.Y,
+            ImGui.GetTextLineHeight());
         BeginWindowHeightAnimation(targetHeight);
     }
 
@@ -1097,18 +1127,18 @@ public sealed class MeterWindow : Window
         Vector4 color)
     {
         var center = (start + end) * 0.5f;
-        const float halfWidth = 4.5f;
-        const float halfHeight = 2.5f;
+        var scale = Math.Max(1, (end.X - start.X) / 26);
+        var halfWidth = 4.5f * scale;
+        var halfHeight = 2.5f * scale;
         var middle = new Vector2(center.X, center.Y + (pointsDown ? halfHeight : -halfHeight));
         var edgeY = center.Y + (pointsDown ? -halfHeight : halfHeight);
         var packedColor = ImGui.GetColorU32(color);
-        drawList.AddLine(new Vector2(center.X - halfWidth, edgeY), middle, packedColor, 2.2f);
-        drawList.AddLine(middle, new Vector2(center.X + halfWidth, edgeY), packedColor, 2.2f);
+        drawList.AddLine(new Vector2(center.X - halfWidth, edgeY), middle, packedColor, 2.2f * scale);
+        drawList.AddLine(middle, new Vector2(center.X + halfWidth, edgeY), packedColor, 2.2f * scale);
     }
 
-    private void DrawEncounterStateIcon(ImDrawListPtr drawList, Encounter encounter, Vector2 start)
+    private void DrawEncounterStateIcon(ImDrawListPtr drawList, Encounter encounter, Vector2 start, float iconSize)
     {
-        const float iconSize = 24;
         var texture = encounter.IsActive
             ? encounter.IsTransitioning
                 ? transitionStatusIcon
@@ -1281,10 +1311,11 @@ public sealed class MeterWindow : Window
         // readable in one ungrouped view, so every row keeps the same two fixed fields.
         var availableWidth = Math.Max(1, ImGui.GetContentRegionAvail().X);
         const float spacing = 4;
-        const float desiredWidth = 180;
+        var lineHeight = ImGui.GetTextLineHeight();
+        var desiredWidth = 180 * Math.Max(1, lineHeight / DesignLineHeight);
         var columns = Math.Max(1, (int)MathF.Floor((availableWidth + spacing) / (desiredWidth + spacing)));
         var tileWidth = Math.Max(42, (availableWidth - ((columns - 1) * spacing)) / columns);
-        const float tileHeight = 34;
+        var tileHeight = AllianceTileHeight(lineHeight);
         var origin = ImGui.GetCursorScreenPos();
         var maximumScore = Math.Max(
             1,
@@ -1349,7 +1380,7 @@ public sealed class MeterWindow : Window
 
         var displayName = MeterSlotPresentation.DisplayName(row, encounter, settings, text);
         var cursorX = start.X + 7;
-        cursorX += DrawTileJob(row, new Vector2(cursorX, start.Y + 6), 21, settings) + 5;
+        cursorX += DrawTileJob(row, new Vector2(cursorX, start.Y + 6), Math.Max(21, ImGui.GetTextLineHeight() + 4), settings) + 5;
         var value = MeterSortModeOptions.Normalize(settings.ClassicWindow.SortMode) == MeterSortMode.Hps
             ? $"{row.Hps:N0}"
             : $"{MeterSlotPresentation.DpsScore(row, settings.ClassicWindow.DpsSortMetric):N0}";
@@ -1575,7 +1606,11 @@ public sealed class MeterWindow : Window
                 ImGui.CalcTextSize(header).X,
                 values.Select(value => ImGui.CalcTextSize(value).X)
                     .DefaultIfEmpty(0)
-                    .Max());
+                    .Max(),
+                fontSize * 0.3f);
+        // The two columns whose text is shortened to fit, so their nominal width is what is read.
+        // It has to follow Dalamud's global font scale as well as the meter's own.
+        var textScale = Math.Max(1, fontSize / DesignLineHeight / scale);
 
         var measured = new MeterColumnWidths(
             settings.ShowRank
@@ -1583,9 +1618,9 @@ public sealed class MeterWindow : Window
                 : null,
             settings.ShowPlayerName || settings.ShowJob
                 ? Math.Min(
-                    240 * scale,
+                    240 * scale * textScale,
                     StableWidth(
-                        IdentityColumnWidth,
+                        IdentityColumnWidth * textScale,
                         text.Get("职业 / ID", "Job / ID"),
                         rows.Select(static row => GetFormattedRow(row).IdentityMeasure)))
                 : null,
@@ -1649,7 +1684,7 @@ public sealed class MeterWindow : Window
                 // Full action names remain available through the row tooltip; reserving
                 // them here would force a permanent horizontal scrollbar.
                 ? StableWidth(
-                    HighestDamageColumnWidth,
+                    HighestDamageColumnWidth * textScale,
                     text.Get("最高伤害", "Max hit"),
                     [])
                 : null,
@@ -2005,7 +2040,7 @@ public sealed class MeterWindow : Window
         void DrawHighestDamageColumn(MeterColumn column)
         {
             var compact = column.Slot?.UseCompactHighestDamage ?? true;
-            var color = new Vector4(0.94f, 0.68f, 0.48f, 1);
+            var color = HighestDamageColor;
             if (row.HighestDamage <= 0 || string.IsNullOrWhiteSpace(row.HighestDamageAction))
             {
                 DrawColumn(
@@ -2236,6 +2271,31 @@ public sealed class MeterWindow : Window
            Math.Max(0, itemSpacingY) +
            CalculateCombatantRowHeight(textLineHeightWithSpacing);
 
+    // Sizes around text. Dalamud's global font scale enlarges the text on top of the meter's own
+    // font setting; with fixed sizes the two header lines overlapped from about 150% on. At the
+    // default font each returns the size the meter has always had.
+    internal static float HeaderSecondLine(float lineHeight)
+        => Math.Max(24, MathF.Ceiling(6 + lineHeight));
+
+    internal static float EncounterHeaderHeight(float lineHeight)
+        => Math.Max(44, MathF.Ceiling(HeaderSecondLine(lineHeight) + lineHeight + 3));
+
+    internal static float HeaderButtonHeight(float lineHeight)
+        => Math.Max(26, MathF.Ceiling(lineHeight + 7));
+
+    internal static float EmptyStateSecondLine(float lineHeight)
+        => Math.Max(23, MathF.Ceiling(6 + lineHeight));
+
+    internal static float EmptyStateHeight(float lineHeight)
+        => Math.Max(42, MathF.Ceiling(EmptyStateSecondLine(lineHeight) + lineHeight + 2));
+
+    internal static float AllianceTileHeight(float lineHeight)
+        => Math.Max(34, MathF.Ceiling(lineHeight + 17));
+
+    // The full header, or the bare drag strip when the header is turned off.
+    private static float TopSectionHeight(bool showHeader, float lineHeight)
+        => showHeader ? EncounterHeaderHeight(lineHeight) : HeaderButtonHeight(lineHeight);
+
     internal static float CalculateCompactWindowHeight(
         bool showHeader,
         float textLineHeightWithSpacing,
@@ -2244,9 +2304,9 @@ public sealed class MeterWindow : Window
         float scrollbarSize,
         bool useHorizontalScroll)
     {
-        var topSectionHeight = showHeader
-            ? EncounterHeaderHeight
-            : CompactDragHandleHeight;
+        var topSectionHeight = TopSectionHeight(
+            showHeader,
+            textLineHeightWithSpacing - Math.Max(0, itemSpacingY));
         var horizontalScrollbarHeight = useHorizontalScroll
             ? Math.Max(0, scrollbarSize)
             : 0;
@@ -2259,10 +2319,12 @@ public sealed class MeterWindow : Window
             2);
     }
 
-    internal static float CalculateEmptyStateWindowHeight(float windowPaddingY)
+    internal static float CalculateEmptyStateWindowHeight(
+        float windowPaddingY,
+        float textLineHeight = DesignLineHeight)
         => MathF.Ceiling(
             (Math.Max(0, windowPaddingY) * 2) +
-            EmptyStateHeight +
+            EmptyStateHeight(textLineHeight) +
             2);
 
     internal static float EaseOutCubic(float progress)
@@ -2357,12 +2419,14 @@ public sealed class MeterWindow : Window
         float nominalWidth,
         float fontScale,
         float headerTextWidth,
-        float maximumValueTextWidth)
+        float maximumValueTextWidth,
+        float textGap = 0)
+        // Text wider than the nominal column fills it, so without the gap it touches its neighbor.
         => Math.Max(
             nominalWidth * Math.Clamp(fontScale, 0.75f, 1.8f),
             Math.Max(
-                headerTextWidth + ColumnHeaderHorizontalPadding,
-                maximumValueTextWidth));
+                headerTextWidth + Math.Max(ColumnHeaderHorizontalPadding, textGap),
+                maximumValueTextWidth + textGap));
 
     internal static float ResolveIdentityColumnWidth(
         float availableTableWidth,

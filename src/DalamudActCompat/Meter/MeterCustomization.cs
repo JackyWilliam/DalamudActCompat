@@ -84,6 +84,11 @@ public sealed class MeterWindowProfile
 
     public Vector3? BackgroundColor { get; set; }
 
+    // The horizontal meter's cards. Null is DACT's own look, also for layouts saved before cards.
+    public Vector3? CardColor { get; set; }
+
+    public float? CardOpacity { get; set; }
+
     // Null keeps the automatic colour (white, or dark on a bright opaque panel), which is
     // what every layout saved before this option shows.
     public Vector3? TextColor { get; set; }
@@ -94,8 +99,8 @@ public sealed class MeterWindowProfile
 
     public float ItemWidth { get; set; } = 210;
 
-    // Horizontal meter only. Off keeps every player at ItemWidth and scrolls whoever does not
-    // fit, which is what every layout saved before 1.0.0.9 expects.
+    // No longer read: the horizontal cards always share the window and wrap. Kept so that a
+    // configuration shared with 1.0.2.8 or older does not lose the choice there.
     public bool FitItemsToWindow { get; set; }
 
     public MeterSortMode SortMode { get; set; } = MeterSortMode.Dps;
@@ -121,6 +126,16 @@ public sealed class MeterWindowProfile
         {
             BackgroundColor = MeterBackground.Normalize(color);
             changed = true;
+        }
+        if (CardColor is { } cardColor && MeterBackground.Normalize(cardColor) != cardColor)
+        {
+            CardColor = MeterBackground.Normalize(cardColor);
+            changed = true;
+        }
+        if (CardOpacity is { } cardOpacity)
+        {
+            var normalized = ClampFinite(cardOpacity, 0, 1, MeterBackground.DefaultCardOpacity);
+            if (CardOpacity != normalized) { CardOpacity = normalized; changed = true; }
         }
         if (TextColor is { } textColor && MeterBackground.NormalizeText(textColor) != textColor)
         {

@@ -31,6 +31,14 @@ public sealed record HostMemoryProtectionSnapshot(
         null,
         null,
         "Memory protection is disabled for this Host.");
+
+    // How often the limit was crossed since the plugin loaded, and how high memory went. A short
+    // spike is back to Normal a second later, so the state alone cannot show that it happened.
+    public int BreachCount { get; init; }
+
+    public DateTimeOffset? LastBreachAt { get; init; }
+
+    public long PeakPrivateBytes { get; init; }
 }
 
 internal sealed class HostMemoryProtectionPolicy
@@ -45,6 +53,10 @@ internal sealed class HostMemoryProtectionPolicy
     private DateTimeOffset? thresholdSince;
     private DateTimeOffset? emergencyCountdownEndsAt;
     private bool ignored;
+    // Kept across Host sessions: a recovery restarts the Host, and that is when they are needed.
+    private int breachCount;
+    private DateTimeOffset? lastBreachAt;
+    private long peakPrivateBytes;
     private HostResourceSample lastSample = new(DateTimeOffset.MinValue, 0, 0, 0, 0);
     private HostMemoryProtectionSnapshot snapshot = new(
         HostMemoryProtectionState.Normal,
@@ -73,6 +85,7 @@ internal sealed class HostMemoryProtectionPolicy
         lock (syncRoot)
         {
             lastSample = sample;
+            peakPrivateBytes = Math.Max(peakPrivateBytes, sample.PrivateBytes);
             if (ignored)
             {
                 return SetSnapshot(
@@ -91,7 +104,13 @@ internal sealed class HostMemoryProtectionPolicy
                     shouldRecycle: false);
             }
 
-            thresholdSince ??= sample.Timestamp;
+            if (thresholdSince is null)
+            {
+                thresholdSince = sample.Timestamp;
+                breachCount++;
+                lastBreachAt = sample.Timestamp;
+            }
+
             var lowSystemMemory = sample.AvailablePhysicalMemoryBytes > 0 &&
                                   sample.AvailablePhysicalMemoryBytes < LowAvailableMemoryBytes;
             var emergency = sample.PrivateBytes >= EmergencyRecycleBytes || lowSystemMemory;
@@ -158,7 +177,12 @@ internal sealed class HostMemoryProtectionPolicy
                 0,
                 null,
                 null,
-                "Shared Host memory is below the automatic protection threshold.");
+                "Shared Host memory is below the automatic protection threshold.")
+            {
+                BreachCount = breachCount,
+                LastBreachAt = lastBreachAt,
+                PeakPrivateBytes = peakPrivateBytes,
+            };
         }
     }
 
@@ -201,7 +225,47 @@ internal sealed class HostMemoryProtectionPolicy
             lastSample.AvailablePhysicalMemoryBytes,
             thresholdSince,
             emergencyCountdownEndsAt,
-            detail);
+            detail)
+        {
+            BreachCount = breachCount,
+            LastBreachAt = lastBreachAt,
+            PeakPrivateBytes = peakPrivateBytes,
+        };
+}
+
+// Decides which protection changes the player is told about. Memory that hovers around a limit
+// changes state every second or so, and each change used to raise a notice and reopen the status
+// window in the middle of a fight.
+internal sealed class HostMemoryProtectionNotices
+{
+    internal static readonly TimeSpan RepeatInterval = TimeSpan.FromMinutes(5);
+
+    // Shorter, because this notice is the player's only chance to keep the Host from restarting.
+    internal static readonly TimeSpan EmergencyRepeatInterval = TimeSpan.FromMinutes(1);
+
+    private readonly Dictionary<HostMemoryProtectionState, DateTimeOffset> lastShown = [];
+
+    public bool ShouldShow(HostMemoryProtectionState state, bool inCombat, DateTimeOffset now)
+    {
+        switch (state)
+        {
+            case HostMemoryProtectionState.Normal:
+            case HostMemoryProtectionState.Disabled:
+            // Nothing happens to the Host yet; if it lasts, DeferredForCombat follows in 15 seconds.
+            case HostMemoryProtectionState.Monitoring when inCombat:
+                return false;
+            // The Host really restarts or stops, or the player just pressed the button.
+            case HostMemoryProtectionState.Recycling:
+            case HostMemoryProtectionState.Ignored:
+            case HostMemoryProtectionState.CircuitOpen:
+                return true;
+        }
+
+        var interval = state == HostMemoryProtectionState.EmergencyCountdown ? EmergencyRepeatInterval : RepeatInterval;
+        if (lastShown.TryGetValue(state, out var shownAt) && now - shownAt < interval) return false;
+        lastShown[state] = now;
+        return true;
+    }
 }
 
 internal sealed record HostMemoryProtectionObservation(

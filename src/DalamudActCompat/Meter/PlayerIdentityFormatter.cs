@@ -5,6 +5,23 @@ namespace DalamudActCompat.Meter;
 
 public static class PlayerIdentityFormatter
 {
+    /// <summary>The modes in the order the settings list them, the two real names together.</summary>
+    public static PlayerIdentityMode[] Modes { get; } =
+    [
+        PlayerIdentityMode.Original,
+        PlayerIdentityMode.OriginalWithoutWorld,
+        PlayerIdentityMode.Job,
+        PlayerIdentityMode.Anonymous,
+    ];
+
+    public static string ModeLabel(PlayerIdentityMode mode, UiText text) => mode switch
+    {
+        PlayerIdentityMode.OriginalWithoutWorld => text.Get("显示原始 ID（不含服务器名）", "Show original names without the world"),
+        PlayerIdentityMode.Job => text.Get("用职业替换 ID", "Replace names with jobs"),
+        PlayerIdentityMode.Anonymous => text.Get("匿名编号", "Anonymous numbering"),
+        _ => text.Get("显示原始 ID", "Show original names"),
+    };
+
     public static string Format(
         Combatant combatant,
         IReadOnlyList<Combatant> party,
@@ -14,8 +31,17 @@ public static class PlayerIdentityFormatter
         {
             PlayerIdentityMode.Job => FormatJob(combatant.Job, text),
             PlayerIdentityMode.Anonymous => FormatAnonymous(combatant, party, settings, text),
-            _ => combatant.Name,
+            _ => FormatName(combatant.Name, settings),
         };
+
+    /// <summary>A name with no known player behind it, or whose player shows the real name.</summary>
+    public static string FormatName(string name, MeterSettings settings)
+    {
+        // DACT stores players as "Name@World", which is what the player asked to shorten here.
+        // The data keeps it: two players of the same name can only be told apart by the world.
+        var at = settings.PlayerIdentityMode == PlayerIdentityMode.OriginalWithoutWorld ? name.IndexOf('@') : -1;
+        return at > 0 ? name[..at].TrimEnd() : name;
+    }
 
     public static string FormatActionOwner(
         string combatantId,
@@ -58,7 +84,7 @@ public static class PlayerIdentityFormatter
             {
                 return Format(byName, party, settings, text);
             }
-            return fallbackName;
+            return FormatName(fallbackName, settings);
         }
 
         return text.Get("未知目标", "Unknown");
@@ -91,7 +117,7 @@ public static class PlayerIdentityFormatter
             {
                 return Format(byName, party, settings, text);
             }
-            return rawName;
+            return FormatName(rawName, settings);
         }
 
         return text.Get("未知来源", "Unknown source");

@@ -120,6 +120,7 @@ public sealed partial class ControlCenterWindow
             {
                 changed |= DrawAudioEngineCard(audio, telemetry);
                 changed |= DrawBuiltInEdgeNeuralCard(audio);
+                changed |= DrawOnlineWindowsSpeechCard(audio);
                 changed |= DrawNativeSpeechCard(audio);
             }
             DactUi.NextColumn();
@@ -157,7 +158,10 @@ public sealed partial class ControlCenterWindow
             text.Get("智能优先（自动选择最快可用 Edge / FoxTTS / 原生）", "Auto (best available Edge / FoxTTS / Native)"),
             text.Get("DACT 内置 Edge 神经语音（新版 v2 + 独立设备 + 缓存）", "DACT Built-in Edge Neural (v2 + WASAPI + cache)"),
             text.Get("EdgeTTS.Dalamud 插件（卫月 IPC）", "EdgeTTS.Dalamud plugin (Dalamud IPC)"),
-            text.Get("DACT 原生语音（离线 Windows SAPI / OneCore）", "DACT Native (offline Windows SAPI / OneCore)"),
+            // The same engine speaks both kinds; calling an online voice offline here misled people.
+            WindowsVoiceRenderer.NeedsNetwork(audio.NativeVoiceId)
+                ? text.Get("DACT 原生语音（联网 Windows 语音）", "DACT Native (online Windows voice)")
+                : text.Get("DACT 原生语音（离线 Windows SAPI / OneCore）", "DACT Native (offline Windows SAPI / OneCore)"),
             text.Get("外部 Host（ACT.FoxTTS）", "External Host (ACT.FoxTTS)"),
         };
         var selectedBackend = Array.IndexOf(backendModes, audio.TtsBackend);
@@ -517,49 +521,103 @@ public sealed partial class ControlCenterWindow
             RefreshNativeVoices(includeOneCore);
         }
 
-        var voiceIds = new List<string> { string.Empty };
-        var voiceLabels = new List<string> { text.Get("系统默认语音", "System default voice") };
-        var selectedVoice = 0;
-
-        foreach (var voice in cachedNativeVoices)
-        {
-            var label = voice.IsOneCore
-                ? $"{voice.Name} [OneCore]"
-                : voice.Name;
-            if (string.Equals(voice.Id, audio.NativeVoiceId, StringComparison.OrdinalIgnoreCase))
-            {
-                selectedVoice = voiceIds.Count;
-            }
-            voiceIds.Add(voice.Id);
-            voiceLabels.Add(label);
-        }
-
-        if (!string.IsNullOrWhiteSpace(audio.NativeVoiceId) && selectedVoice == 0)
-        {
-            selectedVoice = voiceIds.Count;
-            voiceIds.Add(audio.NativeVoiceId);
-            voiceLabels.Add(text.Format($"已保存语音（{audio.NativeVoiceId}）", $"Saved voice ({audio.NativeVoiceId})"));
-        }
-
         DactUi.BeginField(text.Get("离线语音角色", "Offline voice"));
-        if (DactUi.Select("audio-native-voice", voiceLabels.ToArray(), ref selectedVoice))
-        {
-            audio.NativeVoiceId = voiceIds[selectedVoice];
-            changed = true;
-        }
+        changed |= DrawWindowsVoiceSelect("audio-native-voice", audio, online: false);
         DactUi.EndField();
-
-        DactUi.BeginField(text.Get("离线语速", "Offline speech rate"));
-        var rate = audio.NativeTtsRate;
-        var rateText = rate > 0 ? $"+{rate}" : rate.ToString();
-        if (DactUi.SliderInt("audio-native-rate", ref rate, -10, 10, rateText))
+        if (!WindowsVoiceRenderer.NeedsNetwork(audio.NativeVoiceId))
         {
-            audio.NativeTtsRate = rate;
-            changed = true;
+            changed |= DrawNativeRate(audio, text.Get("离线语速", "Offline speech rate"));
         }
-        DactUi.EndField();
 
         DactUi.EndCard();
+        return changed;
+    }
+
+    // Windows lists the online voices of third-party voice packs among its own, and DACT used to show
+    // them under "offline". They get their own card, which most players, having no such pack, never see.
+    private bool DrawOnlineWindowsSpeechCard(AudioSettings audio)
+    {
+        var selected = WindowsVoiceRenderer.NeedsNetwork(audio.NativeVoiceId);
+        if (!selected && !cachedNativeVoices.Any(static voice => WindowsVoiceRenderer.NeedsNetwork(voice.Id)))
+        {
+            return false;
+        }
+
+        DactUi.BeginCard("audio-online-speech", text.Get("联网 Windows 语音", "Online Windows speech"));
+        DactUi.Hint(text.Get(
+            "由电脑上装的第三方语音包提供，要联网才能播报，断网时不会出声。",
+            "Provided by a third-party voice pack on this PC. Needs the internet and stays silent without it."));
+        DactUi.BeginField(text.Get("联网语音角色", "Online voice"));
+        var changed = DrawWindowsVoiceSelect("audio-online-voice", audio, online: true);
+        DactUi.EndField();
+        if (selected)
+        {
+            changed |= DrawNativeRate(audio, text.Get("联网语速", "Online speech rate"));
+        }
+        DactUi.EndCard();
+        return changed;
+    }
+
+    private bool DrawWindowsVoiceSelect(string id, AudioSettings audio, bool online)
+    {
+        var (ids, labels, selected) = ListWindowsVoices(cachedNativeVoices, audio.NativeVoiceId, online, text);
+        if (!DactUi.Select(id, labels, ref selected)) return false;
+        audio.NativeVoiceId = ids[selected];
+        return true;
+    }
+
+    /// <summary>
+    /// The choices of one of the two voice lists. Both set the same voice, so the list the saved voice
+    /// is not in starts with an entry that says so, and picking that entry keeps the saved voice.
+    /// </summary>
+    internal static (string[] Ids, string[] Labels, int Selected) ListWindowsVoices(
+        IReadOnlyList<NativeSpeechVoiceInfo> voices, string savedId, bool online, UiText text)
+    {
+        var savedHere = WindowsVoiceRenderer.NeedsNetwork(savedId) == online;
+        var ids = new List<string>();
+        var labels = new List<string>();
+        if (online)
+        {
+            ids.Add(savedHere ? string.Empty : savedId);
+            labels.Add(text.Get("不使用（用离线语音）", "None (use the offline voice)"));
+        }
+        else
+        {
+            if (!savedHere)
+            {
+                ids.Add(savedId);
+                labels.Add(text.Get("未使用（正在用联网语音）", "Not in use (an online voice is selected)"));
+            }
+            ids.Add(string.Empty);
+            labels.Add(text.Get("系统默认语音", "System default voice"));
+        }
+
+        var selected = 0;
+        foreach (var voice in voices.Where(voice => WindowsVoiceRenderer.NeedsNetwork(voice.Id) == online))
+        {
+            if (savedHere && string.Equals(voice.Id, savedId, StringComparison.OrdinalIgnoreCase)) selected = ids.Count;
+            ids.Add(voice.Id);
+            labels.Add(voice.IsOneCore ? $"{voice.Name} [OneCore]" : voice.Name);
+        }
+
+        // Its voice pack may be gone, or the list still loading; the choice itself must stay visible.
+        if (savedHere && selected == 0 && !string.IsNullOrWhiteSpace(savedId))
+        {
+            selected = ids.Count;
+            ids.Add(savedId);
+            labels.Add(text.Format($"已保存语音（{savedId}）", $"Saved voice ({savedId})"));
+        }
+        return (ids.ToArray(), labels.ToArray(), selected);
+    }
+
+    private static bool DrawNativeRate(AudioSettings audio, string label)
+    {
+        DactUi.BeginField(label);
+        var rate = audio.NativeTtsRate;
+        var rateText = rate > 0 ? $"+{rate}" : rate.ToString();
+        var changed = DactUi.SliderInt("audio-native-rate", ref rate, -10, 10, rateText);
+        if (changed) audio.NativeTtsRate = rate;
+        DactUi.EndField();
         return changed;
     }
 

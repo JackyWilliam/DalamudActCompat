@@ -286,7 +286,8 @@ internal static class BrandedWindowChrome
         return closeRequested;
     }
 
-    // The skin's title strip behind a 1.0 header that runs to the window edges (主窗口、战斗明细).
+    // The skin's title strip behind a 1.0 header that runs to the window edges (主窗口). The other
+    // windows follow 运行状态: a plain header on the window itself.
     internal static void DrawHeaderBackdrop(ImDrawListPtr draw, Vector2 windowMin, float width, float height, float s)
     {
         var ultimate = DactTheme.Palette.Ultimate;

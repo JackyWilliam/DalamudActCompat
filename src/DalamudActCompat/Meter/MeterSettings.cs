@@ -35,6 +35,8 @@ public enum PlayerIdentityMode
     Original,
     Job,
     Anonymous,
+    // Saved as a number, so new modes go last; the settings list has its own order.
+    OriginalWithoutWorld,
 }
 
 public enum JobDisplayStyle

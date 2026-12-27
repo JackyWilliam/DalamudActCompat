@@ -35,6 +35,7 @@ public sealed class NativeAudioManager : IDisposable
     private readonly PluginLogger? logger;
     private readonly NativeEdgeTtsSynthesizer? edgeNeuralSynthesizer;
     private readonly NativeWindowsSpeechSynthesizer? nativeSynthesizer;
+    private readonly WindowsVoiceRenderer? windowsVoices;
     private readonly WasapiAudioPlayer? wasapiPlayer;
     private readonly Func<string, AudioSettings, bool>? customEdgeNeuralInvoker;
     private readonly Func<string, AudioSettings, bool>? customNativeTtsInvoker;
@@ -112,6 +113,12 @@ public sealed class NativeAudioManager : IDisposable
                 : edgeNeuralCacheDirectory;
             edgeNeuralSynthesizer = new NativeEdgeTtsSynthesizer(cacheDir);
             nativeSynthesizer = new NativeWindowsSpeechSynthesizer();
+            windowsVoices = new WindowsVoiceRenderer(
+                (text, settings, token) => nativeSynthesizer.SynthesizeAsync(
+                    text, settings.NativeVoiceId, settings.NativeTtsRate, settings.IncludeOneCoreVoices, token),
+                (text, voice, speed, settings, token) => edgeNeuralSynthesizer.SynthesizeMp3Async(
+                    text, voice, speed, pitch: 100, settings.BuiltInEdgeProxy, token),
+                message => logger?.Information(message));
             wasapiPlayer = new WasapiAudioPlayer(RecordError);
         }
 
@@ -801,35 +808,19 @@ public sealed class NativeAudioManager : IDisposable
                 return;
             }
 
-            var mp3Task = wasapiPlayer.PlayMp3BytesAsync(
-                mp3,
-                item.Settings.OutputDeviceId,
-                gain,
-                out var fellBackMp3,
-                cancellationToken);
-            lock (telemetryLock)
-            {
-                usingFallbackDevice = fellBackMp3;
-            }
-
-            await mp3Task.ConfigureAwait(false);
+            await PlayMp3Async(mp3, item.Settings, gain, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        if (nativeSynthesizer is null)
+        if (windowsVoices is null)
         {
             return;
         }
 
-        PcmAudioBuffer? pcm;
+        RenderedSpeech speech;
         try
         {
-            pcm = await nativeSynthesizer.SynthesizeAsync(
-                item.Text,
-                item.Settings.NativeVoiceId,
-                item.Settings.NativeTtsRate,
-                item.Settings.IncludeOneCoreVoices,
-                cancellationToken).ConfigureAwait(false);
+            speech = await windowsVoices.RenderAsync(item.Text, item.Settings, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -853,13 +844,26 @@ public sealed class NativeAudioManager : IDisposable
             return;
         }
 
-        if (pcm is null || cancellationToken.IsCancellationRequested)
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (speech.Mp3 is { Length: > 0 } spokenByDact)
+        {
+            // The status card shows who really spoke.
+            RecordActivity("DACT Edge Neural (v2)", item.Source, clearError: false);
+            await PlayMp3Async(spokenByDact, item.Settings, gain, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (speech.Pcm is null)
         {
             return;
         }
 
         var pcmTask = wasapiPlayer.PlayPcmAsync(
-            pcm,
+            speech.Pcm,
             item.Settings.OutputDeviceId,
             gain,
             out var fellBackPcm,
@@ -871,6 +875,22 @@ public sealed class NativeAudioManager : IDisposable
         }
 
         await pcmTask.ConfigureAwait(false);
+    }
+
+    private async Task PlayMp3Async(byte[] mp3, AudioSettings settings, float gain, CancellationToken cancellationToken)
+    {
+        var playback = wasapiPlayer!.PlayMp3BytesAsync(
+            mp3,
+            settings.OutputDeviceId,
+            gain,
+            out var fellBack,
+            cancellationToken);
+        lock (telemetryLock)
+        {
+            usingFallbackDevice = fellBack;
+        }
+
+        await playback.ConfigureAwait(false);
     }
 
     private bool IsEdgeTtsInBackoff()

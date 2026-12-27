@@ -19,7 +19,7 @@ The project is currently released and validated primarily on **Windows with XIVL
 | 1.0 Control Center | Global search in the header (Ctrl+Shift+K), cloud status, feedback, and help; a sidebar for Home, Combat Meter, Encounter history, Overlays, Extensions, Friends, AI assistant, Account & cloud, and Settings |
 | Skins | Deep Ocean (default), Eorzea (sponsor tier 3), ultimate nameplate skins unlocked by clearing each ultimate, and hidden palettes to discover in the client; each has its own controls and popups, and can be previewed before applying |
 | In-game combat meter | View 4/8/24-player DPS, rDPS, HPS, total damage, highest-hit actions, hit rates, deaths, and a local FFLogs percentile estimate |
-| Meter styles | Choose one of Classic, Horizontal, or Role Split; customize ordered slots in Page preview while Horizontal remains background-free |
+| Meter styles | Choose one of Classic, Horizontal, or Role Split; customize ordered slots in Page preview; Horizontal shows one card per player, with its own color and opacity |
 | Encounter history | Store runs and individual pulls, then inspect party data and raw logs; Progression records how far each attempt got and the most common wipes |
 | Cactbot / HTML overlays | Install Cactbot resources and create, resize, lock, or click through in-game overlays |
 | Common ACT extensions | Use Triggernometry, PostNamazu, ACT.FoxTTS, SilverDasher, and Cafe.Matcha |
@@ -53,7 +53,7 @@ Dalamud installs an approximately 31 MiB core package, then the plugin fetches o
 
 Registering a DACT account requires a one-time activation key, which you can claim yourself: join the [Discord server](https://discord.gg/mZHFwXe7Gk), message the DACT bot (listed under Bot on the right) and run `/dact-code` (or run `/dact` and press 获取激活码, Get activation key). Your Discord account must be at least 30 days old. Each Discord can register one account with a claimed key, and that account can only be linked to the Discord that claimed it, so a claimed key is useless to anyone else.
 
-If you do not meet that, join QQ group **1098561701** and ask the owner, or ask a friend who already has an account for an invitation.
+If you do not meet that, join QQ group **1098561701** and ask an administrator, or ask a friend who already has an account for an invitation.
 
 When you link Discord for the first time, the linking window asks you to type the passphrase `DACT is free, resellers go to hell` (the Chinese 「本插件完全免费，小店死个妈」 works too); punctuation and spacing do not matter.
 

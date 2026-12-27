@@ -9,10 +9,12 @@ using DalamudActCompat.UI.Kit;
 
 namespace DalamudActCompat.Meter;
 
-public sealed class HorizontalMeterWindow : Window
+public sealed partial class HorizontalMeterWindow : Window
 {
-    private static readonly Vector4 Gold = new(0.90f, 0.81f, 0.55f, 1);
-    private static readonly Vector4 IceBlue = new(0.42f, 0.78f, 0.96f, 1);
+    // The classic meter's colours, so switching the template does not change what a colour means.
+    private static readonly Vector4 Gold = MeterWindow.Gold;
+    private static readonly Vector4 Frame = MeterWindow.Frame;
+    private static readonly Vector4 IceBlue = MeterWindow.IceBlue;
     private static readonly Vector4 DefaultMuted = new(0.68f, 0.72f, 0.77f, 1);
     private static Vector4 Muted => MeterBackground.Muted(DefaultMuted);
     private readonly MeterService meterService;
@@ -28,9 +30,16 @@ public sealed class HorizontalMeterWindow : Window
     private string? contextMenuCombatantId;
     private string? quickFeedbackText;
     private long quickFeedbackExpiresAt;
-    private float scrollOffset;
     private bool locateOnNextDraw;
     private long locatePreviewExpiresAt;
+    private bool pointerInside;
+    private CombatantRow? cardUnderPointer;
+    // Measured by the last frame; the window is exactly this tall. Until then, one plain bar.
+    private float contentHeight = 40;
+    private float lastWidth;
+    private float previewCardsHeight = 100;
+    private float previewBarHeight = 30;
+    private bool resizing;
 
     public HorizontalMeterWindow(
         MeterService meterService,
@@ -55,13 +64,6 @@ public sealed class HorizontalMeterWindow : Window
         this.onOpenHistoryPage = onOpenHistoryPage;
         ShowCloseButton = false;
         RespectCloseHotkey = false;
-        Size = new Vector2(1280, 360);
-        SizeCondition = ImGuiCond.FirstUseEver;
-        SizeConstraints = new WindowSizeConstraints
-        {
-            MinimumSize = new Vector2(360, 90),
-            MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
-        };
     }
 
     private MeterWindowProfile Profile => configuration.Meter.HorizontalWindow;
@@ -102,6 +104,15 @@ public sealed class HorizontalMeterWindow : Window
         locatePreviewExpiresAt = Environment.TickCount64 + 3_000;
     }
 
+    /// <summary>
+    /// This meter is see-through by default, so nothing shows how far it reaches although it takes
+    /// the mouse over all of it. Its extent is visible whenever that matters: while it can be moved,
+    /// while the pointer is on a locked one, while its layout is edited and right after locating it.
+    /// A locked meter the mouse passes through stays a clean overlay.
+    /// </summary>
+    private bool ShowsExtent
+        => !Profile.IsLocked || Profile.IsEditing || pointerInside || Environment.TickCount64 < locatePreviewExpiresAt;
+
     public override void PreDraw()
     {
         var canDrag = !Profile.IsLocked && !locateOnNextDraw;
@@ -116,27 +127,25 @@ public sealed class HorizontalMeterWindow : Window
         }
         else
         {
-            ImGui.SetNextWindowPos(viewport.Pos, ImGuiCond.FirstUseEver);
-            ImGui.SetNextWindowSize(
-                new Vector2(viewport.Size.X, Math.Max(120, viewport.Size.Y / 3)),
-                ImGuiCond.FirstUseEver);
+            // Top centre, where ACT's horizontal overlays usually sit.
+            ImGui.SetNextWindowPos(
+                viewport.Pos + new Vector2(viewport.Size.X * 0.5f, 8), ImGuiCond.FirstUseEver, new Vector2(0.5f, 0));
+            ImGui.SetNextWindowSize(new Vector2(Math.Min(1200, viewport.Size.X * 0.7f), contentHeight), ImGuiCond.FirstUseEver);
         }
+        // The player sets the width, the content the height: a taller window would be an invisible
+        // area that still takes the mouse. Heights saved by older versions shrink to fit here too.
+        ImGui.SetNextWindowSizeConstraints(new Vector2(MinimumWidth, contentHeight), new Vector2(float.MaxValue, contentHeight));
 
         headerDrag.PrepareNextWindow(canDrag);
         Flags = ImGuiWindowFlags.NoTitleBar |
                 ImGuiWindowFlags.NoCollapse |
                 ImGuiWindowFlags.NoScrollbar |
                 ImGuiWindowFlags.NoScrollWithMouse;
-        if (!Profile.IsEditing)
-        {
-            // Runtime layout has no resize grip; resizing is an explicit editor action.
-            Flags |= ImGuiWindowFlags.NoResize;
-        }
         if (Profile.IsLocked)
         {
             Flags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize;
         }
-        if (Profile.IsLocked && Profile.ClickThroughWhenLocked)
+        if (PassesMouseThrough)
         {
             Flags |= ImGuiWindowFlags.NoInputs;
         }
@@ -144,227 +153,76 @@ public sealed class HorizontalMeterWindow : Window
         // Paint once at the window level; transparent children avoid stacking
         // opacity when the user chooses a translucent background.
         ImGui.SetNextWindowBgAlpha(MeterWindow.NormalizeBackgroundOpacity(Profile.BackgroundOpacity));
-        MeterBackground.PushText(Profile);
+        MeterBackground.PushText(Profile, cards: true);
         ImGui.PushStyleColor(ImGuiCol.WindowBg, MeterBackground.Color(Profile));
         ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
-        ImGui.PushStyleColor(ImGuiCol.Border, Vector4.Zero);
+        // Not scaled by the background opacity: a transparent panel is the one that needs its edge.
+        var showsExtent = ShowsExtent;
+        ImGui.PushStyleColor(ImGuiCol.Border, showsExtent ? Frame : Vector4.Zero);
         ImGui.PushStyleColor(ImGuiCol.ScrollbarBg, Vector4.Zero);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(5, 4));
+        ImGui.PushStyleColor(ImGuiCol.ResizeGrip, Frame);
+        ImGui.PushStyleColor(ImGuiCol.ResizeGripHovered, Gold);
+        ImGui.PushStyleColor(ImGuiCol.ResizeGripActive, Gold);
+        ImGui.PushStyleColor(ImGuiCol.SeparatorActive, Gold);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, showsExtent ? 1 : 0);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 7);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Padding);
     }
 
     public override void PostDraw()
     {
         ImGui.PopStyleVar(3);
-        ImGui.PopStyleColor(4);
+        ImGui.PopStyleColor(8);
         MeterBackground.PopText();
     }
 
     public override void Draw()
     {
-        using var fontScale = new MeterFontScaleScope(Profile.FontScale);
+        // Used by the next frame, whose border is drawn before its content. A window that passes the
+        // mouse through is never hovered. A drag keeps the frame even when the pointer runs ahead.
+        pointerInside = ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
+        TrackResize();
         var encounter = meterService.DisplayEncounter;
-        if (encounter is null)
+        IReadOnlyList<CombatantRow> ranked = [];
+        IReadOnlyList<CombatantRow> rows = [];
+        if (encounter is not null)
         {
-            DrawHeader(null, []);
-            MeterBackground.DrawText(Muted, text.Get("等待战斗数据…", "Waiting for encounter data…"));
-            return;
+            ranked = MeterSlotPresentation.SortAndRank(
+                meterService.GetRows(encounter),
+                Profile.SortMode,
+                Profile.DpsSortMetric);
+            rows = configuration.Meter.FollowsParserScope
+                ? ranked
+                : MeterSlotPresentation.SelectParty(ranked, ResolvePartyGroup(encounter, ranked));
         }
 
-        var allRows = MeterSlotPresentation.SortAndRank(
-            meterService.GetRows(encounter),
-            Profile.SortMode,
-            Profile.DpsSortMetric);
-        var partyGroup = configuration.Meter.FollowsParserScope ? 0 : ResolvePartyGroup(encounter, allRows);
-        DrawHeader(encounter, allRows);
-        var rows = configuration.Meter.FollowsParserScope ? allRows : MeterSlotPresentation.SelectParty(allRows, partyGroup);
-        if (rows.Count == 0)
+        var origin = ImGui.GetCursorScreenPos();
+        var width = Math.Max(1, ImGui.GetContentRegionAvail().X);
+        var height = DrawMeter(encounter, ranked, rows, width);
+        contentHeight = MathF.Ceiling(height + (2 * Padding.Y));
+
+        // Submitted after the buttons, which therefore keep their clicks: everything else in the
+        // window moves it. ACT's overlays work the same way, and there is no handle to look for.
+        ImGui.SetCursorScreenPos(origin);
+        ImGui.InvisibleButton("horizontal-meter-drag", new Vector2(width, Math.Max(1, height)));
+        headerDrag.HandleItem(enabled: !Profile.IsLocked);
+        if (!Profile.IsLocked && (ImGui.IsItemHovered() || ImGui.IsItemActive()))
         {
-            MeterBackground.DrawText(Muted, text.Get("等待玩家数据…", "Waiting for player data…"));
-            return;
+            ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeAll);
         }
-
-        DrawSlidingPlayers(encounter, rows);
-        MeterSlotPresentation.DrawTeamSummary(
-            "horizontal",
-            encounter,
-            Profile.Slots,
-            text,
-            Muted,
-            Gold,
-            maximumCellWidth: ResolveSummaryCellWidth(Profile.ItemWidth, Profile.FontScale),
-            cellSpacing: ItemSpacing);
-    }
-
-    internal const float ItemSpacing = 18;
-
-    // Narrower than this a module cannot hold a job icon with a short name above one value.
-    internal const float MinimumFittedItemWidth = 96;
-
-    /// <summary>
-    /// The width each player gets. With fitting on, the modules share the window evenly once it
-    /// is too narrow for all of them, down to a readable minimum; past that they scroll as
-    /// before. They never grow beyond the configured width, so a wide window with two players
-    /// does not stretch them across the screen.
-    /// </summary>
-    internal static float ResolveItemWidth(
-        float bodyWidth,
-        int playerCount,
-        float configuredWidth,
-        bool fitToWindow,
-        float fontScale)
-    {
-        if (!fitToWindow || playerCount <= 0)
+        // Asking the item, not the mouse position: a meter that passes the mouse through used to open
+        // its tooltip and menu over the game all the same.
+        if (ImGui.IsItemHovered() && !ImGui.IsItemActive() && cardUnderPointer is { } card)
         {
-            return configuredWidth;
-        }
-
-        var share = MathF.Floor((bodyWidth - ((playerCount - 1) * ItemSpacing)) / playerCount);
-        var minimum = Math.Min(configuredWidth, MinimumFittedItemWidth * Math.Clamp(fontScale, 0.75f, 1.8f));
-        return Math.Clamp(share, minimum, configuredWidth);
-    }
-
-    /// <summary>
-    /// Team totals used to split the whole window, which on a wide meter put a label at the far
-    /// left and its number a screen away. Each total now takes one player module, widened if the
-    /// module is too small for the label beside the number.
-    /// </summary>
-    internal static float ResolveSummaryCellWidth(float configuredWidth, float fontScale)
-        => Math.Max(configuredWidth, 200 * Math.Clamp(fontScale, 0.75f, 1.8f));
-
-    private void DrawHeader(
-        Encounter? encounter,
-        IReadOnlyList<CombatantRow> rows,
-        bool embeddedPreview = false)
-    {
-        var start = ImGui.GetCursorScreenPos();
-        var lineHeight = Math.Max(20, ImGui.GetTextLineHeight() + 4);
-        var dpsWidth = DrawModeButton(
-            text.Get("DPS 榜", "DPS"),
-            MeterSortMode.Dps,
-            start,
-            lineHeight,
-            persistChanges: !embeddedPreview);
-        var hpsStart = start + new Vector2(dpsWidth + 10, 0);
-        var hpsWidth = DrawModeButton(
-            text.Get("HPS 榜", "HPS"),
-            MeterSortMode.Hps,
-            hpsStart,
-            lineHeight,
-            persistChanges: !embeddedPreview);
-        var controlsEnd = hpsStart.X + hpsWidth + 14;
-        if (!embeddedPreview)
-        {
-            var historyLabel = meterService.IsViewingReplay
-                ? text.Get("回放", "Replay")
-                : meterService.IsViewingHistory
-                    ? text.Get("历史", "Hist")
-                    : text.Get("场次", "History");
-            var historyAccent = meterService.IsViewingHistory || meterService.IsViewingReplay ? Gold : IceBlue;
-            controlsEnd = DrawQuickHeaderLink(
-                historyLabel,
-                "horizontal-history-btn",
-                controlsEnd,
-                start.Y,
-                lineHeight,
-                historyAccent,
-                text.Get("快捷切换实时战斗或历史场次", "Quickly switch between live combat and historical fights"),
-                () => ImGui.OpenPopup("horizontal-history-popup")) + 10;
-
-            if (encounter is not null)
+            if (ImGui.IsMouseClicked(ImGuiMouseButton.Right) && onInspectCombatant is not null)
             {
-                controlsEnd = DrawQuickHeaderLink(
-                    text.Get("导出", "Export"),
-                    "horizontal-export-btn",
-                    controlsEnd,
-                    start.Y,
-                    lineHeight,
-                    Gold,
-                    text.Get("导出战绩到剪贴板或游戏聊天", "Export summary to clipboard or game chat"),
-                    () => ImGui.OpenPopup("horizontal-export-popup")) + 12;
+                contextMenuCombatantId = card.Id;
+                ImGui.OpenPopup("horizontal-row-ctx");
             }
-        }
-        if (!configuration.Meter.FollowsParserScope && encounter is not null && MeterSlotPresentation.IsAlliance(encounter, rows))
-        {
-            controlsEnd = DrawPartyButtons(
-                rows,
-                controlsEnd,
-                start.Y,
-                lineHeight,
-                persistChanges: !embeddedPreview) + 12;
-        }
-        var dragStart = new Vector2(controlsEnd, start.Y);
-        var dragWidth = Math.Max(1, ImGui.GetContentRegionAvail().X - (dragStart.X - start.X));
-        ImGui.SetCursorScreenPos(dragStart);
-        ImGui.InvisibleButton("horizontal-meter-drag", new Vector2(dragWidth, lineHeight));
-        if (!embeddedPreview)
-        {
-            headerDrag.HandleItem(enabled: !Profile.IsLocked);
+            DescribeCard(encounter!, card);
         }
 
-        var dragCaption = !string.IsNullOrEmpty(quickFeedbackText) && Environment.TickCount64 < quickFeedbackExpiresAt
-            ? quickFeedbackText
-            : Profile.IsLocked
-                ? text.Get("已锁定", "Locked")
-                : text.Get("拖动窗口", "Drag window");
-        MeterBackground.AddText(ImGui.GetWindowDrawList(),
-            dragStart,
-            ImGui.GetColorU32(new Vector4(Muted.X, Muted.Y, Muted.Z, 0.62f)),
-            dragCaption);
-        if (!embeddedPreview)
-        {
-            MeterQuickActions.DrawHistoryPopup(
-                "horizontal-history-popup",
-                meterService,
-                configuration.Meter,
-                text,
-                localizeZoneName,
-                saveConfiguration,
-                onOpenHistoryPage);
-            MeterQuickActions.DrawExportPopup(
-                "horizontal-export-popup",
-                encounter,
-                configuration.Meter,
-                text,
-                localizeZoneName,
-                onSendToChat,
-                message =>
-                {
-                    quickFeedbackText = message;
-                    quickFeedbackExpiresAt = Environment.TickCount64 + 2_400;
-                });
-        }
-        ImGui.SetCursorScreenPos(start + new Vector2(0, lineHeight + 3));
-    }
-
-    private static float DrawQuickHeaderLink(
-        string label,
-        string id,
-        float startX,
-        float startY,
-        float height,
-        Vector4 accent,
-        string tooltip,
-        Action onClick)
-    {
-        var width = ImGui.CalcTextSize(label).X + 4;
-        ImGui.SetCursorScreenPos(new Vector2(startX, startY));
-        ImGui.InvisibleButton(id, new Vector2(width, height));
-        var hovered = ImGui.IsItemHovered();
-        MeterBackground.AddText(ImGui.GetWindowDrawList(),
-            new Vector2(startX + 2, startY + 1),
-            ImGui.GetColorU32(hovered ? MeterBackground.CurrentText : accent),
-            label);
-        if (hovered)
-        {
-            DactUi.Tooltip(tooltip);
-        }
-        if (ImGui.IsItemClicked())
-        {
-            onClick();
-        }
-        return startX + width;
+        DrawPopups(encounter);
     }
 
     internal void DrawEditorPreview(
@@ -372,68 +230,225 @@ public sealed class HorizontalMeterWindow : Window
         IReadOnlyList<CombatantRow> rows,
         MeterPreviewInteraction previewInteraction)
     {
-        using var fontScale = new MeterFontScaleScope(Profile.FontScale);
-        var ranked = MeterSlotPresentation.SortAndRank(
-            rows,
-            Profile.SortMode,
-            Profile.DpsSortMetric);
-        var partyGroup = configuration.Meter.FollowsParserScope ? 0 : ResolvePartyGroup(encounter, ranked, persistChanges: false);
-        DrawHeader(encounter, ranked, embeddedPreview: true);
-        DrawSlidingPlayers(
-            encounter,
-            configuration.Meter.FollowsParserScope ? ranked : MeterSlotPresentation.SelectParty(ranked, partyGroup),
-            previewInteraction);
-        MeterSlotPresentation.DrawTeamSummary(
-            "horizontal-editor-preview",
-            encounter,
-            Profile.Slots,
-            text,
-            Muted,
-            Gold,
-            previewInteraction,
-            ResolveSummaryCellWidth(Profile.ItemWidth, Profile.FontScale),
-            ItemSpacing);
+        var ranked = MeterSlotPresentation.SortAndRank(rows, Profile.SortMode, Profile.DpsSortMetric);
+        var shown = configuration.Meter.FollowsParserScope
+            ? ranked
+            : MeterSlotPresentation.SelectParty(ranked, ResolvePartyGroup(encounter, ranked, persistChanges: false));
+        // The pane is much smaller than a meter, down to one card across. The cards scroll in it, and
+        // the bar below them stays in view: its totals are slots to select like any other.
+        cardUnderPointer = null;
+        var room = ImGui.GetContentRegionAvail();
+        var cardsRoom = Math.Max(ImGui.GetFontSize() * 2, room.Y - previewBarHeight - ImGui.GetStyle().ItemSpacing.Y);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
+        if (ImGui.BeginChild("horizontal-preview-cards", new Vector2(room.X, Math.Min(cardsRoom, previewCardsHeight))))
+        {
+            using var fontScale = new MeterFontScaleScope(Profile.FontScale);
+            var origin = ImGui.GetCursorScreenPos();
+            var width = Math.Max(1, ImGui.GetContentRegionAvail().X);
+            previewCardsHeight = shown.Count == 0 ? 1 : MathF.Ceiling(DrawCards(encounter, shown, origin, width, false, previewInteraction));
+            ImGui.SetCursorScreenPos(origin);
+            ImGui.Dummy(new Vector2(width, previewCardsHeight));
+        }
+        ImGui.EndChild();
+        ImGui.PopStyleColor();
+        using (new MeterFontScaleScope(Profile.FontScale))
+        {
+            var origin = ImGui.GetCursorScreenPos();
+            previewBarHeight = MathF.Ceiling(DrawInfoBar(encounter, ranked, shown.Count > 0, origin, room.X, previewInteraction));
+            ImGui.SetCursorScreenPos(origin);
+            ImGui.Dummy(new Vector2(room.X, previewBarHeight));
+        }
+        if (cardUnderPointer is { } card && ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows))
+        {
+            DescribeCard(encounter, card);
+        }
     }
 
-    private float DrawPartyButtons(
-        IReadOnlyList<CombatantRow> rows,
-        float startX,
-        float startY,
-        float height,
-        bool persistChanges = true)
+    internal static readonly Vector2 Padding = new(6, 5);
+
+    // Two readable cards side by side at the default text scale.
+    internal const float MinimumWidth = 280;
+
+    private bool PassesMouseThrough => Profile.IsLocked && Profile.ClickThroughWhenLocked;
+
+    private void DescribeCard(Encounter encounter, CombatantRow row)
     {
-        var x = startX;
-        for (var group = 1; group <= 3; group++)
+        var name = MeterSlotPresentation.DisplayName(row, encounter, configuration.Meter, text);
+        DactUi.Tooltip(row.HighestDamage <= 0
+            ? name
+            : name + "\n" + text.Format(
+                $"最高单次：{row.HighestDamageAction} {row.HighestDamage:N0}",
+                $"Highest hit: {row.HighestDamageAction} {row.HighestDamage:N0}"));
+    }
+
+    // While an edge is dragged the numbers follow the pointer, where the player is looking.
+    private void TrackResize()
+    {
+        var width = ImGui.GetWindowWidth();
+        if (!ImGui.IsMouseDown(ImGuiMouseButton.Left)) resizing = false;
+        else if (lastWidth > 0 && Math.Abs(width - lastWidth) > 0.5f && !Profile.IsLocked) resizing = true;
+        lastWidth = width;
+        if (resizing) DactUi.Tooltip(DescribeSize());
+    }
+
+    private string DescribeSize() => $"{ImGui.GetWindowWidth():0} × {contentHeight:0}";
+
+    /// <summary>
+    /// The size and how to change it, beside the info bar where that leaves room and on a line of its
+    /// own otherwise. Returns the new bottom of the content.
+    /// </summary>
+    private float DrawExtent(ImDrawListPtr draw, Vector2 origin, float width, float textY, float side, float bottom)
+    {
+        var feedback = !string.IsNullOrEmpty(quickFeedbackText) && Environment.TickCount64 < quickFeedbackExpiresAt
+            ? quickFeedbackText
+            : null;
+        if (!ShowsExtent && feedback is null) return bottom;
+
+        var size = DescribeSize();
+        var hint = feedback ?? (Profile.IsLocked
+            ? text.Get("已锁定", "Locked")
+            : text.Get("按住拖动，拉左右边缩放", "Drag to move, side edges to resize"));
+        var hintWidth = ImGui.CalcTextSize(hint).X;
+        // The resize grip sits in the corner where the hint would end.
+        var grip = Profile.IsLocked ? 0 : ImGui.GetFontSize() * 1.2f;
+        var room = side - ImGui.GetFontSize() - grip;
+        if (ImGui.CalcTextSize(size).X <= room && hintWidth <= room)
         {
-            var label = ((char)('A' + group - 1)).ToString();
-            var width = ImGui.CalcTextSize(label).X + 14;
-            ImGui.SetCursorScreenPos(new Vector2(x, startY));
-            ImGui.InvisibleButton($"horizontal-party-{group}", new Vector2(width, height));
-            var selected = configuration.Meter.HorizontalPartyGroup == group;
-            var hovered = ImGui.IsItemHovered();
-            var drawList = ImGui.GetWindowDrawList();
-            drawList.AddRect(
-                new Vector2(x, startY),
-                new Vector2(x + width, startY + height),
-                ImGui.GetColorU32(selected ? Gold : hovered ? IceBlue : Muted),
-                4);
-            var textSize = ImGui.CalcTextSize(label);
-            MeterBackground.AddText(drawList,
-                new Vector2(x + ((width - textSize.X) * 0.5f), startY + 1),
-                ImGui.GetColorU32(selected ? Gold : hovered ? IceBlue : Muted),
-                label);
-            if (ImGui.IsItemClicked() && rows.Any(row => row.PartyGroup == group))
-            {
-                configuration.Meter.HorizontalPartyGroup = group;
-                scrollOffset = 0;
-                if (persistChanges)
-                {
-                    saveConfiguration();
-                }
-            }
-            x += width + 5;
+            MeterBackground.AddShadowedText(draw, new(origin.X, textY), LabelColor, size);
+            MeterBackground.AddShadowedText(draw, new(origin.X + width - grip - hintWidth, textY), feedback is null ? LabelColor : Gold, hint);
+            return bottom;
         }
-        return x;
+        // Merely pointing at a locked meter must not change its height.
+        if (Profile.IsLocked && feedback is null) return bottom;
+
+        var line = MeterSlotPresentation.TrimToWidth(feedback ?? $"{size} · {hint}", width);
+        MeterBackground.AddShadowedText(draw,
+            new(origin.X + ((width - ImGui.CalcTextSize(line).X) / 2), bottom + 3), feedback is null ? LabelColor : Gold, line);
+        return bottom + 3 + ImGui.GetTextLineHeight();
+    }
+
+    private const float ControlGap = 4;
+
+    private sealed record Control(string Id, string Label, Vector4 Color, string? Tooltip, Action Click);
+
+    // The classic header's buttons, in its order and colours, so both meters work the same way.
+    private List<Control> ResolveControls(Encounter? encounter, IReadOnlyList<CombatantRow> rows, bool embeddedPreview)
+    {
+        var controls = new List<Control>();
+        var healing = MeterSortModeOptions.Normalize(Profile.SortMode) == MeterSortMode.Hps;
+        if (!embeddedPreview)
+        {
+            controls.Add(new(
+                "horizontal-history-btn",
+                meterService.IsViewingReplay
+                    ? text.Get("回放", "Replay")
+                    : meterService.IsViewingHistory ? text.Get("历史", "Hist") : text.Get("场次", "History"),
+                meterService.IsViewingHistory || meterService.IsViewingReplay ? Gold : IceBlue,
+                text.Get("快捷切换实时战斗或历史场次", "Quickly switch between live combat and historical fights"),
+                () => ImGui.OpenPopup("horizontal-history-popup")));
+            if (encounter is not null)
+            {
+                controls.Add(new(
+                    "horizontal-export-btn",
+                    text.Get("导出", "Export"),
+                    Gold,
+                    text.Get("导出战绩到剪贴板或游戏聊天", "Export summary to clipboard or game chat"),
+                    () => ImGui.OpenPopup("horizontal-export-popup")));
+            }
+        }
+        controls.Add(new(
+            "horizontal-mode-btn",
+            healing ? text.Get("HPS 榜", "HPS") : text.Get("DPS 榜", "DPS"),
+            healing ? MeterWindow.HealingGreen : IceBlue,
+            healing ? text.Get("切换到 DPS 榜", "Switch to DPS") : text.Get("切换到 HPS 榜", "Switch to HPS"),
+            () =>
+            {
+                var mode = healing ? MeterSortMode.Dps : MeterSortMode.Hps;
+                Profile.SortMode = mode;
+                configuration.Meter.SortMode = mode;
+                MeterSlotPresentation.ReplacePrimaryMetric(Profile, mode);
+                Persist();
+            }));
+        if (!configuration.Meter.FollowsParserScope && encounter is not null && MeterSlotPresentation.IsAlliance(encounter, rows))
+        {
+            for (var group = 1; group <= 3; group++)
+            {
+                var party = group;
+                controls.Add(new(
+                    $"horizontal-party-{party}",
+                    ((char)('A' + party - 1)).ToString(),
+                    configuration.Meter.HorizontalPartyGroup == party ? Gold : LabelColor,
+                    null,
+                    () =>
+                    {
+                        if (rows.All(row => row.PartyGroup != party)) return;
+                        configuration.Meter.HorizontalPartyGroup = party;
+                        Persist();
+                    }));
+            }
+        }
+        return controls;
+
+        // The editor saves its own changes, or drops them on Cancel.
+        void Persist()
+        {
+            if (!embeddedPreview) saveConfiguration();
+        }
+    }
+
+    private void DrawControl(ImDrawListPtr draw, Control control, Vector2 start, float height, float textY, float pad)
+    {
+        var width = ImGui.CalcTextSize(control.Label).X + pad;
+        ImGui.SetCursorScreenPos(start);
+        ImGui.InvisibleButton(control.Id, new Vector2(width, height));
+        var hovered = ImGui.IsItemHovered();
+        if (hovered && control.Tooltip is { } tooltip) DactUi.Tooltip(tooltip);
+        // The classic header's buttons, inset so that the frame around them stays visible.
+        var (min, max) = (start + new Vector2(0, 3), start + new Vector2(width, height - 3));
+        draw.AddRectFilled(min, max, ImGui.GetColorU32(MeterBackground.Card(Profile, hovered ? MeterWindow.NavyHover : MeterWindow.NavyButton)), 4);
+        draw.AddRect(min, max, ImGui.GetColorU32(control.Color with { W = hovered ? 1 : 0.7f }), 4);
+        MeterBackground.AddShadowedText(draw, start + new Vector2(pad / 2, textY), hovered ? MeterBackground.CurrentText : control.Color, control.Label);
+        if (ImGui.IsItemClicked()) control.Click();
+    }
+
+    private void DrawPopups(Encounter? encounter)
+    {
+        if (contextMenuCombatantId is { } targetId && ImGui.BeginPopup("horizontal-row-ctx"))
+        {
+            if (ImGui.MenuItem(text.Get("查看技能与承伤明细", "Inspect skills & damage taken")))
+            {
+                onInspectCombatant!(targetId, CombatDrilldownTab.OutgoingDamage);
+            }
+            if (ImGui.MenuItem(text.Get("查看治疗与过量明细", "Inspect healing & overheal")))
+            {
+                onInspectCombatant!(targetId, CombatDrilldownTab.OutgoingHealing);
+            }
+            if (ImGui.MenuItem(text.Get("查看死亡回放", "Inspect death recap")))
+            {
+                onInspectCombatant!(targetId, CombatDrilldownTab.DeathRecap);
+            }
+            ImGui.EndPopup();
+        }
+        MeterQuickActions.DrawHistoryPopup(
+            "horizontal-history-popup",
+            meterService,
+            configuration.Meter,
+            text,
+            localizeZoneName,
+            saveConfiguration,
+            onOpenHistoryPage);
+        MeterQuickActions.DrawExportPopup(
+            "horizontal-export-popup",
+            encounter,
+            configuration.Meter,
+            text,
+            localizeZoneName,
+            onSendToChat,
+            message =>
+            {
+                quickFeedbackText = message;
+                quickFeedbackExpiresAt = Environment.TickCount64 + 2_400;
+            });
     }
 
     private int ResolvePartyGroup(
@@ -469,286 +484,4 @@ public sealed class HorizontalMeterWindow : Window
         }
         return selected;
     }
-
-    private float DrawModeButton(
-        string label,
-        MeterSortMode mode,
-        Vector2 start,
-        float height,
-        bool persistChanges = true)
-    {
-        var width = ImGui.CalcTextSize(label).X + 4;
-        ImGui.SetCursorScreenPos(start);
-        ImGui.InvisibleButton($"horizontal-mode-{mode}", new Vector2(width, height));
-        var selected = MeterSortModeOptions.Normalize(Profile.SortMode) == mode;
-        var hovered = ImGui.IsItemHovered();
-        MeterBackground.AddText(ImGui.GetWindowDrawList(),
-            start + new Vector2(2, 1),
-            ImGui.GetColorU32(selected ? Gold : hovered ? IceBlue : Muted),
-            label);
-        if (ImGui.IsItemClicked())
-        {
-            Profile.SortMode = mode;
-            configuration.Meter.SortMode = mode;
-            MeterSlotPresentation.ReplacePrimaryMetric(Profile, mode);
-            if (persistChanges)
-            {
-                saveConfiguration();
-            }
-        }
-
-        return width;
-    }
-
-    private void DrawSlidingPlayers(
-        Encounter encounter,
-        IReadOnlyList<CombatantRow> rows,
-        MeterPreviewInteraction? previewInteraction = null)
-    {
-        var slots = Profile.Slots.Where(static slot => slot.Visible).ToArray();
-        var placements = BuildSlotPlacements(slots);
-        const float slotRowHeight = 26;
-        var slotRows = placements.Select(static placement => placement.Row)
-            .DefaultIfEmpty(0)
-            .Max() + 1;
-        var cardHeight = Math.Max(28, slotRows * slotRowHeight);
-        var available = ImGui.GetContentRegionAvail();
-        var summaryReserve = MeterSlotPresentation.HasTeamSummary(slots)
-            ? MeterSlotPresentation.TeamSummaryHeight + ImGui.GetStyle().ItemSpacing.Y
-            : 0;
-        var bodySize = new Vector2(
-            Math.Max(1, available.X),
-            Math.Max(cardHeight, available.Y - summaryReserve));
-        var bodyStart = ImGui.GetCursorScreenPos();
-        ImGui.InvisibleButton("horizontal-player-slider", bodySize);
-
-        const float spacing = ItemSpacing;
-        var itemWidth = ResolveItemWidth(
-            bodySize.X,
-            rows.Count,
-            Profile.ItemWidth,
-            Profile.FitItemsToWindow,
-            Profile.FontScale);
-        var contentWidth = (rows.Count * itemWidth) + (Math.Max(0, rows.Count - 1) * spacing);
-        var maximumOffset = Math.Max(0, contentWidth - bodySize.X);
-        if (ImGui.IsItemHovered() && !(Profile.IsLocked && Profile.ClickThroughWhenLocked))
-        {
-            scrollOffset -= ImGui.GetIO().MouseWheel * 64;
-        }
-        if (previewInteraction is null && ImGui.IsItemActive() &&
-            ImGui.IsMouseDragging(ImGuiMouseButton.Left))
-        {
-            // Content follows the pointer, matching a watch complication carousel.
-            scrollOffset -= ImGui.GetIO().MouseDelta.X;
-        }
-        scrollOffset = Math.Clamp(scrollOffset, 0, maximumOffset);
-
-        var drawList = ImGui.GetWindowDrawList();
-        var bodyEnd = bodyStart + bodySize;
-        var canOpenContext = onInspectCombatant is not null &&
-                             previewInteraction is null &&
-                             !(Profile.IsLocked && Profile.ClickThroughWhenLocked);
-        drawList.PushClipRect(bodyStart, bodyEnd, true);
-        for (var index = 0; index < rows.Count; index++)
-        {
-            var cardStart = bodyStart + new Vector2(
-                (index * (itemWidth + spacing)) - scrollOffset,
-                1);
-            if (cardStart.X + itemWidth < bodyStart.X || cardStart.X > bodyEnd.X)
-            {
-                continue;
-            }
-
-            if (canOpenContext &&
-                ImGui.IsMouseHoveringRect(cardStart, cardStart + new Vector2(itemWidth, cardHeight)) &&
-                ImGui.IsMouseClicked(ImGuiMouseButton.Right))
-            {
-                contextMenuCombatantId = rows[index].Id;
-                ImGui.OpenPopup("horizontal-row-ctx");
-            }
-
-            DrawPlayer(
-                encounter,
-                rows[index],
-                placements,
-                cardStart,
-                itemWidth,
-                cardHeight,
-                previewInteraction);
-        }
-        drawList.PopClipRect();
-
-        if (canOpenContext &&
-            contextMenuCombatantId is { } targetId &&
-            ImGui.BeginPopup("horizontal-row-ctx"))
-        {
-            if (ImGui.MenuItem(text.Get("查看技能与承伤明细", "Inspect skills & damage taken")))
-            {
-                onInspectCombatant!(targetId, CombatDrilldownTab.OutgoingDamage);
-            }
-            if (ImGui.MenuItem(text.Get("查看治疗与过量明细", "Inspect healing & overheal")))
-            {
-                onInspectCombatant!(targetId, CombatDrilldownTab.OutgoingHealing);
-            }
-            if (ImGui.MenuItem(text.Get("查看死亡回放", "Inspect death recap")))
-            {
-                onInspectCombatant!(targetId, CombatDrilldownTab.DeathRecap);
-            }
-            ImGui.EndPopup();
-        }
-    }
-
-    private void DrawPlayer(
-        Encounter encounter,
-        CombatantRow row,
-        IReadOnlyList<HorizontalSlotPlacement> placements,
-        Vector2 start,
-        float width,
-        float height,
-        MeterPreviewInteraction? previewInteraction)
-    {
-        var drawList = ImGui.GetWindowDrawList();
-        var displayName = MeterSlotPresentation.DisplayName(row, encounter, configuration.Meter, text);
-        // Older custom layouts may keep action and amount in separate slots.
-        // A single max-hit column includes both so its number-format setting is visible.
-        var includeHighestDamageAmount = !placements.Any(placement => placement.Slot.Metric == MeterSlotMetric.HighestDamage);
-        const float slotRowHeight = 26;
-        foreach (var placement in placements)
-        {
-            var cellWidth = width * 0.5f;
-            var slotWidth = cellWidth * placement.ColumnSpan;
-            var slotStart = start + new Vector2(
-                placement.Column * cellWidth,
-                placement.Row * slotRowHeight);
-            var slotEnd = slotStart + new Vector2(slotWidth, slotRowHeight - 2);
-            switch (placement.Slot.Metric)
-            {
-                case MeterSlotMetric.PlayerIdentity:
-                    var cursorX = slotStart.X + DrawJob(row, slotStart, 22) + 5;
-                    MeterBackground.AddText(drawList,
-                        new Vector2(cursorX, slotStart.Y + 3),
-                        ImGui.GetColorU32(MeterBackground.Foreground(row.IsLocalPlayer ? Gold : MeterBackground.CurrentText)),
-                        MeterSlotPresentation.TrimToWidth(
-                            displayName,
-                            Math.Max(16, slotEnd.X - cursorX - 4)));
-                    break;
-                case MeterSlotMetric.Job:
-                    DrawJob(row, slotStart, 22);
-                    break;
-                case MeterSlotMetric.PlayerName:
-                    MeterBackground.AddText(drawList,
-                        slotStart + new Vector2(0, 3),
-                        ImGui.GetColorU32(MeterBackground.Foreground(row.IsLocalPlayer ? Gold : MeterBackground.CurrentText)),
-                        MeterSlotPresentation.TrimToWidth(displayName, Math.Max(16, slotWidth - 4)));
-                    break;
-                default:
-                    var label = MeterSlotPresentation.Label(placement.Slot.Metric, text);
-                    var value = MeterSlotPresentation.Value(placement.Slot.Metric, row, displayName,
-                        placement.Slot.UseCompactHighestDamage, includeHighestDamageAmount);
-                    var labelWidth = Math.Min(slotWidth * 0.47f, ImGui.CalcTextSize(label).X + 6);
-                    if (width < Profile.ItemWidth)
-                    {
-                        // A module narrowed to fit the window keeps its number whole and lets
-                        // the label give way: "D… 1…" tells nothing, "D… 15,870" still does.
-                        // Modules at their configured width are laid out exactly as before.
-                        labelWidth = Math.Clamp(slotWidth - ImGui.CalcTextSize(value).X - 5, 0, labelWidth);
-                        if (labelWidth < ImGui.GetFontSize()) labelWidth = 0;
-                    }
-                    if (labelWidth > 0)
-                    {
-                        MeterBackground.AddText(drawList,
-                            slotStart + new Vector2(0, 3),
-                            ImGui.GetColorU32(MeterBackground.Foreground(Muted)),
-                            MeterSlotPresentation.TrimToWidth(label, labelWidth));
-                    }
-                    MeterBackground.AddText(drawList,
-                        slotStart + new Vector2(labelWidth, 3),
-                        ImGui.GetColorU32(MeterBackground.Foreground(PrimaryColor(placement.Slot.Metric, row.IsLocalPlayer))),
-                        MeterSlotPresentation.TrimToWidth(
-                            value,
-                            Math.Max(10, slotWidth - labelWidth - 5)));
-                    break;
-            }
-
-            previewInteraction?.Observe(
-                placement.Slot,
-                slotStart,
-                slotEnd,
-                drawList,
-                highlightSelection: row.IsLocalPlayer);
-        }
-
-        drawList.AddLine(
-            start + new Vector2(width + 8, 1),
-            start + new Vector2(width + 8, height - 2),
-            ImGui.GetColorU32(new Vector4(IceBlue.X, IceBlue.Y, IceBlue.Z, 0.35f)));
-        if (ImGui.IsMouseHoveringRect(start, start + new Vector2(width, height)) && row.HighestDamage > 0)
-        {
-            DactUi.Tooltip(text.Format(
-                $"最高单次：{row.HighestDamageAction} {row.HighestDamage:N0}",
-                $"Highest hit: {row.HighestDamageAction} {row.HighestDamage:N0}"));
-        }
-    }
-
-    private static IReadOnlyList<HorizontalSlotPlacement> BuildSlotPlacements(
-        IReadOnlyList<MeterSlotDefinition> slots)
-    {
-        var placements = new List<HorizontalSlotPlacement>();
-        var row = 0;
-        var column = 0;
-        foreach (var slot in slots.Where(static slot =>
-                     !MeterSlotPresentation.IsTeamSummaryMetric(slot.Metric) &&
-                     slot.Metric != MeterSlotMetric.Fflogs))
-        {
-            var fullWidth = slot.Metric is MeterSlotMetric.PlayerIdentity or
-                MeterSlotMetric.Job or MeterSlotMetric.PlayerName;
-            if (fullWidth && column != 0)
-            {
-                row++;
-                column = 0;
-            }
-
-            placements.Add(new HorizontalSlotPlacement(slot, row, column, fullWidth ? 2 : 1));
-            if (fullWidth || ++column >= 2)
-            {
-                row++;
-                column = 0;
-            }
-        }
-
-        return placements;
-    }
-
-    private float DrawJob(CombatantRow row, Vector2 start, float size)
-    {
-        var texture = MeterService.IsLimitBreak(row.Id, row.Name)
-            ? jobIcons.GetLimitBreak()
-            : jobIcons.Get(configuration.Meter.JobDisplayStyle, row.Job);
-        if (texture is not null)
-        {
-            ImGui.GetWindowDrawList().AddImage(
-                texture.GetWrapOrEmpty().Handle,
-                start,
-                start + new Vector2(size));
-            return size;
-        }
-
-        var job = JobDisplayFormatter.FormatText(row.Job, configuration.Meter.JobDisplayStyle);
-        MeterBackground.AddText(ImGui.GetWindowDrawList(), start + new Vector2(0, 3), ImGui.GetColorU32(MeterBackground.Foreground(IceBlue)), job);
-        return ImGui.CalcTextSize(job).X;
-    }
-
-    private static Vector4 PrimaryColor(MeterSlotMetric metric, bool isLocalPlayer)
-        => isLocalPlayer
-            ? Gold
-            : metric is MeterSlotMetric.Dps or MeterSlotMetric.Rdps or
-                MeterSlotMetric.EncDps or MeterSlotMetric.ExtDps or MeterSlotMetric.Hps
-                ? IceBlue
-                : Vector4.One;
-
-    private sealed record HorizontalSlotPlacement(
-        MeterSlotDefinition Slot,
-        int Row,
-        int Column,
-        int ColumnSpan);
 }

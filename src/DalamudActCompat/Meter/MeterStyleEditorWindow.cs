@@ -198,7 +198,7 @@ public sealed partial class MeterStyleEditorWindow : Window
         }
     }
 
-    private static bool DrawRuntimePreviewFrame(
+    private bool DrawRuntimePreviewFrame(
         string id,
         float height,
         MeterWindowProfile profile,
@@ -220,9 +220,11 @@ public sealed partial class MeterStyleEditorWindow : Window
         {
             BackgroundColor = new Vector3(background.X, background.Y, background.Z),
             BackgroundOpacity = background.W,
+            CardColor = profile.CardColor,
+            CardOpacity = profile.CardOpacity,
             TextColor = profile.TextColor,
             TextOutline = profile.TextOutline,
-        });
+        }, cards: profile == configuration.Meter.HorizontalWindow);
         if (ImGui.BeginChild(id, new Vector2(-1, height), true))
         {
             draw();
@@ -545,8 +547,8 @@ public sealed partial class MeterStyleEditorWindow : Window
         => kind switch
         {
             MeterWindowKind.Horizontal => text.Get(
-                "横向滑动；内容按槽位顺序排布；背景颜色和不透明度可调整。",
-                "Horizontal carousel; content follows slot order; background color and opacity are adjustable."),
+                "每名玩家一张卡片，放不下时换行；排名用的数字最大，其余按槽位顺序排在下面。",
+                "One card per player, wrapping when they do not fit. The ranking number is the large one; the rest follows below in slot order."),
             MeterWindowKind.RoleSplit => text.Get(
                 "D/T 与治疗复用经典表格；左侧名称为文字，右上角按钮负责收起。",
                 "D/T and healer reuse the classic table; the title is plain text and the top-right button collapses it."),

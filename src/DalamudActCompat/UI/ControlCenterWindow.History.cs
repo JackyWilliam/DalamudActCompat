@@ -662,8 +662,8 @@ public sealed partial class ControlCenterWindow
         if (historyDuties.Count == 0)
         {
             DactUi.Wrapped(text.Get(
-                "还没有开荒记录。在副本里和 Boss 战斗后，每次团灭或通关都会记在这里：打到哪个阶段、Boss 还剩多少血、团灭前 Boss 读的是哪个技能。",
-                "No progression yet. After you fight a boss in a duty, each wipe or clear is kept here: the phase reached, the boss HP left and what the boss was casting before the wipe."),
+                "还没有开荒记录。在高难副本（零式、绝境、极神）里和 Boss 战斗后，每次团灭或通关都会记在这里：打到哪个阶段、Boss 还剩多少血、团灭前 Boss 读的是哪个技能。",
+                "No progression yet. After you fight a boss in a high-end duty (savage, ultimate, extreme), each wipe or clear is kept here: the phase reached, the boss HP left and what the boss was casting before the wipe."),
                 DactTheme.Palette.Muted);
             return;
         }

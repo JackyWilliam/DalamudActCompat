@@ -280,6 +280,10 @@ public sealed class RoleSplitMeterWindow : Window
             previewInteraction);
     }
 
+    // One line of text with the buttons around it: 34 pixels at the default font, more when
+    // Dalamud's global font scale enlarges the text.
+    private static float HeaderHeight => Math.Max(34, MathF.Ceiling(ImGui.GetTextLineHeight() + 17));
+
     private void DrawHeader(Encounter? encounter, bool embeddedPreview = false)
     {
         if (!Profile.ShowHeader)
@@ -288,19 +292,24 @@ public sealed class RoleSplitMeterWindow : Window
         }
 
         var start = ImGui.GetCursorScreenPos();
-        var size = new Vector2(ImGui.GetContentRegionAvail().X, 34);
-        const float toggleSize = 24;
+        var size = new Vector2(ImGui.GetContentRegionAvail().X, HeaderHeight);
+        var toggleSize = HeaderHeight - 10;
         var toggleStart = start + new Vector2(size.X - toggleSize - 5, 5);
         var toggleEnd = toggleStart + new Vector2(toggleSize);
-        var showQuickButtons = !embeddedPreview && size.X >= 320;
         var exportLabel = text.Get("导出", "Export");
         var historyLabel = meterService.IsViewingReplay
             ? text.Get("回放", "Replay")
             : meterService.IsViewingHistory
                 ? text.Get("历史", "Hist")
                 : text.Get("场次", "Log");
-        var exportWidth = showQuickButtons && encounter is not null ? Math.Max(36, ImGui.CalcTextSize(exportLabel).X + 10) : 0;
-        var historyWidth = showQuickButtons ? Math.Max(36, ImGui.CalcTextSize(historyLabel).X + 10) : 0;
+        var exportWidth = encounter is not null ? Math.Max(36, ImGui.CalcTextSize(exportLabel).X + 10) : 0;
+        var historyWidth = Math.Max(36, ImGui.CalcTextSize(historyLabel).X + 10);
+        var titleRoom = toggleStart.X - exportWidth - historyWidth - 18 - start.X - 12;
+        var showQuickButtons = !embeddedPreview && MeterWindow.ShowsQuickButtons(size.X, 320, ImGui.GetTextLineHeight(), titleRoom);
+        if (!showQuickButtons)
+        {
+            exportWidth = historyWidth = 0;
+        }
         var exportEnd = new Vector2(toggleStart.X - 5, toggleEnd.Y);
         var exportStart = new Vector2(exportEnd.X - exportWidth, toggleStart.Y);
         var historyEnd = new Vector2((exportWidth > 0 ? exportStart.X : toggleStart.X) - 5, toggleEnd.Y);
@@ -366,7 +375,7 @@ public sealed class RoleSplitMeterWindow : Window
             title);
         var stateRightEdge = showQuickButtons ? historyStart.X - 8 : toggleStart.X - 8;
         var stateSize = ImGui.CalcTextSize(state);
-        if (stateRightEdge - (start.X + 76) >= stateSize.X)
+        if (stateRightEdge - (start.X + Math.Max(76, ImGui.CalcTextSize(title).X + 24)) >= stateSize.X)
         {
             MeterBackground.AddText(drawList,
                 new Vector2(stateRightEdge - stateSize.X, start.Y + 7),
@@ -465,7 +474,7 @@ public sealed class RoleSplitMeterWindow : Window
         {
             targetHeight = MathF.Ceiling(
                 (ImGui.GetStyle().WindowPadding.Y * 2) +
-                (Profile.ShowHeader ? 37 : 0) +
+                (Profile.ShowHeader ? HeaderHeight + 3 : 0) +
                 ImGui.GetTextLineHeightWithSpacing() +
                 ImGui.GetStyle().ItemSpacing.Y +
                 2);
@@ -485,7 +494,7 @@ public sealed class RoleSplitMeterWindow : Window
             // of this, so a collapsed pane scrolled both as a window and inside its list.
             targetHeight = MathF.Ceiling(
                 (style.WindowPadding.Y * 2) +
-                (Profile.ShowHeader ? 34 + 3 + (style.ItemSpacing.Y * 2) : 0) +
+                (Profile.ShowHeader ? HeaderHeight + 3 + (style.ItemSpacing.Y * 2) : 0) +
                 MeterWindow.CalculateSingleRowListHeight(ImGui.GetTextLineHeightWithSpacing(), style.ItemSpacing.Y) +
                 (listScrollsHorizontally ? style.ScrollbarSize : 0) +
                 summaryHeight +
@@ -645,10 +654,11 @@ public sealed class RoleSplitMeterWindow : Window
         bool compact)
     {
         var center = (start + end) * 0.5f;
-        var edgeY = center.Y + (compact ? -2.5f : 2.5f);
-        var pointY = center.Y + (compact ? 2.5f : -2.5f);
+        var scale = (end.X - start.X) / 24;
+        var edgeY = center.Y + ((compact ? -2.5f : 2.5f) * scale);
+        var pointY = center.Y + ((compact ? 2.5f : -2.5f) * scale);
         var color = ImGui.GetColorU32(MeterBackground.CurrentText);
-        drawList.AddLine(new Vector2(center.X - 4.5f, edgeY), new Vector2(center.X, pointY), color, 2);
-        drawList.AddLine(new Vector2(center.X, pointY), new Vector2(center.X + 4.5f, edgeY), color, 2);
+        drawList.AddLine(new Vector2(center.X - (4.5f * scale), edgeY), new Vector2(center.X, pointY), color, 2 * scale);
+        drawList.AddLine(new Vector2(center.X, pointY), new Vector2(center.X + (4.5f * scale), edgeY), color, 2 * scale);
     }
 }

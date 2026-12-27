@@ -8,7 +8,9 @@ namespace DalamudActCompat.Meter;
 
 internal static class MeterSlotPresentation
 {
-    public const float TeamSummaryHeight = 34;
+    // Follows the text, which Dalamud's global font scale can make taller than the 34 pixels
+    // it takes at the default size.
+    public static float TeamSummaryHeight => Math.Max(34, MathF.Ceiling(ImGui.GetTextLineHeight() + 17));
 
     public static string Label(MeterSlotMetric metric, UiText text)
         => metric switch

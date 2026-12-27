@@ -8,6 +8,8 @@ internal static class MeterBackground
     public static readonly Vector3 DefaultColor = new(0.035f, 0.055f, 0.09f);
     internal const float LegacyDataBarOpacity = .20f;
     internal const float DefaultDataBarOpacity = LegacyDataBarOpacity * .85f;
+    // As solid as the other meters' panels by default.
+    internal const float DefaultCardOpacity = .85f;
 
     // Text settings of the meter window being drawn, set by PushText and cleared by PopText.
     // Every meter label goes through AddText or DrawText below, which have no profile to ask.
@@ -46,17 +48,29 @@ internal static class MeterBackground
     public static Vector4 Fill(MeterWindowProfile profile, Vector4? fallback = null)
         => MeterWindow.ApplyBackgroundOpacity(Color(profile, fallback ?? new Vector4(DefaultColor, 1)), profile.BackgroundOpacity);
 
-    public static Vector4 Text(MeterWindowProfile profile)
+    // The horizontal meter's cards. Without a colour of their own they take the panel's, so a
+    // background picked before cards existed still colours the surface the text sits on.
+    public static Vector4 Card(MeterWindowProfile profile, Vector4? fallback = null)
+        => MeterWindow.ApplyBackgroundOpacity(
+            profile.CardColor is { } color ? new Vector4(Normalize(color), fallback?.W ?? 1) : Color(profile, fallback ?? new Vector4(DefaultColor, 1)),
+            CardOpacity(profile));
+
+    public static float CardOpacity(MeterWindowProfile profile)
+        => Channel(profile.CardOpacity ?? DefaultCardOpacity, DefaultCardOpacity);
+
+    // cards: the text sits on cards above the panel, which decide its colour while they are solid enough.
+    public static Vector4 Text(MeterWindowProfile profile, bool cards = false)
     {
         if (profile.TextColor is { } picked) return new Vector4(NormalizeText(picked), 1);
-        var color = Color(profile);
-        return profile.BackgroundOpacity >= .65f && Brightness(color) > .62f
+        var onCard = cards && CardOpacity(profile) >= .65f;
+        var color = onCard ? Card(profile) : Color(profile);
+        return (onCard || profile.BackgroundOpacity >= .65f) && Brightness(color) > .62f
             ? new Vector4(.12f, .10f, .08f, 1) : Vector4.One;
     }
 
-    public static void PushText(MeterWindowProfile profile)
+    public static void PushText(MeterWindowProfile profile, bool cards = false)
     {
-        var text = Text(profile);
+        var text = Text(profile, cards);
         customText = profile.TextColor is not null;
         outlineText = profile.TextOutline;
         ImGui.PushStyleColor(ImGuiCol.Text, text);
@@ -75,6 +89,9 @@ internal static class MeterBackground
     }
 
     public static Vector4 CurrentText => ImGui.GetStyle().Colors[(int)ImGuiCol.Text];
+
+    // The panel is light enough that its text turned dark.
+    public static bool UsesDarkText => IsDark(CurrentText);
 
     public static Vector4 DisabledText => ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled];
 
@@ -109,6 +126,25 @@ internal static class MeterBackground
         var foreground = Foreground(ImGui.ColorConvertU32ToFloat4(color));
         if (outlineText) DrawOutline(draw, position, foreground, text);
         draw.AddText(position, ImGui.ColorConvertFloat4ToU32(foreground), text);
+    }
+
+    // For text that sits straight on the game image, as in ACT's horizontal overlays, which put a
+    // shadow behind all of it. Three soft copies cover every side; the player's own outline is
+    // stronger and replaces them. Dark text only appears on a light panel and needs none.
+    public static void AddShadowedText(ImDrawListPtr draw, Vector2 position, Vector4 color, string text)
+    {
+        if (text.Length == 0) return;
+        var packed = ImGui.GetColorU32(color);
+        var foreground = Foreground(ImGui.ColorConvertU32ToFloat4(packed));
+        if (!outlineText && !IsDark(foreground) && foreground.W > 0)
+        {
+            var shadow = ImGui.ColorConvertFloat4ToU32(new Vector4(0, 0, 0, .6f * foreground.W));
+            var offset = MathF.Max(1, MathF.Round(ImGui.GetFontSize() / 18f));
+            draw.AddText(position + new Vector2(0, -offset), shadow, text);
+            draw.AddText(position + new Vector2(-offset, offset), shadow, text);
+            draw.AddText(position + new Vector2(offset, offset), shadow, text);
+        }
+        AddText(draw, position, packed, text);
     }
 
     // Synthetic bold is the text drawn twice a fraction of a pixel apart. Outlined one copy at

@@ -29,6 +29,7 @@ internal sealed class ProgressionTracker : IDisposable
     private readonly IPartyList partyList;
     private readonly IDataManager data;
     private readonly ProgressionStore store;
+    private readonly IReadOnlySet<uint> highEndTerritories;
     private readonly Func<uint?, string, string> localizeZone;
     private readonly IPluginLog log;
 
@@ -60,6 +61,7 @@ internal sealed class ProgressionTracker : IDisposable
         IPartyList partyList,
         IDataManager data,
         ProgressionStore store,
+        IReadOnlySet<uint> highEndTerritories,
         Func<uint?, string, string> localizeZone,
         IPluginLog log)
     {
@@ -71,6 +73,7 @@ internal sealed class ProgressionTracker : IDisposable
         this.partyList = partyList;
         this.data = data;
         this.store = store;
+        this.highEndTerritories = highEndTerritories;
         this.localizeZone = localizeZone;
         this.log = log;
         framework.Update += OnUpdate;
@@ -99,7 +102,8 @@ internal sealed class ProgressionTracker : IDisposable
             var inCombat = condition[ConditionFlag.InCombat];
             if (!inPull)
             {
-                if (inCombat) StartPull(now);
+                // Normal duties are cleared, not progressed; their pulls only bury the ones that matter.
+                if (inCombat && highEndTerritories.Contains(clientState.TerritoryType)) StartPull(now);
                 return;
             }
 

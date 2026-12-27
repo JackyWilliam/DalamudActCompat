@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Style;
 
 namespace DalamudActCompat.UI;
 
@@ -37,6 +38,9 @@ internal static partial class DactTheme
     public static GameSkinAssets? GameAssets { get; set; }
     public static UltimateSkinAssets? UltimateAssets { get; set; }
     public static LiquidGlassRenderer? GlassRenderer { get; set; }
+    // The Dalamud style the player picked, which is not always the one being drawn: FFUI swaps the
+    // live style for a parchment one and leaves the player's choice alone.
+    internal static Func<StyleModel?>? PlayerStyle { get; set; }
     // Callers mark buttons whose window is already open, and title-bar buttons that should
     // stay plain; ultimate skins draw those two kinds differently from ordinary actions.
     internal static int OpenButtonDepth { get; set; }
@@ -165,9 +169,28 @@ internal static partial class DactTheme
         return color with { W = color.W * original.W };
     }
 
+    // 深海原色 is drawn on the player's Dalamud style and needs a dark one: white text, dark cards.
+    private static bool SuitsDefaultSkin(Vector4 window, Vector4 text)
+    {
+        static float Light(Vector4 color) => .2126f * color.X + .7152f * color.Y + .0722f * color.Z;
+        return Light(text) > .5f && Light(window) * window.W < .5f;
+    }
+
     public static Scope PushFrame()
     {
-        if (CurrentSkin == SkinCatalog.Default) return new Scope(0, 0);
+        if (CurrentSkin == SkinCatalog.Default)
+        {
+            var live = ImGui.GetStyle().Colors;
+            if (SuitsDefaultSkin(live[(int)ImGuiCol.WindowBg], live[(int)ImGuiCol.Text])) return new Scope(0, 0);
+            // Put the player's own style back for DACT's windows, sizes included, so they look the
+            // same with FFUI as without it. FFUI leaves windows alone that bring their own colors.
+            if (PlayerStyle?.Invoke() is StyleModelV1 own && SuitsDefaultSkin(own.Colors[nameof(ImGuiCol.WindowBg)], own.Colors[nameof(ImGuiCol.Text)]))
+            {
+                own.Push();
+                return new Scope(0, 0, own);
+            }
+            // The player's own style is light too: use this skin's palette, like every other skin.
+        }
         foreach (var slot in FrameSlots) ImGui.PushStyleColor(slot, Color(slot, Vector4.One));
         if (Palette.Light)
         {
@@ -659,12 +682,13 @@ internal static partial class DactTheme
         return new(MathF.Round(position.X), MathF.Round(position.Y));
     }
 
-    internal readonly struct Scope(int colors, int variables) : IDisposable
+    internal readonly struct Scope(int colors, int variables, StyleModel? style = null) : IDisposable
     {
         public void Dispose()
         {
             if (variables > 0) ImGui.PopStyleVar(variables);
             if (colors > 0) ImGui.PopStyleColor(colors);
+            style?.Pop();
         }
     }
 }

@@ -71,12 +71,13 @@ public sealed class CombatDetailWindow : Window
     {
         headerDrag.PrepareNextWindow();
         var palette = DactTheme.Palette;
-        // Framed like the main window: the header and the member list run to the edges.
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, palette.Vapor ? 2 : palette.Knit ? 4 : 10);
+        // Framed like 运行状态 and 使用帮助: only the main window wears the skins' title strip,
+        // whose square ends would cover these rounded corners.
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 10);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 1);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         DactTheme.PushStyleColor(ImGuiCol.WindowBg, palette.Surface);
-        DactTheme.PushStyleColor(ImGuiCol.Border, palette.Border);
+        DactTheme.PushStyleColor(ImGuiCol.Border, new Vector4(.208f, .251f, .420f, 1));
         ImGui.PushStyleColor(ImGuiCol.ResizeGrip, Vector4.Zero);
         ImGui.PushStyleColor(ImGuiCol.ResizeGripHovered, palette.Muted with { W = .25f });
         ImGui.PushStyleColor(ImGuiCol.ResizeGripActive, palette.Muted with { W = .4f });
@@ -106,7 +107,6 @@ public sealed class CombatDetailWindow : Window
             DactTheme.DrawGameWindow();
             var s = DactUi.S;
             var line = Math.Max(1, s);
-            var knit = DactTheme.Palette.Knit;
             var vapor = DactTheme.Palette.Vapor;
             var windowMin = ImGui.GetWindowPos();
             var windowSize = ImGui.GetWindowSize();
@@ -114,9 +114,9 @@ public sealed class CombatDetailWindow : Window
             var encounter = meterService.DisplayEncounter;
             var headerHeight = 48 * s;
             DrawHeader(encounter, windowMin, windowSize.X, headerHeight);
-            // The knitted title ends in a braid of its own, 千禧粉梦's in a glowing line.
-            var bodyTop = windowMin.Y + headerHeight + (knit ? 6 * s : vapor ? 3 * s : line);
-            if (!knit && !vapor)
+            // 千禧粉梦's title bar ends in a glowing line of its own.
+            var bodyTop = windowMin.Y + headerHeight + (vapor ? 3 * s : line);
+            if (!vapor)
                 draw.AddRectFilled(new Vector2(windowMin.X, windowMin.Y + headerHeight), new Vector2(windowMin.X + windowSize.X, bodyTop), DactUi.U32(DactUi.DividerColor));
             var bodyBottom = windowMin.Y + windowSize.Y - Math.Max(line, DactTheme.GameFrameBottomInset);
             var side = DactTheme.GameFrameSideInset;
@@ -160,11 +160,11 @@ public sealed class CombatDetailWindow : Window
         var s = DactUi.S;
         var palette = DactTheme.Palette;
         var draw = ImGui.GetWindowDrawList();
-        BrandedWindowChrome.DrawHeaderBackdrop(draw, windowMin, width, height, s);
-        var logoSize = 24 * s;
+        if (palette.Vapor) VaporMacSkin.DrawTitleBar(draw, windowMin, width, height, s);
+        var logoSize = 26 * s;
         var logoMin = new Vector2(windowMin.X + 14 * s, windowMin.Y + (height - logoSize) * .5f);
 
-        var right = windowMin.X + width - (palette.Glass ? 16 : 10) * s;
+        var right = windowMin.X + width - 10 * s;
         right -= 28 * s;
         ImGui.SetCursorScreenPos(new Vector2(right, windowMin.Y + (height - 28 * s) * .5f));
         if (DactUi.IconButton("##detail-close", "close", text.Get("关闭窗口", "Close window"))) IsOpen = false;
@@ -172,7 +172,7 @@ public sealed class CombatDetailWindow : Window
 
         var title = text.Get("战斗明细", "Combat Details");
         var titleLeft = logoMin.X + logoSize + 10 * s;
-        var fightLeft = titleLeft + DactUi.TextWidth(title) + 12 * s;
+        var fightLeft = titleLeft + DactUi.TextWidth(title) + 10 * s;
         if (encounter is not null) right = DrawActions(encounter, windowMin.Y, height, right, fightLeft);
 
         var fight = string.Empty;
@@ -195,7 +195,7 @@ public sealed class CombatDetailWindow : Window
         }
         else draw.AddImageRounded(logoTexture.GetWrapOrEmpty().Handle, logoMin, logoMin + new Vector2(logoSize), Vector2.Zero, Vector2.One, ImGui.GetColorU32(Vector4.One), 6 * s);
         DactUi.DrawText(draw, new Vector2(titleLeft, windowMin.Y), height, title, palette.Text);
-        DactUi.DrawText(draw, new Vector2(fightLeft, windowMin.Y), height, fitted, copied ? palette.Accent : palette.Muted, DactFonts.Small);
+        DactUi.DrawText(draw, new Vector2(fightLeft, windowMin.Y), height, fitted, copied ? palette.Accent : DactUi.HintColor, DactFonts.Small);
 
         ImGui.SetCursorScreenPos(new Vector2(windowMin.X, windowMin.Y));
         ImGui.InvisibleButton("##detail-drag", new Vector2(Math.Max(1, right - 4 * s - windowMin.X), height));

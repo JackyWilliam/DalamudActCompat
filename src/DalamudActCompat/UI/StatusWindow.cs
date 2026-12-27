@@ -130,7 +130,19 @@ public sealed class StatusWindow : Window
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(22, 18) * s);
             ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, 8 * s);
             ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
-            if (ImGui.BeginChild("runtime-status-content", new Vector2(-1, min.Y + size.Y - contentTop), false, ImGuiWindowFlags.AlwaysUseWindowPadding))
+            // On 艾欧泽亚's paper the scrollbar looks like the main window's. The other skins keep
+            // the player's Dalamud colors, which are dark ones and read as a black bar on paper.
+            var muted = DactTheme.Palette.Muted;
+            foreach (var (slot, color) in new[]
+                     {
+                         (ImGuiCol.ScrollbarBg, Vector4.Zero), (ImGuiCol.ScrollbarGrab, muted with { W = .28f }),
+                         (ImGuiCol.ScrollbarGrabHovered, muted with { W = .45f }), (ImGuiCol.ScrollbarGrabActive, muted with { W = .6f }),
+                     })
+                ImGui.PushStyleColor(slot, DactTheme.Palette.Light ? color : ImGui.GetStyle().Colors[(int)slot]);
+            // Stop short of 艾欧泽亚's metal rim: cards scrolled to the window's edge were painted over
+            // its bottom, and the scrollbar over its right side.
+            var content = new Vector2(-Math.Max(1, DactTheme.GameFrameSideInset), min.Y + size.Y - DactTheme.GameFrameBottomInset - contentTop);
+            if (ImGui.BeginChild("runtime-status-content", content, false, ImGuiWindowFlags.AlwaysUseWindowPadding))
             {
                 if (DactTheme.Palette.Vapor) VaporMacSkin.DrawScrollbar();
                 ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 14) * s);
@@ -138,7 +150,7 @@ public sealed class StatusWindow : Window
                 ImGui.PopStyleVar();
             }
             ImGui.EndChild();
-            ImGui.PopStyleColor();
+            ImGui.PopStyleColor(5);
             ImGui.PopStyleVar(2);
             if (DactTheme.Palette.Vapor) VaporMacSkin.DrawOverlayEffects(ImGui.GetWindowDrawList(), s);
         }

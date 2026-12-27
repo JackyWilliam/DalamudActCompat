@@ -100,11 +100,17 @@ public sealed class ProgressionStore
     // Brings pulls saved by an older version up to date as they load (see FflogsPhases.Restore).
     private readonly Func<ProgressionPull, ProgressionPull> upgrade;
 
-    public ProgressionStore(JsonFileStore jsonStore, string path, Func<ProgressionPull, ProgressionPull>? upgrade = null)
+    // Up to 1.0.2.8 every duty was recorded: saved pulls this turns down are left out as they
+    // load, and leave the file with the next save.
+    private readonly Func<ProgressionPull, bool> keep;
+
+    public ProgressionStore(JsonFileStore jsonStore, string path, Func<ProgressionPull, ProgressionPull>? upgrade = null,
+        Func<ProgressionPull, bool>? keep = null)
     {
         this.jsonStore = jsonStore;
         this.path = path;
         this.upgrade = upgrade ?? (pull => pull);
+        this.keep = keep ?? (_ => true);
     }
 
     // The UI reads this every frame, so it is an immutable snapshot swapped on change.
@@ -118,7 +124,7 @@ public sealed class ProgressionStore
         if (loaded is null) return;
         lock (gate)
         {
-            Volatile.Write(ref pulls, loaded.OrderBy(pull => pull.StartTime).TakeLast(MaximumPulls).Select(upgrade).ToArray());
+            Volatile.Write(ref pulls, loaded.Where(keep).OrderBy(pull => pull.StartTime).TakeLast(MaximumPulls).Select(upgrade).ToArray());
             Version++;
         }
     }

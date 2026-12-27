@@ -99,6 +99,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly FeedbackWindow feedbackWindow;
     private readonly SearchHotkey searchHotkey;
     private readonly StatusWindow statusWindow;
+    private readonly HostMemoryProtectionNotices memoryProtectionNotices = new();
     private readonly LauncherWindow launcherWindow;
     private readonly CoreResourceDownloadWindow coreResourceDownloadWindow;
     private readonly ThirdPartyPluginNoticeWindow thirdPartyPluginNoticeWindow;
@@ -492,14 +493,16 @@ public sealed class Plugin : IDalamudPlugin
         zoneNameLocalizer = new ZoneNameLocalizer(dataManager, log);
         // 战斗记录 · 开荒进度 keeps its own file; a failed load just starts an empty progression.
         var bossNames = dataManager.GetExcelSheet<Lumina.Excel.Sheets.BNpcName>();
+        var highEndTerritories = HighEndDuties.Territories(dataManager.GetExcelSheet<Lumina.Excel.Sheets.ContentFinderCondition>());
         progressionStore = new ProgressionStore(jsonStore, paths.ProgressionFile,
-            pull => FflogsPhases.Restore(pull, id => bossNames.GetRowOrDefault(id)?.Singular.ExtractText()));
+            pull => FflogsPhases.Restore(pull, id => bossNames.GetRowOrDefault(id)?.Singular.ExtractText()),
+            pull => highEndTerritories.Contains(pull.TerritoryId));
         _ = progressionStore.LoadAsync(CancellationToken.None).ContinueWith(
             task => log.Warning(task.Exception!, "Progression history could not be loaded."),
             TaskContinuationOptions.OnlyOnFaulted);
         progressionTracker = new ProgressionTracker(
             framework, dutyState, condition, clientState, objectTable, partyList, dataManager,
-            progressionStore, zoneNameLocalizer.Localize, log);
+            progressionStore, highEndTerritories, zoneNameLocalizer.Localize, log);
         fflogsEstimateService = new FflogsEstimateService(
             () => configuration.Fflogs,
             paths.FflogsCacheFile,
@@ -609,6 +612,7 @@ public sealed class Plugin : IDalamudPlugin
         SkinCatalog.UltimateUnlocked = () => accountClient.Snapshot is { IsSignedIn: true, ActiveBan: null, UltimateSkinsUnlocked: true };
         liquidGlass = new LiquidGlassRenderer(error => logger.Error(error, "Liquid glass rendering failed; using the fallback surface."));
         DactTheme.GlassRenderer = liquidGlass;
+        DactTheme.PlayerStyle = Dalamud.Interface.Style.StyleModel.GetConfiguredStyle;
         almondPluginRunning = new RunningPluginWatch(services.PluginInterface, AlmondPluginDetector.IsAlmond).Running;
         eorzeaUiRunning = new RunningPluginWatch(services.PluginInterface, plugin => plugin.InternalName == "EorzeaUi").Running;
         inGameOverlayRenderer = new InGameOverlayRenderer(textureProvider, text, SaveConfiguration, log);
@@ -766,7 +770,7 @@ public sealed class Plugin : IDalamudPlugin
             Path.Combine(assetDirectory, "Help"),
             path => textureProvider.GetFromFile(path),
             logger,
-            () => statusWindow.IsOpen = true,
+            () => OpenStatusWindow("help"),
             OpenLogDirectory,
             thirdPartyPluginNoticeWindow.OpenManualDisclosure);
         settingsWindow = new ControlCenterWindow(
@@ -791,7 +795,11 @@ public sealed class Plugin : IDalamudPlugin
             OpenMeter,
             meterStyleEditorWindow.Open,
             () => statusWindow.IsOpen,
-            value => statusWindow.IsOpen = value,
+            value =>
+            {
+                if (value) OpenStatusWindow("control center");
+                else statusWindow.IsOpen = false;
+            },
             SelectPluginPackage,
             GetPluginInstallStatus,
             ApprovePendingGenericPlugin,
@@ -909,7 +917,7 @@ public sealed class Plugin : IDalamudPlugin
         settingsWindow.LocalizeZone = zoneNameLocalizer.Localize;
         settingsWindow.Progression = progressionStore;
         scenePresets = new ScenePresetController(configuration, clientState, condition, dataManager,
-            SetMeterVisible, OpenHtmlOverlay, CloseHtmlOverlay, SaveConfiguration);
+            highEndTerritories, SetMeterVisible, OpenHtmlOverlay, CloseHtmlOverlay, SaveConfiguration);
         settingsWindow.ScenePresets = scenePresets;
         settingsWindow.SubmitFeedback = accountClient.SubmitFeedbackAsync;
         settingsWindow.ListFeedback = accountClient.ListFeedbackAsync;
@@ -1127,6 +1135,7 @@ public sealed class Plugin : IDalamudPlugin
     private void DetachDalamudResources()
     {
         DactTheme.GlassRenderer = null;
+        DactTheme.PlayerStyle = null;
         liquidGlass.Dispose();
         DactTheme.GameAssets = null;
         DactTheme.UltimateAssets = null;
@@ -1941,7 +1950,8 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         settingsWindow.IsOpen = snapshot.Settings;
-        statusWindow.IsOpen = snapshot.Status;
+        if (snapshot.Status) OpenStatusWindow("leaving simplified mode");
+        else statusWindow.IsOpen = false;
         helpWindow.IsOpen = snapshot.Help;
         launcherWindow.IsOpen = snapshot.Launcher;
         thirdPartyPluginNoticeWindow.IsOpen = snapshot.ThirdPartyNotice;
@@ -2033,7 +2043,7 @@ public sealed class Plugin : IDalamudPlugin
                 HandleExportCommand(remainder);
                 break;
             case "status":
-                statusWindow.IsOpen = true;
+                OpenStatusWindow("command status");
                 break;
             case "audio":
                 settingsWindow.OpenAudioSettings();
@@ -2094,7 +2104,7 @@ public sealed class Plugin : IDalamudPlugin
                         logger.Error(ex, "Host bridge command failed.");
                     }
                 });
-                statusWindow.IsOpen = true;
+                OpenStatusWindow("command host");
                 break;
             case "stop":
                 StartBackgroundOperation(async () =>
@@ -6018,6 +6028,14 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
+    // Players reported this window coming up by itself and nothing recorded what had opened it.
+    // Every way in goes through here, so the next diagnostic report names the source.
+    private void OpenStatusWindow(string source)
+    {
+        if (!statusWindow.IsOpen) logger.Information($"Runtime status window opened from: {source}.");
+        statusWindow.IsOpen = true;
+    }
+
     private void OnHostMemoryProtectionChanged(
         object? sender,
         HostMemoryProtectionEventArgs args)
@@ -6041,11 +6059,17 @@ public sealed class Plugin : IDalamudPlugin
                     return;
                 }
                 var snapshot = args.Snapshot;
-                if (snapshot.State != HostMemoryProtectionState.Ignored)
+                var inCombat = services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat];
+                if (!memoryProtectionNotices.ShouldShow(snapshot.State, inCombat, DateTimeOffset.UtcNow))
                 {
-                    statusWindow.IsOpen = true;
+                    return;
                 }
 
+                logger.Warning(
+                    $"Shared ACT Host memory protection: state={snapshot.State}; " +
+                    $"private={snapshot.PrivateBytes / (1024d * 1024d):0} MiB; " +
+                    $"available={snapshot.AvailablePhysicalMemoryBytes / (1024d * 1024d):0} MiB; " +
+                    $"breaches={snapshot.BreachCount}; combat={inCombat}.");
                 var content = snapshot.State switch
                 {
                     HostMemoryProtectionState.Monitoring =>
@@ -6053,7 +6077,7 @@ public sealed class Plugin : IDalamudPlugin
                     HostMemoryProtectionState.DeferredForCombat =>
                         text.Get("共享 ACT Host 已持续超过 3 GiB。当前仍在战斗，自动回收会等到脱战。", "Shared ACT Host memory remained above 3 GiB. Automatic recovery will wait for combat to end."),
                     HostMemoryProtectionState.EmergencyCountdown =>
-                        text.Get("共享 ACT Host 内存已进入紧急区间，10 秒后将尝试平滑重启；可在状态窗口选择本次忽略。", "Shared ACT Host memory reached an emergency level. A graceful restart will be attempted in 10 seconds; you can ignore this session in the status window."),
+                        text.Get("共享 ACT Host 内存已进入紧急区间，10 秒后将尝试平滑重启；点这条提示可打开运行状态，选择本次忽略。", "Shared ACT Host memory reached an emergency level. A graceful restart will be attempted in 10 seconds; click this notice to open the runtime status and ignore it for this session."),
                     HostMemoryProtectionState.Recycling =>
                         text.Get("正在平滑重启共享 ACT Host。Triggernometry、鲶鱼精邮差与 FoxTTS 会短暂停止，未执行的延时动作或发送队列可能丢失。", "The shared ACT Host is restarting gracefully. Triggernometry, PostNamazu, and FoxTTS will pause briefly; pending delayed actions or send queues may be lost."),
                     HostMemoryProtectionState.Ignored =>
@@ -6062,14 +6086,25 @@ public sealed class Plugin : IDalamudPlugin
                         text.Get("十分钟内已自动恢复两次，本次已停止共享 ACT Host 且不再自动重启。请查看状态与日志后手动启动。", "Two automatic recoveries occurred within ten minutes. The shared ACT Host has stopped and will not restart automatically. Review the status and logs before starting it manually."),
                     _ => snapshot.Detail,
                 };
-                services.NotificationManager.AddNotification(new Notification
+                var toast = new Notification
                 {
                     Title = text.Get("共享 ACT Host 内存保护", "Shared ACT Host memory protection"),
                     Content = content,
                     Type = snapshot.State == HostMemoryProtectionState.CircuitOpen
                         ? NotificationType.Error
                         : NotificationType.Warning,
-                });
+                };
+                // Stay for the whole countdown, or until dismissed once the Host is stopped for good:
+                // the window no longer opens to say so.
+                if (snapshot.State == HostMemoryProtectionState.EmergencyCountdown)
+                    toast.InitialDuration = HostMemoryProtectionPolicy.EmergencyCountdown;
+                else if (snapshot.State == HostMemoryProtectionState.CircuitOpen)
+                    toast.InitialDuration = TimeSpan.MaxValue;
+                // The status window covers the fight, so only the player's own click opens it.
+                services.NotificationManager.AddNotification(toast).Click += _ =>
+                {
+                    if (IsDactAccessAllowed()) OpenStatusWindow("memory protection notice");
+                };
             });
         }
         catch (Exception exception)
