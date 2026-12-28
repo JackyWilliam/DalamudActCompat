@@ -61,7 +61,7 @@ internal static class BundledActPluginCapabilities
     public static IReadOnlyList<(string PluginId, IReadOnlyList<ActCapability> Capabilities)> FullPermissionConfirmation { get; } =
     [
         .. All,
-        ("silverdasher", SilverDasher),
+        // SilverDasher is no longer shipped: it asks for its own consent when a player imports it.
         ("matcha", Matcha),
     ];
 }

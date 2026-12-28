@@ -244,7 +244,12 @@ internal sealed partial class FriendsUiManager : IDisposable
         if (expanded)
         {
             window.Position = ImGui.GetWindowPos(); window.Size = ImGui.GetWindowSize();
-            if (view is null) DalamudActCompat.UI.Kit.DactUi.Wrapped(uiText.Get("会话正在同步，或好友关系已解除。", "This conversation is syncing, or the friendship has ended."), DactTheme.Palette.Muted);
+            if (view is null)
+            {
+                DalamudActCompat.UI.Kit.DactUi.Wrapped(uiText.Get("会话正在同步，或好友关系已解除。", "This conversation is syncing, or the friendship has ended."), DactTheme.Palette.Muted);
+                // Nothing but the sentence is shown, so all of the window is blank.
+                DrawChatHandles(window, window.Position.Y + window.Size.Y, window.Position.Y + window.Size.Y);
+            }
             else DrawConversation(id, view, window, state, page: false);
         }
         ImGui.End();

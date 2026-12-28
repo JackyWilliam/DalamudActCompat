@@ -86,6 +86,24 @@ public sealed class AudioSettings
 
     public int MaxQueueLength { get; set; } = DefaultMaxQueueLength;
 
+    // How fast this one line is spoken, relative to the player's own speed. Never saved.
+    internal int SpeedPercent { get; private set; } = 100;
+
+    // The same settings for one line that is to be spoken faster or slower. ACT.FoxTTS and
+    // EdgeTTS.Dalamud keep their speed themselves, so those are handed SpeedPercent instead.
+    internal AudioSettings WithSpeed(int percent)
+    {
+        var copy = Clone();
+        copy.SpeedPercent = percent;
+        if (percent == 100) return copy;
+        copy.BuiltInEdgeSpeed = Scale(BuiltInEdgeSpeed, percent, 50);
+        copy.EdgeTtsSpeed = Scale(EdgeTtsSpeed, percent, 1);
+        copy.NativeTtsRate = WindowsVoiceRenderer.ScaleRate(NativeVoiceId, NativeTtsRate, percent);
+        return copy;
+
+        static int Scale(int speed, int percent, int least) => Math.Clamp((int)Math.Round(speed * percent / 100.0), least, 200);
+    }
+
     public AudioSettings Clone() => new()
     {
         TtsBackend = TtsBackend,
@@ -111,6 +129,7 @@ public sealed class AudioSettings
         EdgeTtsPitch = EdgeTtsPitch,
         EdgeTtsVolume = EdgeTtsVolume,
         MaxQueueLength = MaxQueueLength,
+        SpeedPercent = SpeedPercent,
     };
 
     public bool Normalize()

@@ -25,6 +25,11 @@ public static class FflogsUploadProtocol
     // address, so no argument can send an account password somewhere else.
     public const string LoopbackSiteArgument = "--loopback-site";
 
+    // FF Logs' own number for China, the same on both of its sites (1 is North America, 5 Korea).
+    // The number decides which players a fight is compared with: a Chinese log created as region 1
+    // shows North American percentiles, and none of its players are ranked.
+    public const int ChineseRegion = 4;
+
     // Requests and responses carry settings, fight names and a status snapshot, never log text.
     // The limit only guards against a corrupt length prefix.
     public const int MaximumFrameBytes = 4 * 1024 * 1024;

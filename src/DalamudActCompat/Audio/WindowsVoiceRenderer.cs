@@ -76,6 +76,25 @@ internal sealed class WindowsVoiceRenderer(
     internal static int ToEdgeSpeed(int sapiRate)
         => 100 + (sapiRate >= 0 ? sapiRate * 20 : sapiRate * 20 / 3);
 
+    /// <summary>The rate that makes a voice sound that much faster or slower than the given one does.</summary>
+    internal static int ScaleRate(string? voiceId, int rate, int percent)
+    {
+        if (percent == 100) return rate;
+        double scaled;
+        if (NeedsNetwork(voiceId))
+        {
+            var speed = ToEdgeSpeed(rate) * percent / 100.0 - 100;
+            scaled = speed >= 0 ? speed / 20 : speed * 3 / 20;
+        }
+        else
+        {
+            // Windows voices speak three times as fast at +10 and a third as fast at -10.
+            scaled = rate + 10 * Math.Log(percent / 100.0, 3);
+        }
+
+        return Math.Clamp((int)Math.Round(scaled), -10, 10);
+    }
+
     private static string? GetAdapterVoice(string? voiceId)
     {
         var start = voiceId?.IndexOf(AdapterVoices, StringComparison.OrdinalIgnoreCase) ?? -1;

@@ -1,3 +1,5 @@
+using DalamudActCompat.Protocol;
+
 namespace DalamudActCompat.Infrastructure.Cloud;
 
 // One DACT account can be used on both the CN and the international client, with different
@@ -34,6 +36,13 @@ internal static class CloudBackupRegions
             }
         }
     }
+
+    public static string? Code(HostGameRegion? region) => region switch
+    {
+        HostGameRegion.Chinese => Chinese,
+        HostGameRegion.Global => Global,
+        _ => null,
+    };
 
     public static string? Normalize(string? region)
         => region is Chinese or Global or "TW" or "KR" ? region : null;

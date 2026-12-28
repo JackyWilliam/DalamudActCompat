@@ -219,7 +219,7 @@ internal sealed class FflogsUploadSession : IDisposable
                 ConfigureEngine(request.Engine);
                 var path = LatestLog(request.LogDirectory);
                 EnsureUploadableLog(path);
-                var fights = await current.PrepareUploadsAsync(path, RegionCode, cancellationToken).ConfigureAwait(false);
+                var fights = await current.PrepareUploadsAsync(path, ParserRegion, cancellationToken).ConfigureAwait(false);
                 lock (sync)
                 {
                     prepared = fights;
@@ -261,7 +261,7 @@ internal sealed class FflogsUploadSession : IDisposable
                 var path = LatestLog(request.LogDirectory);
                 EnsureUploadableLog(path);
                 var code = await current.UploadLogAsync(
-                    path, options.Region, RegionCode, options.Visibility, options.GuildId, options.Description,
+                    path, options.Region, ParserRegion, options.Visibility, options.GuildId, options.Description,
                     cancellationToken).ConfigureAwait(false);
                 return Reply() with { ReportCode = code, FightCount = current.LastUploadFightCount };
             }
@@ -324,7 +324,7 @@ internal sealed class FflogsUploadSession : IDisposable
                 sawBlockedCandidate = true;
                 continue;
             }
-            var fights = await current.PrepareUploadsAsync(file.FullName, RegionCode, cancellationToken).ConfigureAwait(false);
+            var fights = await current.PrepareUploadsAsync(file.FullName, ParserRegion, cancellationToken).ConfigureAwait(false);
             // FightStartTime is the time base shared by every fight of the log, not this pull's
             // own start; FightEndTime is the absolute time of the pull's last event and is what
             // the site itself receives as the segment end.
@@ -357,7 +357,7 @@ internal sealed class FflogsUploadSession : IDisposable
         if (Directory.GetFiles(directory, "*.log").Length == 0)
             throw new FflogsUploadFailure(FflogsUploadProtocol.NoLog, "No Network log file was found.");
         EnsureUploadableLog(LatestLog(directory));
-        current.StartLiveLog(directory, options.Region, RegionCode, options.Visibility, options.GuildId,
+        current.StartLiveLog(directory, options.Region, ParserRegion, options.Visibility, options.GuildId,
             options.Description, options.IncludePreviousFights);
     }
 
@@ -371,12 +371,14 @@ internal sealed class FflogsUploadSession : IDisposable
         }
     }
 
-    // The parser's own region switch; the report's server region comes from the options.
-    private string RegionCode
+    // The region the parser is told. It compares FF Logs' region numbers strictly, so a name such
+    // as "CN" would count as "some other region". It only singles out China and Korea (their
+    // patches used to arrive later); every global region gives the same result as North America.
+    private int ParserRegion
     {
         get
         {
-            lock (sync) return chineseSite ? "CN" : "NA";
+            lock (sync) return chineseSite ? FflogsUploadProtocol.ChineseRegion : 1;
         }
     }
 

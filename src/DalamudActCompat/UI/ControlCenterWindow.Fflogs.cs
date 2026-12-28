@@ -616,7 +616,7 @@ public sealed partial class ControlCenterWindow
 
         DactUi.BeginField(text.Get("区域", "Region"));
         // FF Logs' own region numbers (FflogsSettings.UploadRegion).
-        var regionValues = chinese ? new[] { 1 } : new[] { 1, 2, 3, 6 };
+        var regionValues = chinese ? new[] { FflogsUploadProtocol.ChineseRegion } : new[] { 1, 2, 3, 6 };
         var regionNames = chinese ? new[] { "CN" } : new[] { "NA", "EU", "JP", "OC" };
         var region = Math.Max(0, Array.IndexOf(regionValues, configuration.Fflogs.UploadRegion));
         if (DactUi.Select("fflogs-region", regionNames, ref region, disabled: regionNames.Length == 1))

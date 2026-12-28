@@ -110,7 +110,7 @@ public sealed class IinactAdapter : IParserEngine
 
             if (!parserEnabled())
             {
-                SetStatus(ParserState.Disabled, "FFXIV_ACT_Plugin is disabled in the embedded plugin manager.");
+                SetStatus(ParserState.Disabled, "Parsing or its system plugin is switched off.");
                 return;
             }
 

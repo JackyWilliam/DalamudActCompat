@@ -302,8 +302,8 @@ public sealed class SettingsWindow : Window
         ImGui.BulletText(text.Get("银山雀儿 / SilverDasher（共享 Host 最后加载）", "SilverDasher (loaded last in the shared Host)"));
         ImGui.SameLine();
         ImGui.TextDisabled(text.Get(
-            "使用独立事件队列与专属内存权限上下文。",
-            "Uses an independent event queue and dedicated memory-permission context."));
+            "不随 DACT 提供，需要自行导入完整 ZIP。",
+            "Not included with DACT; import its complete ZIP yourself."));
         ImGui.BulletText(text.Get("抹茶 / Cafe.Matcha（最后启动）", "Cafe.Matcha (started last)"));
         ImGui.SameLine();
         ImGui.TextDisabled(text.Get(
@@ -324,9 +324,12 @@ public sealed class SettingsWindow : Window
         permissionsChanged |= DrawPluginPermissions(
             "triggernometry",
             BundledActPluginCapabilities.Triggernometry);
-        permissionsChanged |= DrawPluginPermissions(
-            "silverdasher",
-            BundledActPluginCapabilities.SilverDasher);
+        if (installedPlugins.Any(plugin => plugin.Manifest.Id == "silverdasher"))
+        {
+            permissionsChanged |= DrawPluginPermissions(
+                "silverdasher",
+                BundledActPluginCapabilities.SilverDasher);
+        }
         if (installedPlugins.Any(plugin => plugin.Manifest.Id == "simulant"))
         {
             permissionsChanged |= DrawPluginPermissions(

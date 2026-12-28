@@ -21,6 +21,10 @@ public sealed record GameRegionSelection(
 
     public bool HasDetectedRegion => NativeClientLanguageCode is >= 0 and <= 4;
 
+    // The client that is really running, for anything shared with other players. A region chosen by
+    // hand only steers how this PC treats the game, so it counts only while the client is unknown.
+    public HostGameRegion? ClientRegion => HasDetectedRegion ? DetectedRegion : IsManualOverride ? EffectiveRegion : null;
+
     public HostGameContext ToHostContext() => new(EffectiveRegion, ClientLanguage);
 }
 

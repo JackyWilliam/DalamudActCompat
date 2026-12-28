@@ -373,7 +373,7 @@ namespace DalamudActCompat.Host.FflogsUpload
 
         // Two-pass parse: scan raids, then replay each in isolation to build a per-fight
         // master table scoped to that raid.
-        public async Task<List<FightUpload>> ProcessLogAsync(string logPath, string reportCode, string regionCode,
+        public async Task<List<FightUpload>> ProcessLogAsync(string logPath, string reportCode, int parserRegion,
             CancellationToken cancellationToken = default)
         {
             await StartParserAsync().ConfigureAwait(false);
@@ -393,7 +393,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                 SendMessage(new { message = "set-report-code", id = 0, reportCode });
                 if (startDateMs.HasValue) SendSetStartDate(startDateMs.Value);
 
-                await ParseFileInBatchesAsync(logPath, regionCode, true, Array.Empty<object>(), cancellationToken).ConfigureAwait(false);
+                await ParseFileInBatchesAsync(logPath, parserRegion, true, Array.Empty<object>(), cancellationToken).ConfigureAwait(false);
 
                 var scannedResponses = SendMessageAndCollect(new { message = "collect-scanned-raids", id = 1 });
                 var scannedRaidsElement = FindResponseByChannel(scannedResponses, "collect-scanned-raids-completed");
@@ -425,7 +425,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                     using (var raidsDoc = JsonDocument.Parse(raidsToUploadJson))
                     {
                         var raidsElement = raidsDoc.RootElement.Clone();
-                        await ParseFileInBatchesAsync(logPath, regionCode, false, raidsElement, cancellationToken).ConfigureAwait(false);
+                        await ParseFileInBatchesAsync(logPath, parserRegion, false, raidsElement, cancellationToken).ConfigureAwait(false);
                     }
 
                     var fightsResponses = SendMessageAndCollect(new
@@ -501,7 +501,7 @@ namespace DalamudActCompat.Host.FflogsUpload
         // parse it, upload committed fights, then clear those fights before reading more.
         public async Task<IncrementalUploadResult> ProcessAndUploadLogAsync(
             string logPath,
-            string regionCode,
+            int parserRegion,
             Func<int, Task<string>> createReport,
             Func<string, FightData, int, long, long, Task> onFightComplete,
             CancellationToken cancellationToken = default)
@@ -543,7 +543,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                     if (batch.Lines.Count > 0)
                     {
                         EnsureUploadableBatch(batch);
-                        SendParseLines(logPath, batch, regionCode);
+                        SendParseLines(logPath, batch, parserRegion);
                         position = batch.CurrentPosition;
                     }
 
@@ -627,7 +627,7 @@ namespace DalamudActCompat.Host.FflogsUpload
             return long.TryParse(eventsString.Substring(lineStart, pipe - lineStart), out lastRelativeMs);
         }
 
-        private async Task ParseFileInBatchesAsync(string logPath, string regionCode, bool scanning, object raidsToUpload,
+        private async Task ParseFileInBatchesAsync(string logPath, int parserRegion, bool scanning, object raidsToUpload,
             CancellationToken cancellationToken)
         {
             long position = 0;
@@ -640,7 +640,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                 if (batch.Lines.Count > 0)
                 {
                     EnsureUploadableBatch(batch);
-                    SendParseLines(logPath, batch, regionCode, scanning, raidsToUpload);
+                    SendParseLines(logPath, batch, parserRegion, scanning, raidsToUpload);
                     lineCount += batch.Lines.Count;
                 }
 
@@ -655,7 +655,7 @@ namespace DalamudActCompat.Host.FflogsUpload
         private void SendParseLines(
             string logPath,
             LogFileHelper.LogFileBatch batch,
-            string regionCode,
+            int parserRegion,
             bool scanning = false,
             object raidsToUpload = null)
         {
@@ -665,7 +665,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                 id = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 lines = batch.Lines,
                 scanning,
-                selectedRegion = regionCode,
+                selectedRegion = parserRegion,
                 raidsToUpload = raidsToUpload ?? Array.Empty<object>(),
                 logFilePosition = new
                 {
@@ -679,7 +679,7 @@ namespace DalamudActCompat.Host.FflogsUpload
         private async Task<long> ParseAvailableLogBatchesAsync(
             string logPath,
             long position,
-            string regionCode,
+            int parserRegion,
             bool scanning,
             object raidsToUpload,
             Func<LogFileHelper.LogFileBatch, Task> afterParse,
@@ -693,7 +693,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                 if (batch.Lines.Count > 0)
                 {
                     EnsureUploadableBatch(batch);
-                    SendParseLines(logPath, batch, regionCode, scanning, raidsToUpload);
+                    SendParseLines(logPath, batch, parserRegion, scanning, raidsToUpload);
                     position = batch.CurrentPosition;
                     if (afterParse != null)
                         await afterParse(batch).ConfigureAwait(false);
@@ -791,7 +791,7 @@ namespace DalamudActCompat.Host.FflogsUpload
 
         // Tail the newest log file, uploading fights as they complete.
         public async Task StartLiveLogAsync(
-            string logDirectory, string regionCode, bool uploadPreviousFights,
+            string logDirectory, int parserRegion, bool uploadPreviousFights,
             Func<string, FightData, int, long, long, Task> onFightComplete,
             CancellationToken cancellationToken = default)
         {
@@ -837,7 +837,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                     lastPosition = await ParseAvailableLogBatchesAsync(
                         logPath,
                         0,
-                        regionCode,
+                        parserRegion,
                         false,
                         Array.Empty<object>(),
                         async batch =>
@@ -857,7 +857,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                     lastPosition = await ParseAvailableLogBatchesAsync(
                         logPath,
                         contextPosition,
-                        regionCode,
+                        parserRegion,
                         false,
                         Array.Empty<object>(),
                         null,
@@ -874,7 +874,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                         lastPosition = await ParseAvailableLogBatchesAsync(
                             logPath,
                             lastPosition,
-                            regionCode,
+                            parserRegion,
                             false,
                             Array.Empty<object>(),
                             batch =>
@@ -907,7 +907,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                                     lastPosition = await ParseAvailableLogBatchesAsync(
                                         logPath,
                                         lastPosition,
-                                        regionCode,
+                                        parserRegion,
                                         false,
                                         Array.Empty<object>(),
                                         null,

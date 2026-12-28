@@ -64,6 +64,7 @@ internal sealed class AccountClient : IDisposable
     private int sendingClear;
     private int stopping;
     private int unreadyStarts;
+    private int programRuns;
 
     // prepareExecutable 返回校验过的程序，或抛出 AccountProgramException。loopbackSite 只供测试。
     public AccountClient(Func<FileStream> prepareExecutable, Func<AccountHello> describe, PluginLogger? logger = null,
@@ -81,6 +82,7 @@ internal sealed class AccountClient : IDisposable
     // 在账号程序的接收线程上触发，不在游戏主线程。
     public event Action<CloudBanNotice>? BanReceived;
     public event Action<CloudBanNotice?>? BanLifted;
+    public event Action<HuntView>? HuntsReceived;
 
     public CloudClientSnapshot Snapshot => gate.Snapshot;
     public AccountFriends Friends { get; }
@@ -89,6 +91,9 @@ internal sealed class AccountClient : IDisposable
     // 不为空表示程序起不来、也不会自动重试，界面要给出重试按钮。
     public string? Problem => problem;
     internal int ProcessId => program?.ProcessId ?? 0;
+
+    // 程序第几次启动成功。新进程不记得之前发给它的内容，使用者据此知道要重新发。
+    internal int ProgramRuns => Volatile.Read(ref programRuns);
 
     public void Start() => worker = Task.Run(RunAsync);
 
@@ -323,6 +328,7 @@ internal sealed class AccountClient : IDisposable
                 }
             }
             unreadyStarts = 0;
+            Interlocked.Increment(ref programRuns);
             logger?.Information($"Account program {running.ProcessId} is ready.");
             await running.WatchAsync(update => Receive(running, update), watchIdleLimit, lifetime.Token).ConfigureAwait(false);
         }
@@ -344,6 +350,7 @@ internal sealed class AccountClient : IDisposable
         if (update.Account is { } account) Apply(source, account);
         if (update.Conversation is { } conversation) Friends.Receive(conversation);
         if (update.Friends is { } friends) Friends.Receive(friends);
+        if (update.Hunts is { } hunts) HuntsReceived?.Invoke(hunts);
         // 至少每 5 秒有一帧，顺便检查区服有没有识别出来。
         if (describe() != sentHello) _ = RefreshHelloAsync();
 

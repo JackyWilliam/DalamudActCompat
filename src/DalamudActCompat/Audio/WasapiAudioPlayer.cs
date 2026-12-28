@@ -40,7 +40,7 @@ internal sealed class WasapiAudioPlayer : IDisposable
             return Task.CompletedTask;
         }
 
-        var device = AudioDeviceCatalog.TryResolveOutputDevice(outputDeviceId, out fellBackToDefaultDevice);
+        var device = OpenDevice(outputDeviceId, out fellBackToDefaultDevice);
         if (device is null)
         {
             reportError("No active Windows audio output device is available for native TTS playback.");
@@ -88,7 +88,7 @@ internal sealed class WasapiAudioPlayer : IDisposable
             return Task.CompletedTask;
         }
 
-        var device = AudioDeviceCatalog.TryResolveOutputDevice(outputDeviceId, out fellBackToDefaultDevice);
+        var device = OpenDevice(outputDeviceId, out fellBackToDefaultDevice);
         if (device is null)
         {
             reportError("No active Windows audio output device is available for Edge Neural TTS playback.");
@@ -168,7 +168,7 @@ internal sealed class WasapiAudioPlayer : IDisposable
             oldestSfx?.Stop();
         }
 
-        var device = AudioDeviceCatalog.TryResolveOutputDevice(outputDeviceId, out fellBackToDefaultDevice);
+        var device = OpenDevice(outputDeviceId, out fellBackToDefaultDevice);
         if (device is null)
         {
             reportError("No active Windows audio output device is available for sound playback.");
@@ -192,6 +192,28 @@ internal sealed class WasapiAudioPlayer : IDisposable
             }
         });
         return true;
+    }
+
+    // Windows lets a device only be used from the kind of thread that opened it. Playing happens on
+    // pool threads, but buttons and overlays ask on the game's own thread, which is of the other kind.
+    private static MMDevice? OpenDevice(string? deviceId, out bool fellBackToDefault)
+    {
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+        {
+            return AudioDeviceCatalog.TryResolveOutputDevice(deviceId, out fellBackToDefault);
+        }
+
+        var opening = Task.Run(() => (Device: AudioDeviceCatalog.TryResolveOutputDevice(deviceId, out var fellBack), FellBack: fellBack));
+        // A wait with a limit: a stuck audio driver must not freeze the game.
+        if (!opening.Wait(TimeSpan.FromSeconds(2)))
+        {
+            _ = opening.ContinueWith(static late => late.Result.Device?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
+            fellBackToDefault = false;
+            return null;
+        }
+
+        fellBackToDefault = opening.Result.FellBack;
+        return opening.Result.Device;
     }
 
     public void StopAll()

@@ -2,6 +2,7 @@ using Dalamud.Game.Command;
 using DalamudActCompat.Ai;
 using DalamudActCompat.Audio;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
 using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Interface.ImGuiNotification;
@@ -106,6 +107,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ThirdPartyPluginNoticeWindow thirdPartyPluginNoticeWindow;
     private readonly CloudBanNoticeWindow cloudBanNoticeWindow;
     private readonly Day0HookNoticeWindow day0HookNoticeWindow;
+    private readonly ProjectAnnouncementWindow projectAnnouncementWindow;
     private volatile string? shownDay0NoticeGameVersion;
     private readonly CloudRoleNotice cloudAdministratorNotice;
     private readonly CloudRoleNotice cloudSponsorNotice;
@@ -114,6 +116,11 @@ public sealed class Plugin : IDalamudPlugin
     private readonly AccountClient accountClient;
     private readonly AccountBackups accountBackups;
     private readonly FriendsUiManager friendsUi;
+    private readonly DalamudActCompat.HuntIntel.HuntIntelFeature huntIntel;
+    private readonly DalamudActCompat.HuntIntel.HuntGameMessages huntMessages;
+    private readonly HuntIntelWindow huntIntelWindow;
+    private readonly HuntGuideWindow huntGuideWindow;
+    private bool huntGuideAsked;
     private readonly FriendsNotificationSound friendsNotificationSound;
     private readonly NativeAudioManager nativeAudioManager;
     private readonly FriendDutySnapshotProvider friendDutyProvider;
@@ -252,7 +259,9 @@ public sealed class Plugin : IDalamudPlugin
         IPartyList partyList,
         IObjectTable objectTable,
         ITextureProvider textureProvider,
-        IDutyState dutyState)
+        IDutyState dutyState,
+        IFateTable fateTable,
+        IAetheryteList aetheryteList)
     {
         this.objectTable = objectTable;
         this.partyList = partyList;
@@ -316,9 +325,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             var selection = ResolveGameRegionSelection();
             if (!selection.IsManualOverride && !selection.HasDetectedRegion) return null;
-            return selection.EffectiveRegion == HostGameRegion.Chinese
-                ? CloudBackupRegions.Chinese
-                : CloudBackupRegions.Global;
+            return CloudBackupRegions.Code(selection.EffectiveRegion);
         };
         // Sign-in, friends and cloud backup live in a separate program (docs/account-program.md).
         // It starts at the end of this constructor, once everything that listens to it exists.
@@ -559,7 +566,7 @@ public sealed class Plugin : IDalamudPlugin
         nativeAudioManager = new NativeAudioManager(
             () => configuration.Audio,
             new EdgeTtsDalamudClient(pluginInterface, commandManager),
-            (speechText, source) => hostSupervisor.RequestTts(speechText, source),
+            (speechText, source, speedPercent) => hostSupervisor.RequestTts(speechText, source, speedPercent),
             IsFoxTtsAvailableInSharedHost,
             Path.Combine(paths.ConfigDirectory, "AudioCache", "EdgeTTS"),
             logger,
@@ -591,7 +598,9 @@ public sealed class Plugin : IDalamudPlugin
             ResolveCombatLogDirectory,
             framework,
             encounterModeStateProvider.Read,
-            () => configuration.EmbeddedPlugins.FfxivActPluginEnabled,
+            // Every start and restart goes through this one question, so nothing brings the parser
+            // back behind the player's back: not a log folder change, a plugin update or a restore.
+            () => configuration.EnableParsing && configuration.EmbeddedPlugins.FfxivActPluginEnabled,
             () => configuration.EmbeddedPlugins.OverlayPluginEnabled,
             fflogsEstimateService.CaptureAvailableEstimates,
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds));
@@ -891,7 +900,7 @@ public sealed class Plugin : IDalamudPlugin
                 "Assets",
                 "Sounds",
                 $"friend-message-{soundIndex + 1}.mp3");
-            nativeAudioManager.PlaySoundFile(soundPath, 100, "ui-test");
+            return nativeAudioManager.PlaySoundFile(soundPath, 100, "ui-test");
         };
         friendsUi = new FriendsUiManager(accountClient.Friends, settingsWindow.OpenFriends, configuration,
             playNotificationSound: () => friendsNotificationSound.Play(configuration.FriendNotificationSound, configuration.FriendNotificationSoundVolume),
@@ -900,6 +909,24 @@ public sealed class Plugin : IDalamudPlugin
         settingsWindow.PreviewFriendNotificationSound = sound => friendsNotificationSound.Play(sound, configuration.FriendNotificationSoundVolume, replace: true);
         friendDutyProvider = new FriendDutySnapshotProvider(dataManager, log);
         settingsWindow.Friends = friendsUi;
+        var huntLinks = new DalamudActCompat.HuntIntel.HuntGameLinks(gameGui, chatGui, dataManager);
+        huntIntel = new DalamudActCompat.HuntIntel.HuntIntelFeature(configuration, text,
+            new DalamudActCompat.HuntIntel.HuntGameReader(clientState, playerState, objectTable, fateTable, condition, dataManager,
+                () => CloudBackupRegions.Code(ResolveGameRegionSelection().ClientRegion), logger.Warning),
+            new DalamudActCompat.HuntIntel.HuntNames(dataManager), accountClient.SendAsync, () => accountClient.ProgramRuns,
+            huntLinks.OpenMap, huntLinks.Print, (speech, speed) => nativeAudioManager.Speak(speech, speedPercent: speed), logger.Warning,
+            new DalamudActCompat.HuntIntel.HuntTravelGame(services.PluginInterface, clientState, playerState, objectTable, condition, partyList, aetheryteList, dataManager, logger.Warning),
+            CreateHuntOutside());
+        huntMessages = new DalamudActCompat.HuntIntel.HuntGameMessages(chatGui, huntIntel.Hear, logger.Warning);
+        settingsWindow.Hunts = huntIntel;
+        huntIntelWindow = new HuntIntelWindow(huntIntel, text, logoTexture, SaveConfiguration, settingsWindow.OpenHunts);
+        settingsWindow.StartHuntGuide = () =>
+        {
+            huntGuideAsked = true;
+            huntGuideWindow.Restart();
+        };
+        settingsWindow.OpenHuntWindow = huntIntel.OpenList = () => huntIntelWindow.IsOpen = true;
+        accountClient.HuntsReceived += huntIntel.Receive;
         settingsWindow.GetOverlayWebSocket = () => actRuntime.OverlayWebSocketEndpoint;
         settingsWindow.ApplyOverlayWebSocket = async (address, port) =>
         {
@@ -993,6 +1020,7 @@ public sealed class Plugin : IDalamudPlugin
             }
         };
         framework.Update += OnFrameworkUpdateForScenes;
+        framework.Update += OnFrameworkUpdateForHunts;
         // 扩展 rows show each extension's run state from whichever Host runs it.
         settingsWindow.HostSnapshots = () => [hostSupervisor.Snapshot, matchaHostSupervisor.Snapshot, genericHostSupervisor.Snapshot];
         coreResourceDownloadWindow = new CoreResourceDownloadWindow(
@@ -1006,6 +1034,28 @@ public sealed class Plugin : IDalamudPlugin
             text,
             logoTexture,
             AcknowledgeDay0FallbackNotice);
+        projectAnnouncementWindow = new ProjectAnnouncementWindow(
+            text,
+            configuration.AcknowledgedAnnouncementId,
+            CanShowNotice,
+            id =>
+            {
+                configuration.AcknowledgedAnnouncementId = id;
+                SaveConfiguration();
+            });
+        huntGuideWindow = new HuntGuideWindow(huntIntel, text, () => huntGuideAsked || !configuration.HuntGuideDone,
+            () =>
+            {
+                huntGuideAsked = false;
+                configuration.HuntGuideDone = true;
+                SaveConfiguration();
+            },
+            // On its own it waits: one question at a time, and the worlds to choose from are only known
+            // in the game. Whoever asks for it gets it right away.
+            () => huntGuideAsked || CanShowNotice() && !projectAnnouncementWindow.IsOpen && services.ClientState.IsLoggedIn, SaveConfiguration)
+        {
+            IsOpen = true,
+        };
         cloudAdministratorNotice = new CloudRoleNotice(text, administratorIcon, (username, grantId) =>
             StartAccountRequest(new AccountRequest
                 { Operation = AccountProtocol.AcknowledgeAdministrator, Username = username, Id = grantId }));
@@ -1034,6 +1084,7 @@ public sealed class Plugin : IDalamudPlugin
         meterWindowSystem.AddWindow(roleSplitHealerWindow);
         windowSystem.AddWindow(meterStyleEditorWindow);
         windowSystem.AddWindow(combatDetailWindow);
+        windowSystem.AddWindow(huntIntelWindow);
         windowSystem.AddWindow(simplifiedHomeWindow);
         settingsWindow.HotkeyEditor = overlayHotkeyEditor;
         windowSystem.AddWindow(settingsWindow);
@@ -1043,6 +1094,8 @@ public sealed class Plugin : IDalamudPlugin
         windowSystem.AddWindow(coreResourceDownloadWindow);
         windowSystem.AddWindow(cloudBanNoticeWindow);
         windowSystem.AddWindow(day0HookNoticeWindow);
+        windowSystem.AddWindow(projectAnnouncementWindow);
+        windowSystem.AddWindow(huntGuideWindow);
         windowSystem.AddWindow(launcherWindow);
         windowSystem.AddWindow(searchWindow);
         windowSystem.AddWindow(feedbackWindow);
@@ -1160,6 +1213,8 @@ public sealed class Plugin : IDalamudPlugin
         settingsWindow.Detach();
         progressionTracker.Dispose();
         services.Framework.Update -= OnFrameworkUpdateForScenes;
+        services.Framework.Update -= OnFrameworkUpdateForHunts;
+        accountClient.HuntsReceived -= huntIntel.Receive;
         statusWindow.Detach();
         windowSystem.RemoveAllWindows();
         meterWindowSystem.RemoveAllWindows();
@@ -1243,6 +1298,8 @@ public sealed class Plugin : IDalamudPlugin
             RestrictWindowsToAuthenticationGate();
             using var signedOutAppearanceFrame = DactTheme.PushFrame();
             windowSystem.Draw();
+            // What the player's own game shows is announced without an account too.
+            DrawHuntAlerts();
             return;
         }
         if (SkinCatalog.ClaimSeasonal(configuration.Appearance, DateTime.Now) is { } gift) settingsWindow.ReceiveSkin(gift);
@@ -1275,10 +1332,12 @@ public sealed class Plugin : IDalamudPlugin
                                          coreResourceDownloadWindow.IsOpen ||
                                          cloudBanNoticeWindow.IsOpen ||
                                          day0HookNoticeWindow.IsOpen ||
+                                         projectAnnouncementWindow.IsVisible ||
+                                         huntGuideWindow.IsVisible ||
                                          cloudAdministratorNotice.IsOpen ||
                                          cloudSponsorNotice.IsOpen ||
                                          simplifiedHomeWindow.IsOpen ||
-                                         meterStyleEditorWindow.IsOpen || friendsUi.AnyOpen;
+                                         meterStyleEditorWindow.IsOpen || huntIntelWindow.IsOpen || friendsUi.AnyOpen;
         OverlayEditShield.Draw(
             actRuntime.HasVisibleLegacyEditingOverlay,
             hasVisibleManagementWindow);
@@ -1296,6 +1355,72 @@ public sealed class Plugin : IDalamudPlugin
         friendsUi.Draw(settingsWindow.IsOpen, services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat]);
         cloudAdministratorNotice.Draw(accountClient.Snapshot);
         if (!cloudAdministratorNotice.IsOpen) cloudSponsorNotice.Draw(accountClient.Snapshot);
+        DrawHuntAlerts();
+    }
+
+    // On the other side of the screen from the friends' message bubbles, so the two never overlap.
+    private void DrawHuntAlerts()
+        => huntIntel.Draw(services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat], !configuration.FriendNotificationsOnRight);
+
+    private DalamudActCompat.HuntIntel.HuntOutside CreateHuntOutside()
+    {
+        var windows = new DalamudActCompat.Host.WindowsNotificationCenter(
+            exception => logger.Warning("A Windows notification could not be shown: " + exception.Message), namesProcess: false);
+        // The Chinese Dalamud keeps repositories on a tab of its own that others lack. The same name
+        // has a different number there, so it is looked up while running instead of compiled in.
+        var underPlugins = Enum.TryParse<SettingsOpenKind>("Plugin", out var repositories);
+        if (!underPlugins) Enum.TryParse("Experimental", out repositories);
+        return new(GameForegroundDetector.IsCurrentProcessForeground,
+            // Showing one takes Windows a few milliseconds, which a frame of the game does not have.
+            (title, detail) => Task.Run(() => windows.TryShow(title, detail ?? string.Empty)),
+            ReadServerTime,
+            underPlugins,
+            () => services.PluginInterface.OpenDalamudSettingsTo(repositories),
+            (plugin, installed) => services.PluginInterface.OpenPluginInstallerTo(
+                installed ? PluginInstallerOpenKind.InstalledPlugins : PluginInstallerOpenKind.AllPlugins, plugin),
+            OpenOtherPlugin,
+            () => nativeAudioManager.EffectiveBackend switch
+            {
+                ResolvedTtsBackend.ExternalFoxTts => DalamudActCompat.HuntIntel.HuntVoice.FoxTts,
+                ResolvedTtsBackend.EdgeTtsDalamud when !configuration.Audio.EdgeTtsOverrideOptions => DalamudActCompat.HuntIntel.HuntVoice.EdgePlugin,
+                _ => DalamudActCompat.HuntIntel.HuntVoice.Other,
+            });
+    }
+
+    private void OpenOtherPlugin(string name)
+    {
+        try
+        {
+            var plugin = services.PluginInterface.InstalledPlugins.FirstOrDefault(plugin => plugin.InternalName == name && plugin.IsLoaded);
+            if (plugin is { HasConfigUi: true }) plugin.OpenConfigUi();
+            else if (plugin is { HasMainUi: true }) plugin.OpenMainUi();
+            // A fork that works the same goes by another name, but the installer still leads to it.
+            else services.PluginInterface.OpenPluginInstallerTo(PluginInstallerOpenKind.InstalledPlugins, name);
+        }
+        catch (Exception exception)
+        {
+            // This runs the other plugin's own code, whose failure must not break our window.
+            logger.Warning($"The window of {name} could not be opened: {exception.Message}");
+        }
+    }
+
+    // Countdowns are shown to the second, and the player's own clock may be minutes off.
+    private static long ReadServerTime()
+    {
+        try
+        {
+            return FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.GetServerTime();
+        }
+        catch (Exception)
+        {
+            return DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        }
+    }
+
+    // A banned account stops every DACT feature, this one included.
+    private void OnFrameworkUpdateForHunts(IFramework _)
+    {
+        if (Volatile.Read(ref cloudAccessBlocked) == 0) huntIntel.Update();
     }
 
     private bool IsDactAccessAllowed()
@@ -1512,6 +1637,7 @@ public sealed class Plugin : IDalamudPlugin
         day0HookNoticeWindow.CloseWithoutAcknowledging();
         meterStyleEditorWindow.IsOpen = false;
         combatDetailWindow.IsOpen = false;
+        huntIntelWindow.IsOpen = false;
         simplifiedHomeWindow.IsOpen = false;
         searchWindow.IsOpen = false;
         feedbackWindow.IsOpen = false;
@@ -1934,6 +2060,7 @@ public sealed class Plugin : IDalamudPlugin
         thirdPartyPluginNoticeWindow.IsOpen = false;
         day0HookNoticeWindow.CloseWithoutAcknowledging();
         meterStyleEditorWindow.IsOpen = false;
+        huntIntelWindow.IsOpen = false;
         // Restoring account access should not open the simplified home either.
         // Explicitly entering simplified mode still opens it via the default above.
         simplifiedHomeWindow.IsOpen = openHome;
@@ -2047,6 +2174,9 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "status":
                 OpenStatusWindow("command status");
+                break;
+            case "hunt":
+                huntIntelWindow.ToggleAnimated();
                 break;
             case "audio":
                 settingsWindow.OpenAudioSettings();
@@ -3544,6 +3674,7 @@ public sealed class Plugin : IDalamudPlugin
             installed.Manifest.Version,
             ActPluginPackageInstaller.GetRequestedCapabilities(installed.Manifest)
                 .Concat(BundledActPluginCapabilities.FullPermissionConfirmation
+                    .Append((PluginId: SilverDasherCompatibility.PluginId, Capabilities: BundledActPluginCapabilities.SilverDasher))
                     .FirstOrDefault(entry => entry.PluginId.Equals(installed.Manifest.Id, StringComparison.OrdinalIgnoreCase))
                     .Capabilities ?? [])
                 .Distinct().ToArray(),
@@ -4514,7 +4645,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         SaveConfiguration();
         logger.Information(enableFullFunctionality
-            ? "All declared capabilities were enabled for bundled ACT plugins, including SilverDasher and Matcha, by user choice."
+            ? "All declared capabilities were enabled for bundled ACT plugins, including Matcha, by user choice."
             : "Bundled ACT plugin permissions were reset to safe defaults by user choice.");
     }
 
@@ -5349,6 +5480,8 @@ public sealed class Plugin : IDalamudPlugin
         await banTask.ConfigureAwait(false);
         await ShutdownBackgroundOperationsAsync().ConfigureAwait(false);
         friendsUi.Dispose();
+        huntMessages.Dispose();
+        huntIntel.Dispose();
         friendsNotificationSound.Dispose();
         await accountClient.StopAsync().ConfigureAwait(false);
         // The provider captures this plugin instance; drop it so an unloaded plugin is not
@@ -5476,6 +5609,16 @@ public sealed class Plugin : IDalamudPlugin
         shownDay0NoticeGameVersion = status.GameVersion;
         day0HookNoticeWindow.Show(status);
     }
+
+    // These can wait: never over a fight or a duty, and never on top of a window that has to be
+    // answered before DACT works.
+    private bool CanShowNotice()
+        => IsDactAccessAllowed() &&
+           !thirdPartyPluginNoticeWindow.IsOpen &&
+           !coreResourceDownloadWindow.IsOpen &&
+           !day0HookNoticeWindow.IsOpen &&
+           !services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] &&
+           !services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty];
 
     private void AcknowledgeDay0FallbackNotice(string gameVersion)
     {

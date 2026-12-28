@@ -88,6 +88,11 @@ internal static class PortableConfigurationDefaults
         value.Remove(nameof(PluginConfiguration.Version));
         value.Remove(nameof(PluginConfiguration.LogDirectory));
         value.Remove(nameof(PluginConfiguration.ActPluginDirectory));
+        // Pressing "Got it" on a notice is not a setting. Counted as one, a fresh installation
+        // would push out the player's real backup right after the first notice.
+        value.Remove(nameof(PluginConfiguration.AcknowledgedAnnouncementId));
+        value.Remove(nameof(PluginConfiguration.HuntGuideDone));
+        value.Remove(nameof(PluginConfiguration.LastDay0HookNoticeGameVersion));
         foreach (var id in value.SelectTokens("Meter..Slots[*].Id")
                      .Concat(value.SelectTokens("Meter.RoleSplitDamageSlots[*].Id"))
                      .Concat(value.SelectTokens("Meter.RoleSplitHealerSlots[*].Id")).ToArray())

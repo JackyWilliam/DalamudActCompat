@@ -52,6 +52,7 @@ public sealed partial class ControlCenterWindow : Window
         // New pages go at the end: the hidden-skin discovery counts visits by page number (the first
         // six unlock a skin, see VisitPage). The order in the rail comes from NavigationEntries.
         Fflogs,
+        Hunts,
     }
 
     private enum CloudAuthenticationPage
@@ -513,6 +514,7 @@ public sealed partial class ControlCenterWindow : Window
             if (selectedPage == Page.Friends && (Friends is null || !cloudSnapshot.CanUseDact)) selectedPage = Page.Overview;
             if (selectedPage != Page.Friends) friendNotificationsPage = false;
             if (selectedPage != Page.Fflogs) fflogsUploadSettingsPage = false;
+            if (selectedPage != Page.Hunts) huntSettingsPage = false;
             if (selectedPage != Page.Diagnostics)
             {
                 scenesPage = false;
@@ -528,6 +530,7 @@ public sealed partial class ControlCenterWindow : Window
                     Page.History => DrawHistoryPage(),
                     Page.Fflogs => DrawFflogsPage(),
                     Page.Friends => DrawFriendsPage(),
+                    Page.Hunts => DrawHuntsPage(),
                     Page.Ai => DrawAiPage(cloudSnapshot),
                     Page.Overlays => DrawOverlays(),
                     Page.Extensions => DrawExtensions(out hostConfigurationChanged),
@@ -724,7 +727,7 @@ public sealed partial class ControlCenterWindow : Window
         var unreadMessages = friendsSnapshot?.Conversations.Values.Where(c => c.Unread).Sum(c => Math.Max(1, c.UnreadCount)) ?? 0;
         DactUi.StatTiles(
             new("pulse", text.Get("解析器", "Parser"), LocalizeState(parserStatus.State), running ? palette.Accent : palette.Gold,
-                running ? text.Get("两个系统插件已加载", "Both system plugins loaded") : parserStatus.Message),
+                running ? text.Get("两个系统插件已加载", "Both system plugins loaded") : ParserMessage()),
             new("plug", text.Get("扩展", "Extensions"), text.Format($"{enabledPlugins} / {plugins.Count} 已启用", $"{enabledPlugins} / {plugins.Count} enabled"), palette.Text,
                 enabledPlugins == plugins.Count
                     ? text.Get("全部已启用", "All enabled")
@@ -768,7 +771,7 @@ public sealed partial class ControlCenterWindow : Window
         if (DactUi.BeginGrid("home-general-grid", 16))
         {
             var parsing = configuration.EnableParsing;
-            if (DactUi.ToggleRow(text.Get("启用解析", "Enable parsing"), ref parsing)) { configuration.EnableParsing = parsing; changed = true; }
+            if (DactUi.ToggleRow(text.Get("启用解析", "Enable parsing"), ref parsing)) SetParsing(parsing);
             GameRegionSelector.DrawField(text, getGameRegionSelection(), setGameRegionMode);
             // Auto is right for everyone: verified builds keep the packet parser, patch day falls
             // back to hooks. Forcing either side costs data (hooks synthesize fewer line types)
@@ -1339,14 +1342,17 @@ public sealed partial class ControlCenterWindow : Window
             if (!first) DactUi.Divider();
             first = false;
         }
-        foreach (var (id, name, description, capabilities) in new (string, string, string, IReadOnlyList<ActCapability>?)[]
+        foreach (var (id, name, description, capabilities) in new (string Id, string, string, IReadOnlyList<ActCapability>?)[]
                  {
                      ("act.foxtts", "ACT.FoxTTS", text.Get("TTS 语音合成与播报", "TTS speech synthesis and announcements"), null),
                      ("postnamazu", text.Get("鲶鱼精邮差 / PostNamazu", "PostNamazu"), text.Get("游戏命令、标点与本地桥接", "Game commands, markers, and local bridge"), BundledActPluginCapabilities.PostNamazu),
                      ("triggernometry", "Triggernometry", text.Get("触发器、时间轴、TTS 与绘图", "Triggers, timelines, TTS, and drawing"), BundledActPluginCapabilities.Triggernometry),
                      ("silverdasher", text.Get("银山雀儿 / SilverDasher", "SilverDasher"), text.Get("狩猎、临危受命与跨区状态提醒", "Hunts, FATEs, and cross-world status alerts"), BundledActPluginCapabilities.SilverDasher),
                      ("matcha", text.Get("抹茶 / Cafe.Matcha", "Cafe.Matcha"), text.Get("狩猎与临危受命提醒；默认自启动并独占专属 Host", "Hunt and FATE alerts; starts by default in its dedicated Host"), BundledActPluginCapabilities.Matcha),
-                 })
+                 // SilverDasher is not shipped, so a "not installed" row would advertise something
+                 // DACT cannot provide; the row returns as soon as the player imports it.
+                 }.Where(row => row.Id != SilverDasherCompatibility.PluginId ||
+                                installedPlugins.Any(plugin => plugin.Manifest.Id == row.Id)))
         {
             Separator();
             changed |= DrawExtensionEntry(installedPlugins, id, name, description, capabilities, out var extensionChanged);
@@ -2880,7 +2886,7 @@ public sealed partial class ControlCenterWindow : Window
         ImGui.SameLine(0, 10 * s);
         if (ImGui.GetContentRegionAvail().X < 140 * s) ImGui.NewLine();
         else ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (22 * s - ImGui.GetTextLineHeight()) * .5f);
-        DactUi.Wrapped(parserStatus.Message, DactUi.HintColor, DactFonts.Small, ImGui.GetContentRegionAvail().X);
+        DactUi.Wrapped(ParserMessage(), DactUi.HintColor, DactFonts.Small, ImGui.GetContentRegionAvail().X);
         if (!string.IsNullOrWhiteSpace(parserStatus.Detail)) DactUi.Hint(parserStatus.Detail);
         if (DactUi.Button(text.Get("重启解析器", "Restart parser") + "##restart-parser", icon: "reset")) RestartParser();
         var visible = isStatusVisible();
@@ -3062,6 +3068,25 @@ public sealed partial class ControlCenterWindow : Window
             OverlayConnectionMode.Original => text.Get("原样打开（高级）", "Open URL unchanged (advanced)"),
             _ => mode.ToString(),
         };
+
+    // The parser only asks for the switch when it starts, so a change means a restart either way:
+    // switched off, it stops, saves the current fight and does not come back.
+    private void SetParsing(bool enabled)
+    {
+        configuration.EnableParsing = enabled;
+        saveConfiguration();
+        RestartParser();
+    }
+
+    // The parser's own messages are for the log. A switch the player flipped is said in their words.
+    private string ParserMessage()
+    {
+        if (parserStatus.State == ParserState.Running) return parserStatus.Message;
+        if (!configuration.EnableParsing) return text.Get("主页的「启用解析」已关闭", "Enable parsing is switched off on the home page");
+        return parserStatus.State == ParserState.Disabled
+            ? text.Get("系统插件 FFXIV_ACT_Plugin 已停用", "The system plugin FFXIV_ACT_Plugin is switched off")
+            : parserStatus.Message;
+    }
 
     private void RestartParser()
     {

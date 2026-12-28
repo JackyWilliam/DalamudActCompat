@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using DalamudActCompat.Plugin;
+using DalamudActCompat.Protocol;
 
 namespace DalamudActCompat.Compatibility.PluginHost;
 
@@ -534,7 +535,12 @@ public sealed class BundledActPluginManager
             ValidateArtifact(plugin);
         }
 
-        return manifest.Plugins;
+        // Until this version's pack is downloaded the previous one stands in for it, and that one may
+        // still list SilverDasher. Showing it would ask players to accept and install an extension
+        // DACT no longer ships.
+        return manifest.Plugins
+            .Where(plugin => !plugin.Id.Equals(SilverDasherCompatibility.PluginId, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
     }
 
     private static void ValidateArtifact(

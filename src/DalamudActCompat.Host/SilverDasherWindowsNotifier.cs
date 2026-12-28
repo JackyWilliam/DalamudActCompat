@@ -7,7 +7,8 @@ internal sealed class SilverDasherWindowsNotifier : IDisposable
     private const string NotificationTitle = "银山雀儿 / SilverDasher";
     private readonly Control dispatcher;
     private readonly Func<bool> isGameForeground;
-    private readonly WindowsNotificationCenter notificationCenter = new();
+    private readonly WindowsNotificationCenter notificationCenter = new(
+        exception => HostPluginBridge.ReportException("windows-notification", "Notification Center", exception), namesProcess: true);
     private int disposed;
 
     public SilverDasherWindowsNotifier(

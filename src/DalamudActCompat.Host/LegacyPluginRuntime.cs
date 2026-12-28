@@ -273,10 +273,10 @@ internal sealed class LegacyPluginRuntime : IDisposable
         var isolatedTtsWriter = PluginSnapshot
             .Select(plugin => plugin.TtsWriter)
             .FirstOrDefault(writer => writer is not null);
-        Action<string>? hostTtsWriter = isolatedTtsWriter is null
+        Action<string, int>? hostTtsWriter = isolatedTtsWriter is null
             ? null
             : suppressTtsOutput
-                ? text => Console.WriteLine($"test TTS output suppressed: {text}")
+                ? (text, _) => Console.WriteLine($"test TTS output suppressed: {text}")
                 : isolatedTtsWriter;
         HostPluginBridge.ConfigureTtsWriter(hostTtsWriter);
         actMain!.PlayTtsMethod = HostPluginBridge.SendTts;
@@ -404,11 +404,11 @@ internal sealed class LegacyPluginRuntime : IDisposable
         }
     }
 
-    public bool PlayTts(string text)
+    public bool PlayTts(string text, int speedPercent)
     {
         try
         {
-            HostPluginBridge.PlayTtsFromGame(text);
+            HostPluginBridge.PlayTtsFromGame(text, speedPercent);
             return true;
         }
         catch (Exception ex)
@@ -968,6 +968,7 @@ internal sealed class LegacyPluginHandle : IDisposable
 {
     private readonly object instance;
     private readonly MethodInfo deInitPlugin;
+    private readonly FoxTtsSpeed? foxTtsSpeed;
     private readonly Form configurationForm;
     private readonly Thread uiThread;
     private readonly ActPluginData pluginData;
@@ -983,7 +984,8 @@ internal sealed class LegacyPluginHandle : IDisposable
         Thread uiThread,
         ActPluginData pluginData,
         string status,
-        Action<string>? ttsWriter)
+        Action<string, int>? ttsWriter,
+        FoxTtsSpeed? foxTtsSpeed)
     {
         Id = id;
         this.instance = instance;
@@ -993,13 +995,14 @@ internal sealed class LegacyPluginHandle : IDisposable
         this.pluginData = pluginData;
         Status = status;
         TtsWriter = ttsWriter;
+        this.foxTtsSpeed = foxTtsSpeed;
     }
 
     public string Id { get; }
 
     public string Status { get; }
 
-    public Action<string>? TtsWriter { get; }
+    public Action<string, int>? TtsWriter { get; }
 
     public bool OpenConfiguration()
     {
@@ -1065,7 +1068,8 @@ internal sealed class LegacyPluginHandle : IDisposable
         MethodInfo? deInit = null;
         Form? form = null;
         ActPluginData? pluginData = null;
-        Action<string>? ttsWriter = null;
+        Action<string, int>? ttsWriter = null;
+        FoxTtsSpeed? foxTtsSpeed = null;
         var finalStatus = string.Empty;
         var loadContext = AssemblyLoadContext.Default;
         var resolver = new AssemblyDependencyResolver(assemblyPath);
@@ -1176,7 +1180,8 @@ internal sealed class LegacyPluginHandle : IDisposable
                             $"ACT.FoxTTS did not initialize its speech provider: {status.Text}");
                     }
 
-                    ttsWriter = CreateFoxTtsWriter(instance);
+                    foxTtsSpeed = new FoxTtsSpeed(instance);
+                    ttsWriter = CreateFoxTtsWriter(instance, foxTtsSpeed);
                     Console.WriteLine("ACT.FoxTTS speech bridge ready in the external Host.");
                 }
 
@@ -1234,10 +1239,11 @@ internal sealed class LegacyPluginHandle : IDisposable
             thread,
             pluginData!,
             finalStatus,
-            ttsWriter);
+            ttsWriter,
+            foxTtsSpeed);
     }
 
-    private static Action<string> CreateFoxTtsWriter(object plugin)
+    private static Action<string, int> CreateFoxTtsWriter(object plugin, FoxTtsSpeed speed)
     {
         var speak = plugin.GetType().GetMethod(
                         "Speak",
@@ -1246,7 +1252,7 @@ internal sealed class LegacyPluginHandle : IDisposable
                         types: [typeof(string)],
                         modifiers: null)
                     ?? throw new MissingMethodException(plugin.GetType().FullName, "Speak");
-        return message =>
+        return (message, speedPercent) =>
         {
             // FoxTTS' native ACT injector calls Speak on a thread-pool task. Matching that
             // contract avoids serializing network/cache work on the plugin's WinForms thread,
@@ -1255,7 +1261,7 @@ internal sealed class LegacyPluginHandle : IDisposable
             {
                 try
                 {
-                    speak.Invoke(plugin, [message]);
+                    speed.Speak(() => speak.Invoke(plugin, [message]), speedPercent);
                 }
                 catch (TargetInvocationException ex) when (ex.InnerException is not null)
                 {
@@ -1540,6 +1546,8 @@ internal sealed class LegacyPluginHandle : IDisposable
         }
 
         disposed = true;
+        // DeInit saves FoxTTS's settings.
+        foxTtsSpeed?.Close();
         try
         {
             configurationForm.BeginInvoke((Action)(() =>

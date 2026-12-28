@@ -30,7 +30,7 @@ public sealed class NativeAudioManager : IDisposable
 
     private readonly Func<AudioSettings> getSettings;
     private readonly IEdgeTtsBridge edgeTts;
-    private readonly Func<string, string, bool> externalFoxTtsDispatcher;
+    private readonly Func<string, string, int, bool> externalFoxTtsDispatcher;
     private readonly Func<bool> isExternalFoxTtsAvailable;
     private readonly PluginLogger? logger;
     private readonly NativeEdgeTtsSynthesizer? edgeNeuralSynthesizer;
@@ -63,7 +63,7 @@ public sealed class NativeAudioManager : IDisposable
     public NativeAudioManager(
         Func<AudioSettings> getSettings,
         IEdgeTtsBridge edgeTts,
-        Func<string, string, bool> externalFoxTtsDispatcher,
+        Func<string, string, int, bool> externalFoxTtsDispatcher,
         Func<bool> isExternalFoxTtsAvailable,
         string? edgeNeuralCacheDirectory = null,
         PluginLogger? logger = null,
@@ -86,7 +86,7 @@ public sealed class NativeAudioManager : IDisposable
     internal NativeAudioManager(
         Func<AudioSettings> getSettings,
         IEdgeTtsBridge edgeTts,
-        Func<string, string, bool> externalFoxTtsDispatcher,
+        Func<string, string, int, bool> externalFoxTtsDispatcher,
         Func<bool> isExternalFoxTtsAvailable,
         string? edgeNeuralCacheDirectory,
         PluginLogger? logger,
@@ -138,7 +138,8 @@ public sealed class NativeAudioManager : IDisposable
     /// </summary>
     internal event Action<string, string>? SpeechRequested;
 
-    public bool Speak(string text, string source = "dact")
+    // speedPercent is relative to the speed the player set for the voice, whichever voice it is.
+    public bool Speak(string text, string source = "dact", int speedPercent = 100)
     {
         if (Volatile.Read(ref disposed) != 0 || string.IsNullOrWhiteSpace(text))
         {
@@ -152,7 +153,7 @@ public sealed class NativeAudioManager : IDisposable
         }
 
         SpeechRequested?.Invoke(normalizedText, source);
-        var settings = SnapshotSettings();
+        var settings = SnapshotSettings().WithSpeed(speedPercent);
         if (settings.MuteAllTts)
         {
             RecordActivity("Muted", source, clearError: false);
@@ -341,15 +342,7 @@ public sealed class NativeAudioManager : IDisposable
     public AudioRuntimeTelemetry GetTelemetry()
     {
         var settings = SnapshotSettings();
-        var edgeStatus = edgeTts.GetStatus();
-        var edgeDegraded = IsEdgeTtsInBackoff();
-        var edgeUsable = edgeStatus.IsAvailable && !edgeDegraded &&
-                         (settings.TtsBackend == TtsBackendMode.EdgeTtsDalamud || !edgeStatus.IsLegacyV1Protocol);
-        var effectiveEdgeStatus = edgeUsable
-            ? edgeStatus
-            : edgeStatus with { IsIpcReady = false };
-        var foxAvailable = isExternalFoxTtsAvailable();
-        var primary = ResolveActiveBackend(settings, effectiveEdgeStatus, foxAvailable);
+        var primary = GetEffectiveBackend(settings, out var edgeStatus, out var edgeDegraded, out var foxAvailable);
         var effectiveName = primary switch
         {
             ResolvedTtsBackend.EdgeTtsDalamud => "EdgeTTS.Dalamud",
@@ -381,6 +374,19 @@ public sealed class NativeAudioManager : IDisposable
                 lastError,
                 edgeDegraded);
         }
+    }
+
+    /// <summary>The voice a line would be spoken with right now.</summary>
+    internal ResolvedTtsBackend EffectiveBackend => GetEffectiveBackend(SnapshotSettings(), out _, out _, out _);
+
+    private ResolvedTtsBackend GetEffectiveBackend(AudioSettings settings, out EdgeTtsStatus edgeStatus, out bool edgeDegraded, out bool foxAvailable)
+    {
+        edgeStatus = edgeTts.GetStatus();
+        edgeDegraded = IsEdgeTtsInBackoff();
+        var edgeUsable = edgeStatus.IsAvailable && !edgeDegraded &&
+                         (settings.TtsBackend == TtsBackendMode.EdgeTtsDalamud || !edgeStatus.IsLegacyV1Protocol);
+        foxAvailable = isExternalFoxTtsAvailable();
+        return ResolveActiveBackend(settings, edgeUsable ? edgeStatus : edgeStatus with { IsIpcReady = false }, foxAvailable);
     }
 
     internal static IReadOnlyList<ResolvedTtsBackend> BuildBackendOrder(AudioSettings settings)
@@ -588,7 +594,7 @@ public sealed class NativeAudioManager : IDisposable
             ? detail
             : $"{detail} Falling back for this utterance without disabling EdgeTTS.Dalamud.");
 
-        var liveSettings = SnapshotSettings();
+        var liveSettings = SnapshotSettings().WithSpeed(settings.SpeedPercent);
         if (!liveSettings.MuteAllTts && settings.AllowFallback && edgeIndex + 1 < order.Count)
         {
             DispatchAcrossBackends(order, edgeIndex + 1, text, source, liveSettings, forceEdgeProbe: false);
@@ -620,7 +626,7 @@ public sealed class NativeAudioManager : IDisposable
                     return false;
                 }
 
-                if (externalFoxTtsDispatcher(text, source))
+                if (externalFoxTtsDispatcher(text, source, settings.SpeedPercent))
                 {
                     RecordActivity("ACT.FoxTTS (Host)", source, clearError: true);
                     return true;

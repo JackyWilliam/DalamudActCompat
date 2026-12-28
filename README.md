@@ -22,7 +22,7 @@ Dalamud ACT Compat（简称 DACT）把 `FFXIV_ACT_Plugin`、`OverlayPlugin` 和�
 | 统计样式 | 经典榜、横版和职能分栏三选一；8 人经典表格可自定义，24 人使用固定的职业/名字 + DPS/HPS 紧凑条 |
 | 战斗记录 | 按每次进本和每一把战斗保存记录，回看队伍数据与原始日志；「开荒进度」记录高难副本每次打到哪里和最常见的团灭点 |
 | Cactbot / HTML 悬浮窗 | 安装 Cactbot 资源，在游戏内创建、缩放、锁定和穿透悬浮窗 |
-| 常见 ACT 扩展 | 使用 Triggernometry、PostNamazu、ACT.FoxTTS、SilverDasher 和 Cafe.Matcha |
+| 常见 ACT 扩展 | 使用 Triggernometry、PostNamazu、ACT.FoxTTS 和 Cafe.Matcha；也兼容自行导入的 SilverDasher（银山雀儿，不随本插件提供） |
 | 自行导入扩展 | 对 DLL/ZIP 做静态预检，确认权限后在通用 Host 中加载兼容的 ACT 插件 |
 | 账号与云同步 | 使用激活码注册、可选自动登录、生成最多 3 个好友邀请码，并端到端加密备份配置；每个账号最多同时登录 5 台电脑 |
 | 好友与聊天 | 好友页与可单独打开的聊天窗口：在线状态、收发消息及离线来信；支持未读提醒、来信气泡、快捷回复和四种提示音 |
@@ -148,7 +148,7 @@ Dalamud 先安装约 31 MiB 的核心包，插件再按缺失项获取 Host、Ca
 
 | 组件 | 运行位置 | 更新或异常后优先操作 |
 | --- | --- | --- |
-| Triggernometry、PostNamazu、ACT.FoxTTS、SilverDasher | 共享 Host | `/actcompat status` →“重启共享 Host” |
+| Triggernometry、PostNamazu、ACT.FoxTTS、自行导入的 SilverDasher | 共享 Host | `/actcompat status` →“重启共享 Host” |
 | Cafe.Matcha | 抹茶专属 Host | `/actcompat status` →“重启抹茶 Host” |
 | 自行导入的普通 ACT 扩展 | 通用 Host | `/actcompat status` →“重启通用 Host” |
 | FFXIV_ACT_Plugin、OverlayPlugin | 游戏内解析器 | 控制中心“设置”→“重启解析器” |
@@ -191,7 +191,7 @@ FFXIV / Dalamud 进程
    ├─ 控制中心、战斗统计、历史与悬浮窗
    ├─ 账号、好友和云同步的界面 ── 本机管道 ── DactAccount.exe（独立进程，不开源）
    └─ 有界 IPC
-      ├─ 共享 Host：Triggernometry / PostNamazu / FoxTTS / SilverDasher
+      ├─ 共享 Host：Triggernometry / PostNamazu / FoxTTS / 自行导入的 SilverDasher
       ├─ 抹茶 Host：Cafe.Matcha
       └─ 通用 Host：用户导入的兼容 ACT 扩展
 ```

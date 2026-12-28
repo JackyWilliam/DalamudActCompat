@@ -11,7 +11,7 @@ namespace DalamudActCompat.UI;
 // 使用帮助 in the 1.0 layout (tools/ui-redesign/help.js): a 48 px header, a 196 px sidebar with
 // search and the nine pages, and a scrolling content column of cards. Sentences that point at a
 // control name its 1.0 location; the usage notice is the user's own wording and stays verbatim.
-public sealed class HelpWindow : Window
+public sealed partial class HelpWindow : Window
 {
     private enum HelpPage
     {
@@ -21,6 +21,7 @@ public sealed class HelpWindow : Window
         Overlays,
         Extensions,
         Account,
+        HuntIntel,
         Troubleshooting,
         Commands,
         Copyright,
@@ -235,6 +236,7 @@ public sealed class HelpWindow : Window
         (HelpPage.UsageNotice, "shield"), (HelpPage.GettingStarted, "play"),
         null,
         (HelpPage.CombatMeter, "meter"), (HelpPage.Overlays, "layers"), (HelpPage.Extensions, "plug"), (HelpPage.Account, "cloud"),
+        (HelpPage.HuntIntel, "target"),
         null,
         (HelpPage.Troubleshooting, "wrench"), (HelpPage.Commands, "terminal"), (HelpPage.Copyright, "copyright"),
     ];
@@ -355,6 +357,7 @@ public sealed class HelpWindow : Window
         HelpPage.Overlays => text.Get("悬浮窗", "Overlays"),
         HelpPage.Extensions => text.Get("扩展与权限", "Extensions"),
         HelpPage.Account => text.Get("账号与云同步", "Account & Cloud"),
+        HelpPage.HuntIntel => text.Get("狩猎情报", "Hunt intel"),
         HelpPage.Troubleshooting => text.Get("遇到问题", "Troubleshooting"),
         HelpPage.Commands => text.Get("宏指令", "Commands"),
         HelpPage.Copyright => text.Get("版权声明", "Copyright"),
@@ -371,6 +374,7 @@ public sealed class HelpWindow : Window
             case HelpPage.Overlays: DrawOverlays(); break;
             case HelpPage.Extensions: DrawExtensions(); break;
             case HelpPage.Account: DrawAccount(); break;
+            case HelpPage.HuntIntel: DrawHuntIntel(); break;
             case HelpPage.Troubleshooting: DrawTroubleshooting(); break;
             case HelpPage.Commands: DrawCommands(); break;
             case HelpPage.Copyright: DrawCopyright(); break;
@@ -633,8 +637,6 @@ public sealed class HelpWindow : Window
                 ("Triggernometry", text.Get("触发器：根据战斗日志播报、计时和绘图。", "Triggers: callouts, timers and drawings driven by combat logs.")),
                 (text.Get("鲶鱼精邮差 / PostNamazu", "PostNamazu"), text.Get("让触发器执行游戏指令、标点和地标。", "Lets triggers run game commands, markers and waymarks.")),
                 ("ACT.FoxTTS", text.Get("把文字提醒读出来。", "Reads text alerts aloud.")),
-                (text.Get("银山雀儿 / SilverDasher", "SilverDasher"), text.Get(
-                    "狩猎、临危受命和跨区提醒。默认关闭，需要时再打开。", "Hunt, FATE and world-visit alerts. Off by default; turn it on if you need it.")),
                 (text.Get("抹茶 / Cafe.Matcha", "Cafe.Matcha"), text.Get("排本、临危受命和过图提醒。", "Duty finder, FATE and zone-change alerts.")));
             Image("control-extensions", text.Get("扩展页", "The Extensions page"));
         });
@@ -656,7 +658,7 @@ public sealed class HelpWindow : Window
             Definitions(132,
                 (text.Get("网络请求", "Network requests"), text.Get("在线更新、远程触发器仓库和语音服务。", "Online updates, remote trigger repositories and speech services.")),
                 (text.Get("发送游戏指令", "Send game commands"), text.Get("邮差的指令、标点和地标。", "PostNamazu commands, markers and waymarks.")),
-                (text.Get("访问游戏原生内存", "Access native game memory"), text.Get("银山雀儿和邮差的部分原版功能。", "Some original SilverDasher and PostNamazu features.")),
+                (text.Get("访问游戏原生内存", "Access native game memory"), text.Get("邮差的部分原版功能。", "Some original PostNamazu features.")),
                 (text.Get("运行高风险脚本", "Run high-risk scripts"), text.Get("触发器里的高级脚本。", "Advanced scripts inside triggers.")),
                 (text.Get("写入文件", "Write files"), text.Get("扩展缓存，或导出到你选择的文件。", "Extension caches, or exports to a file you choose.")));
             Callout(CalloutKind.Warning, text.Get(
@@ -665,9 +667,14 @@ public sealed class HelpWindow : Window
             if (DactUi.Button(text.Get("查看内置第三方 DLL 的作者与来源", "View bundled DLL authors and sources") + "##help-third-party")) openThirdPartyNotice();
         });
         DrawCard("help-extension-install", text.Get("安装其他 ACT 插件", "Installing other ACT plugins"), () =>
+        {
             Paragraph(text.Get(
                 "点「扩展」页右上角「安装 DLL / ZIP」，或输入 /actcompat install \"路径\"。DACT 会先检查文件并列出它需要的权限，你同意后它才会运行。",
-                "Click Install DLL / ZIP at the top right of Extensions or type /actcompat install \"path\". DACT inspects the file first and lists the permissions it needs; the plugin only runs after you agree.")));
+                "Click Install DLL / ZIP at the top right of Extensions or type /actcompat install \"path\". DACT inspects the file first and lists the permissions it needs; the plugin only runs after you agree."));
+            Paragraph(text.Get(
+                "银山雀儿不随 DACT 提供。需要的话，到作者的 QQ 群（582145824）取完整 ZIP，再用同样的方法导入。DACT 目前支持 0.7.0.1；以前装好的 0.7.0.1 可以继续用。",
+                "SilverDasher is not included. Ask its author's QQ group (582145824) for the complete ZIP, then import it with the same button. DACT currently supports version 0.7.0.1. A 0.7.0.1 copy you already have keeps working."));
+        });
         DrawCard("help-extension-update", text.Get("更新后还是旧版本", "Still the old version after an update"), () =>
             Paragraph(text.Get(
                 "外部工具箱更新扩展后，点侧栏底部「运行状态」（或输入 /actcompat status），点「重启共享 Host」，相当于以前的“重启 ACT”，不用退出游戏。抹茶点「重启抹茶 Host」，自己安装的插件点「重启通用 Host」。",
@@ -784,6 +791,7 @@ public sealed class HelpWindow : Window
                 "Enable or exit simplified mode; off remains available when every other UI is closed.")),
             ("/actcompat history", text.Get("打开近期战斗。", "Open recent encounters.")),
             ("/actcompat logs", text.Get("打开已保存的日志文件列表。", "Open the saved log-file list.")),
+            ("/actcompat hunt", text.Get("打开或关闭狩猎情报小窗。", "Open or close the hunt intel window.")),
             ("/actcompat status", text.Get("打开解析器与 Host 运行状态。", "Open parser and Host runtime status."))));
         DrawCard("help-commands-overlays", text.Get("悬浮窗", "Overlays"), () => Commands(
             ("/actcompat cactbot", text.Get("打开当前选择的 Cactbot 悬浮窗。", "Open the selected Cactbot overlay.")),
@@ -1047,16 +1055,20 @@ public sealed class HelpWindow : Window
             Entry(HelpPage.Overlays, "help-overlay-add", "添加网页悬浮窗", "Add a web overlay", "从模板或网址创建悬浮窗。", "Create an overlay from a template or address.", "网页 http https 模板 添加 URL"),
             Entry(HelpPage.Overlays, "help-overlay-edit", "移动、缩放与鼠标穿透", "Move, resize and click-through", "编辑位置、页面缩放和穿透。", "Edit position, page zoom and click-through.", "拖动 缩放 点不到 鼠标 穿透 zoom"),
             Entry(HelpPage.Overlays, "help-overlay-no-data", "悬浮窗没有数据", "Overlay has no data", "确认运行中后重新检测。", "Check Running, then detect again.", "空白 重新检测 连接 blank"),
-            Entry(HelpPage.Extensions, "help-extension-bundled", "自带的扩展", "Bundled extensions", "Triggernometry、邮差、FoxTTS、银山雀儿和抹茶。", "Triggernometry, PostNamazu, FoxTTS, SilverDasher and Matcha.", "触发器 鲶鱼精 邮差 TTS 语音 雀儿 抹茶 triggers"),
+            Entry(HelpPage.Extensions, "help-extension-bundled", "自带的扩展", "Bundled extensions", "Triggernometry、邮差、FoxTTS 和抹茶。", "Triggernometry, PostNamazu, FoxTTS and Matcha.", "触发器 鲶鱼精 邮差 TTS 语音 抹茶 triggers"),
             Entry(HelpPage.Extensions, "help-extension-enable", "启用和打开配置", "Enable and configure", "勾选扩展并打开它自己的配置窗口。", "Check an extension and open its configuration.", "打开配置 导入触发器 音色 configuration"),
             Entry(HelpPage.Extensions, "help-extension-permissions", "扩展权限", "Extension permissions", "按需开放网络、指令、内存、脚本和文件权限。", "Grant network, command, memory, script and file capabilities as needed.", "权限 授权 网络 指令 内存 脚本 文件 permission"),
-            Entry(HelpPage.Extensions, "help-extension-install", "安装其他 ACT 插件", "Install other ACT plugins", "导入 DLL 或 ZIP，确认权限后运行。", "Import a DLL or ZIP and approve its permissions.", "安装 导入 DLL ZIP install"),
+            Entry(HelpPage.Extensions, "help-extension-install", "安装其他 ACT 插件", "Install other ACT plugins", "导入 DLL 或 ZIP，确认权限后运行。", "Import a DLL or ZIP and approve its permissions.", "安装 导入 DLL ZIP 银山雀儿 SilverDasher 狩猎 install"),
             Entry(HelpPage.Extensions, "help-extension-update", "更新后还是旧版本", "Old version after update", "重启共享、抹茶或通用 Host。", "Restart the shared, Matcha or generic Host.", "重启 ACT 工具箱 更新 restart host"),
             Entry(HelpPage.Account, "help-account-cloud", "云同步", "Cloud sync", "自动备份、预览恢复和回滚。", "Automatic backup, restore preview and rollback.", "云备份 恢复 回滚 同步 backup restore"),
             Entry(HelpPage.Account, "help-account-recovery", "找回账号", "Recover your account", "通过 Discord 找回账号和云备份。", "Recover your account and backups through Discord.", "忘记密码 找回 换电脑 Discord recovery"),
             Entry(HelpPage.Account, "help-account-friends", "好友", "Friends", "按用户名或账号 ID 添加好友、聊天和备注。", "Add friends by username or account ID, chat and set notes.", "好友 聊天 备注 账号 ID 查找 friends note account ID"),
             Entry(HelpPage.Account, "help-account-account", "账号", "Account", "账号名、账号 ID、登录有效期、退出登录、修改用户名和密码、5 台设备上限。", "Account name and ID, sign-in expiry, sign out, username, password and the 5-device limit.", "账号 用户名 改名 ID username 登录 有效期 退出 密码 设备 电脑 上限 登出 account password sign out device limit"),
             Entry(HelpPage.Account, "help-account-settings", "设置", "Settings", "皮肤、账号、解析器、语言和恢复出厂设置。", "Skins, account, parser, language and factory reset.", "皮肤 赞助 语言 快捷按钮 恢复出厂 skins language"),
+            Entry(HelpPage.HuntIntel, "help-hunts-start", "狩猎情报怎么用", "Using hunt intel", "启用、共享、接收和提醒。", "Enable, share, receive and alerts.", "狩猎 猎怪 S 级 FATE 临危受命 紧急遭遇战 提醒 语音 试听 hunt mark fate critical engagement alert voice"),
+            Entry(HelpPage.HuntIntel, "help-hunts-list", "看懂情报列表", "Reading the intel list", "地图标记、几人确认和其他场次。", "Map flag, confirmations and other instances.", "狩猎 列表 坐标 地图 确认 场次 hunt list flag map"),
+            Entry(HelpPage.HuntIntel, "help-hunts-kills", "上次击杀时间", "Last kill times", "狩猎怪和特殊 FATE 上次什么时候被打掉。", "When hunt marks and special FATEs were last killed.", "狩猎 上次 击杀 时间 刷新 熊站 hunt last kill time respawn bear tracker"),
+            Entry(HelpPage.HuntIntel, "help-hunts-privacy", "狩猎情报会上传什么", "What hunt intel uploads", "只上传目标，不上传角色名和自己的位置。", "Only the target, never your name or position.", "狩猎 隐私 上传 共享 privacy upload share"),
             Entry(HelpPage.Troubleshooting, "help-troubleshooting-status", "先看运行状态", "Check runtime status", "找到第一个不正常的组件。", "Find the first component that is not running.", "/actcompat status 初始化 运行状态"),
             Entry(HelpPage.Troubleshooting, "help-troubleshooting-restart", "重启对应的组件", "Restart the right component", "解析器、共享、抹茶和通用 Host 各管什么。", "What the parser and each Host are responsible for.", "重启 解析器 Host reload 卫月"),
             Entry(HelpPage.Troubleshooting, "help-troubleshooting-common", "常见情况", "Common cases", "没数据、触发器不工作、重启 ACT、通知和 FFLogs 差异。", "No data, a trigger not working, restart ACT, notifications and FFLogs gaps.", "没数据 不播报 标点 通知 FFLogs 差异"),

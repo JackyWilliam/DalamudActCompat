@@ -48,6 +48,29 @@ internal static class DactMotion
         return EaseOutCubic((float)Math.Clamp((ImGui.GetTime() - startedAt) / seconds, 0, 1));
     }
 
+    private static readonly Dictionary<uint, (int Shown, double At, int Frame)> Switches = new();
+
+    // Around content that takes the place of other content without a new page or window, such as a
+    // tab or a step: it fades in, and rises a little, whenever `shown` changes.
+    public static Entering Enter(string id, int shown, float rise = 10)
+    {
+        var key = ImGui.GetID(id);
+        var frame = ImGui.GetFrameCount();
+        var known = Switches.TryGetValue(key, out var last) && frame - last.Frame <= 1;
+        // Coming back to the page or window has an entrance of its own.
+        var at = !known ? double.NegativeInfinity : last.Shown == shown ? last.At : ImGui.GetTime();
+        Switches[key] = (shown, at, frame);
+        var progress = Progress(at, PageSeconds);
+        ImGui.PushStyleVar(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * Math.Max(.01f, progress));
+        if (progress < 1 && rise > 0) ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (1 - progress) * rise * DactUi.S);
+        return default;
+    }
+
+    public readonly ref struct Entering
+    {
+        public void Dispose() => ImGui.PopStyleVar();
+    }
+
     public static float EaseOutCubic(float t)
     {
         t = Math.Clamp(t, 0, 1);

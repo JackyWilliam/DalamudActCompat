@@ -313,9 +313,11 @@ public sealed record HostPluginInvocation(
     string Action,
     IReadOnlyDictionary<string, string> Arguments);
 
+// SpeedPercent is relative to the speed the player set for the voice.
 public sealed record HostTtsRequest(
     string Text,
-    string Source);
+    string Source,
+    int SpeedPercent = 100);
 
 public sealed record HostPermissionSnapshot(
     IReadOnlyDictionary<string, IReadOnlyList<string>> AllowedCapabilities,

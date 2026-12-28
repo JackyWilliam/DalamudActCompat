@@ -105,6 +105,7 @@ public sealed partial class ControlCenterWindow
             AddPage("users", "好友", "Friends", Page.Friends, () => friendNotificationsPage = false);
             AddPage("users", "来信提醒", "Message alerts", Page.Friends, () => friendNotificationsPage = true);
         }
+        if (Hunts is not null) AddHuntSearch(AddPage, Setting, Help);
         AddPage("cloud", "账号与云同步", "Account & Cloud", Page.Cloud);
         AddPage("gear", "设置", "Settings", Page.Diagnostics, () => { scenesPage = false; audioPage = false; });
         AddPage("layers", "场景方案", "Scene presets", Page.Diagnostics, () => { scenesPage = true; audioPage = false; });
@@ -112,7 +113,7 @@ public sealed partial class ControlCenterWindow
 
         var home = Page.Overview;
         Setting("pulse", "启用解析", "Enable parsing", "主页 · 基础设置", "Home · Basics", home, "home-general",
-            get: () => configuration.EnableParsing, set: value => { configuration.EnableParsing = value; saveConfiguration(); });
+            get: () => configuration.EnableParsing, set: SetParsing);
         Setting("pulse", "自动启动解析器", "Auto start parser", "主页 · 基础设置", "Home · Basics", home, "home-general",
             get: () => configuration.AutoStartParser, set: value => { configuration.AutoStartParser = value; saveConfiguration(); });
         Setting("home", "精简模式", "Simplified mode", "主页 · 基础设置", "Home · Basics", home, "home-general",

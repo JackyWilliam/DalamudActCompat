@@ -1383,19 +1383,22 @@ internal static class DactUi
         if (clicked) open = !open;
         var min = ImGui.GetItemRectMin();
         var draw = ImGui.GetWindowDrawList();
-        var turn = DactMotion.Float(ImGuiP.GetItemID(), open ? 1 : 0, DactMotion.Normal);
         var ink = ImGui.IsItemHovered() ? Vector4.Lerp(P.Accent, P.Text, .25f) : P.Accent;
-        // The chevron rotates from right to down instead of swapping icons.
-        var center = min + new Vector2(7 * S, height * .5f);
-        var angle = turn * MathF.PI * .5f;
+        DisclosureChevron(draw, min + new Vector2(7 * S, height * .5f), open, ink);
+        DrawText(draw, min + new Vector2(20 * S, 0), height, label, ink);
+        FocusRing(min, min + new Vector2(width, height), 4);
+        return clicked;
+    }
+
+    // Belongs to the item drawn just before it. It rotates from right to down instead of swapping icons.
+    private static void DisclosureChevron(ImDrawListPtr draw, Vector2 center, bool open, Vector4 ink)
+    {
+        var angle = DactMotion.Float(ImGuiP.GetItemID(), open ? 1 : 0, DactMotion.Normal) * MathF.PI * .5f;
         Vector2 Rotate(Vector2 p) => center + new Vector2(p.X * MathF.Cos(angle) - p.Y * MathF.Sin(angle), p.X * MathF.Sin(angle) + p.Y * MathF.Cos(angle)) * S;
         draw.PathLineTo(Rotate(new Vector2(-2, -4)));
         draw.PathLineTo(Rotate(new Vector2(2, 0)));
         draw.PathLineTo(Rotate(new Vector2(-2, 4)));
         draw.PathStroke(U32(ink), ImDrawFlags.None, Math.Max(1, 1.5f * S));
-        DrawText(draw, min + new Vector2(20 * S, 0), height, label, ink);
-        FocusRing(min, min + new Vector2(width, height), 4);
-        return clicked;
     }
 
     public static void StepsPanel(IReadOnlyList<string> steps)

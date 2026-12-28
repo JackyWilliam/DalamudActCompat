@@ -64,10 +64,9 @@ displays their author, version, license/permission status, project URL, source
 URL, download URL, and SHA-256 details in game on first install and again after
 every DalamudActCompat update. The extensions are not loaded until that notice
 is acknowledged. Triggernometry, ACT.FoxTTS, and PostNamazu use registered
-author sources for update checks. SilverDasher and Cafe.Matcha remain on their
-disclosed, hash-pinned complete packages. URLs are displayed for attribution
-and verification; the notice does not open them. SilverDasher is installed
-disabled and is loaded only after the user explicitly enables it. Cafe.Matcha
+author sources for update checks. Cafe.Matcha remains on its disclosed,
+hash-pinned complete package. URLs are displayed for attribution
+and verification; the notice does not open them. Cafe.Matcha
 is enabled after installation and starts last in its own dedicated Host process.
 
 - Triggernometry CN Maintained Edition 2.2.0.1
@@ -91,15 +90,6 @@ is enabled after installation and starts last in its own dedicated Host process.
     release, and the build keeps the version number the source declares.
   - Redistribution is authorized by the author; the upstream repository does
     not declare an SPDX license.
-- SilverDasher 0.7.0.1
-  - Author/copyright: The Players / SilverDasher
-  - Support: QQ group `582145824`
-  - Project: <https://www.ffcafe.cn/act/>
-  - Complete package SHA-256: `B51C8D09789D30AB38A44137B476B08413A9761CE21C728A2B92F03961D5C553`
-  - Entry DLL SHA-256: `A3F356743A438B49CC0796858CA3B127E79DE90E4D7E960177EBDA50A8568CF8`
-  - The supplied package contains no license file. Redistribution of this
-    bundled version was authorized by the upstream maintainer through direct
-    communication on 2026-08-10.
 - Cafe.Matcha 26.9.26.1753 (DACT5)
   - Author/copyright: FFCafe and Cafe.Matcha contributors
   - Project: <https://github.com/thewakingsands/matcha>
@@ -163,3 +153,8 @@ license does not grant rights to third-party Square Enix material.
 It is closed source, runs as a separate process and is not covered by this
 project's GPL-3.0 license; see `account/LICENSE.txt`. The message definitions
 under `src/DalamudActCompat/Account/Protocol/` are MIT licensed.
+
+It contains the spawn points of rank A marks collected by
+[RKI027/ffxiv-huntmaps-maker](https://github.com/RKI027/ffxiv-huntmaps-maker),
+licensed under MIT, copyright (c) 2019 Arkhelyi. The license text is included in
+`account/LICENSE.txt`.

@@ -241,6 +241,7 @@ public sealed partial class ControlCenterWindow
             new NavEntry(Page.Overlays, "layers", text.Get("悬浮窗", "Overlays")),
             new NavEntry(Page.Extensions, "plug", text.Get("扩展", "Extensions")),
             friends is null ? null : new NavEntry(Page.Friends, "users", text.Get("好友", "Friends"), Badge: unread),
+            .. HuntsNavigation(),
             // Stays in the rail while AI is off; the page then explains how to switch it on.
             new NavEntry(Page.Ai, "sparkle", text.Get("AI 助手", "AI assistant")),
             null,
@@ -335,9 +336,12 @@ public sealed partial class ControlCenterWindow
             ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.AlwaysUseWindowPadding);
         var draw = ImGui.GetWindowDrawList();
         var width = ImGui.GetContentRegionAvail().X;
-        var itemHeight = 34 * s;
         var origin = ImGui.GetCursorScreenPos();
         var entries = NavigationEntries(cloudSnapshot);
+        // The shortest window has no room for every row at full height. Lower rows then, or the last
+        // ones end up under the footer; 118 is the taller footer with the padding around it.
+        var dividers = entries.Count(entry => entry is null);
+        var itemHeight = Math.Clamp((height - 118 * s - dividers * 13 * s) / (entries.Length - dividers) - 2 * s, 26 * s, 34 * s);
 
         // Selection background first, so it slides under the labels.
         var offsets = new float[entries.Length];

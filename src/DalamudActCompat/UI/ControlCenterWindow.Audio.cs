@@ -18,7 +18,7 @@ public sealed partial class ControlCenterWindow
 
     internal NativeAudioManager? AudioManager { get; set; }
 
-    internal Action? PlayAudioTestSound { get; set; }
+    internal Func<bool>? PlayAudioTestSound { get; set; }
 
     public void OpenAudioSettings()
     {
@@ -649,8 +649,9 @@ public sealed partial class ControlCenterWindow
         DactUi.SameLineIfFits(DactUi.ButtonWidth(soundLabel));
         if (DactUi.Button(soundLabel + "##audio-test-sound", disabled: PlayAudioTestSound is null))
         {
-            PlayAudioTestSound?.Invoke();
-            audioActionFeedback = text.Get("已通过当前独立输出设备播放测试音效。", "Played test sound on the selected output device.");
+            audioActionFeedback = PlayAudioTestSound?.Invoke() == true
+                ? text.Get("已通过当前独立输出设备播放测试音效。", "Played test sound on the selected output device.")
+                : text.Get("测试音效没有播放出来，请换一个输出设备再试。", "The test sound could not be played. Try another output device.");
         }
 
         DactUi.SameLineIfFits(DactUi.ButtonWidth(stopLabel, ButtonKind.Ghost));

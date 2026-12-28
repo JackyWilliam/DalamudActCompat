@@ -5,7 +5,9 @@ using Microsoft.Win32;
 
 namespace DalamudActCompat.Host;
 
-internal sealed unsafe class WindowsNotificationCenter
+// Also compiled into the plugin itself, which runs inside the game: there namesProcess is false,
+// because the game must keep its own identity on the taskbar.
+internal sealed unsafe class WindowsNotificationCenter(Action<Exception> report, bool namesProcess)
 {
     private const string AppUserModelId = "DalamudActCompat.Host";
     private const string AppDisplayName = "DACT";
@@ -38,12 +40,12 @@ internal sealed unsafe class WindowsNotificationCenter
         }
         catch (Exception ex)
         {
-            HostPluginBridge.ReportException("windows-notification", "Notification Center", ex);
+            report(ex);
             return false;
         }
     }
 
-    private static void EnsureRegistered()
+    private void EnsureRegistered()
     {
         lock (RegistrationLock)
         {
@@ -57,7 +59,7 @@ internal sealed unsafe class WindowsNotificationCenter
             using var key = Registry.CurrentUser.CreateSubKey(
                 $@"Software\Classes\AppUserModelId\{AppUserModelId}");
             key?.SetValue("DisplayName", AppDisplayName, RegistryValueKind.String);
-            _ = SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
+            if (namesProcess) _ = SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
             registered = true;
         }
     }

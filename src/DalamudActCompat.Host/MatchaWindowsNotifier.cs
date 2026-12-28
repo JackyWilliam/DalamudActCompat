@@ -7,7 +7,8 @@ internal sealed class MatchaWindowsNotifier : IDisposable
     private const string NotificationTitle = "抹茶 / Cafe.Matcha";
     private readonly Control dispatcher;
     private readonly Func<bool> isGameForeground;
-    private readonly WindowsNotificationCenter notificationCenter = new();
+    private readonly WindowsNotificationCenter notificationCenter = new(
+        exception => HostPluginBridge.ReportException("windows-notification", "Notification Center", exception), namesProcess: true);
     private int disposed;
 
     public MatchaWindowsNotifier(Control dispatcher, Func<bool>? isGameForeground = null)

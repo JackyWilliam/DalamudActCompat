@@ -30,10 +30,10 @@ public static partial class HostPluginBridge
         new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, long> DiagnosticRepeats =
         new(StringComparer.Ordinal);
-    private static Action<string>? ttsWriter;
+    private static Action<string, int>? ttsWriter;
     private static readonly AuthorizedTtsQueue TriggernometryTtsQueue = new(
         64,
-        () => Volatile.Read(ref ttsWriter),
+        () => Volatile.Read(ref ttsWriter) is { } writer ? text => writer(text, 100) : null,
         exception => ReportException("act.foxtts", "Authorized Speak", exception));
     private static readonly ConcurrentDictionary<string, PendingOverlayCall> PendingOverlayCalls =
         new(StringComparer.Ordinal);
@@ -365,7 +365,7 @@ public static partial class HostPluginBridge
         var writer = Volatile.Read(ref ttsWriter)
                      ?? throw new InvalidOperationException(
                          "No isolated ACT TTS provider is loaded in the external Host.");
-        writer(text);
+        writer(text, 100);
     }
 
     public static bool SendSilverDasherNotification(string message, string detail)
@@ -798,7 +798,8 @@ public static partial class HostPluginBridge
         }
     }
 
-    internal static void ConfigureTtsWriter(Action<string>? writer)
+    // The writer gets the text and how fast to speak it, in percent of the player's own speed.
+    internal static void ConfigureTtsWriter(Action<string, int>? writer)
         => Volatile.Write(ref ttsWriter, writer);
 
     internal static void ConfigureSilverDasherNotificationWriter(
@@ -808,7 +809,7 @@ public static partial class HostPluginBridge
     internal static void ConfigureMatchaNotificationWriter(Func<string, bool>? writer)
         => Volatile.Write(ref matchaNotificationWriter, writer);
 
-    public static void PlayTtsFromGame(string text)
+    public static void PlayTtsFromGame(string text, int speedPercent)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -825,7 +826,7 @@ public static partial class HostPluginBridge
         var writer = Volatile.Read(ref ttsWriter)
                      ?? throw new InvalidOperationException(
                          "No isolated ACT TTS provider is loaded in the external Host.");
-        writer(text);
+        writer(text, Math.Clamp(speedPercent, 50, 200));
     }
 
     internal static void ConfigureClipboardWriterForTests(Action<string> writer)

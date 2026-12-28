@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "protocolVersion": 2,
-  "relativeArchive": "DactAccount-0.1.3.zip",
-  "sha256": "c53a3037b6adcb64c587487cd0354408bf231f2f2156505c3eb89e715e890963",
-  "executableSha256": "2da0e84c70421b8a74ffc7ddde663c538582c0a5edebbf5d26b6158db6914271",
+  "relativeArchive": "DactAccount-0.1.4.zip",
+  "sha256": "f388cd285b1e3244eee6f738f76753e4450f6a18dbe0af329156fbc8d8445415",
+  "executableSha256": "ca7b52efdb382ca395d1336b21230960f6ce24013a358deb78b55bae59b92fc3",
   "pluginPublicKey": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAVUxPut4kOOwPSK57RrVOxLvEFJK\nIElOXm69dZdggCr6NWDt+LApL9oieB1XMvTd10Rpa8/fOnArBpE307opwQ==\n-----END PUBLIC KEY-----\n"
 }

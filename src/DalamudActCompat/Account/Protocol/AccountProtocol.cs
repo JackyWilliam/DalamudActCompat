@@ -63,6 +63,9 @@ public static class AccountProtocol
     public const string SubmitFeedback = "submit-feedback";
     public const string ListFeedback = "list-feedback";
 
+    // 狩猎情报：回复只表示收到，结果从 AccountUpdate.Hunts 返回。不需要登录。
+    public const string Hunts = "hunts";
+
     // 打包和恢复配置由插件做，账号程序只接触打包好的文件。恢复一份备份的顺序是：
     // download-backup → 插件校验 → protect-rollback（写好加密的回滚文件）→ 插件覆盖配置 → report-status。
     public const string RefreshBackups = "refresh-backups";
@@ -107,6 +110,9 @@ public static class AccountProtocol
 
     // 服务器还没有这个功能。
     public const string ErrorUnsupported = "unsupported";
+
+    // hunts：账号程序还没有游戏表的内容，带上 HuntInput.Sheets 再发一次。
+    public const string ErrorHuntSheetsRequired = "hunt-sheets-required";
 
     public static async Task WriteAsync<T>(Stream stream, T message, JsonTypeInfo<T> type, int maximumBytes, CancellationToken cancellationToken)
     {
@@ -205,6 +211,7 @@ public sealed class AccountRequest
     public CloudDutyActivity? Duty { get; init; }
     public uint? InstanceContentId { get; init; }
     public CloudFeedbackRequest? Feedback { get; init; }
+    public HuntInput? Hunts { get; init; }
 }
 
 public sealed class AccountResponse
@@ -241,6 +248,9 @@ public sealed class AccountUpdate
     // 否则“历史已加载完”可能早于历史本身到达，旧消息会被当成新消息弹出来。
     public FriendConversationView? Conversation { get; init; }
     public FriendsState? Friends { get; init; }
+
+    // 有变化时发送完整内容。插件用过 hunts 之后才会有。
+    public HuntView? Hunts { get; init; }
 }
 
 public sealed class AccountState

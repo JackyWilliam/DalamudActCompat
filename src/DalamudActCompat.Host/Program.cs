@@ -498,7 +498,7 @@ internal static class Program
                                          ?? throw new InvalidDataException(
                                              "TTS request payload is invalid.");
                         if (Volatile.Read(ref pluginRuntimeReady) == 1 &&
-                            pluginRuntime?.PlayTts(ttsRequest.Text) == true)
+                            pluginRuntime?.PlayTts(ttsRequest.Text, ttsRequest.SpeedPercent) == true)
                         {
                             Console.WriteLine(
                                 $"Game-side TTS request reached the isolated provider; source={ttsRequest.Source}.");

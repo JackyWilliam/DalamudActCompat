@@ -142,6 +142,16 @@ public sealed class EdgeTtsDalamudClient : IEdgeTtsBridge
                 return new EdgeTtsSpeakResult(true);
             }
 
+            // The plugin does not say what speed it is set to, so this is relative to a normal one.
+            // Everything else stays as the player set it there.
+            if (settings.SpeedPercent != 100 && speakWithOptionsModernSubscriber.HasAction)
+            {
+                var speed = Math.Clamp(settings.SpeedPercent, 1, 200);
+                await PreflightSynthesizeWithOptionsAsync(text, speed, null, null, timeoutCts.Token).ConfigureAwait(false);
+                InvokeSpeakWithOptions(text, speed, null, null);
+                return new EdgeTtsSpeakResult(true);
+            }
+
             if (synthesizeAsyncSubscriber.HasFunction)
             {
                 var task = synthesizeAsyncSubscriber.InvokeFunc(text, timeoutCts.Token);

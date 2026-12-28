@@ -31,9 +31,8 @@ public static partial class LegacyAssemblyRewriter
     private const string MatchaRuntimeDataFileName = "Cafe.Matcha.Runtime.bin";
     private const string MatchaRuntimeDataSha256 =
         "D8D134DDBBE60E82C6C3C28C8058446380F5C6BABD73A2666E9575E1E0C44200";
-    private const string SilverDasherWeaverFileName = "SilverDasher.Weaver.dll";
-    private const string SilverDasherWeaverSha256 =
-        "6DDE51EAF00369F9419F928216CFDCF4F7B055AB647F9A2987FAE614E0B6E074";
+    private const string SilverDasherWeaverFileName = SilverDasherCompatibility.WeaverFileName;
+    private const string SilverDasherWeaverSha256 = SilverDasherCompatibility.WeaverSha256;
     private const string SilverDasherCompatibleWeaverSha256 =
         "9959074A7D3821714820CCE5E40BDCE8E6DEABF6F5599AAAAD641361157C43BF";
     private const int SilverDasherWeaverProcessAttachJumpOffset = 0x3044;
@@ -357,6 +356,13 @@ public static partial class LegacyAssemblyRewriter
         AssemblyLoadContext loadContext)
     {
         _ = loadContext;
+        // Releases before 1.0.2.4 installed 0.6.0.4, and no release replaces that copy anymore.
+        // Say which version to import rather than report the first rewrite target that is missing.
+        if (!SilverDasherCompatibility.IsSupported(assemblyPath))
+        {
+            throw new InvalidDataException(SilverDasherCompatibility.UnsupportedMessage);
+        }
+
         using var input = File.OpenRead(assemblyPath);
         using var definition = AssemblyDefinition.ReadAssembly(input);
         if (!string.Equals(

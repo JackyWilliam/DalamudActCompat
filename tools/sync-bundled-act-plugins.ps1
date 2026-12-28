@@ -160,16 +160,6 @@ New-Item -ItemType Directory -Force -Path `
     $foxDirectory, `
     $postNamazuDirectory | Out-Null
 
-$silverPackage = Join-Path $destinationRoot "silverdasher/SilverDasher-0.7.0.1-cafe.zip"
-$silverPackageSha256 = "b51c8d09789d30ab38a44137b476b08413a9761ce21c728a2b92f03961d5c553"
-$silverAssemblyPath = "Plugins/SilverDasher/SilverDasher.dll"
-$silverAssemblySha256 = "a3f356743a438b49cc0796858ca3b127e79de90e4d7e960177ebda50a8568cf8"
-if (-not (Test-Path -LiteralPath $silverPackage) -or
-    (Get-Sha256 $silverPackage) -ne $silverPackageSha256 -or
-    (Get-ZipEntrySha256 $silverPackage $silverAssemblyPath) -ne $silverAssemblySha256) {
-    throw "The bundled SilverDasher 0.7.0.1 complete package no longer matches its fixed hashes."
-}
-
 # Matcha updates require a source-diff and license review, so sync only verifies
 # the audited local package instead of replacing it from an ephemeral artifact.
 $matchaPackage = Join-Path $destinationRoot "matcha/Cafe.Matcha-26.9.26.1753-dact5.zip"
@@ -277,25 +267,6 @@ $plugins = @(
         # as a different build of this version and put the release without the scheduler back.
         disableOnlineUpdates = $true
         enableAfterInstall = $true
-    },
-    [ordered]@{
-        id = "silverdasher"
-        name = "银山雀儿 / SilverDasher"
-        version = "0.7.0.1"
-        author = "The Players / SilverDasher"
-        maintainer = "SilverDasher maintainers / QQ group 582145824"
-        copyright = "Copyright © The Players 2022-2026"
-        projectUrl = "https://www.ffcafe.cn/act/"
-        downloadUrl = "https://www.ffcafe.cn/act/"
-        sourceUrl = "https://www.ffcafe.cn/act/"
-        license = "The supplied package contains no license file; redistribution of this bundled version was authorized by the upstream maintainer on 2026-08-10"
-        licenseFile = ""
-        relativeAssembly = $silverAssemblyPath
-        sha256 = $silverAssemblySha256
-        relativePackage = "silverdasher/SilverDasher-0.7.0.1-cafe.zip"
-        packageSha256 = $silverPackageSha256
-        disableOnlineUpdates = $true
-        enableAfterInstall = $false
     },
     [ordered]@{
         id = "matcha"

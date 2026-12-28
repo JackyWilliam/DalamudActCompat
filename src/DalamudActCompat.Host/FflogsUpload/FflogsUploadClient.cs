@@ -219,9 +219,9 @@ namespace DalamudActCompat.Host.FflogsUpload
         }
 
         // Parse a log into its fight list without creating a report (for the fight picker).
-        public Task<List<ParserEngine.FightUpload>> PrepareUploadsAsync(string logPath, string regionCode,
+        public Task<List<ParserEngine.FightUpload>> PrepareUploadsAsync(string logPath, int parserRegion,
             CancellationToken cancellationToken = default)
-            => _parser.ProcessLogAsync(logPath, "0000000000", regionCode, cancellationToken);
+            => _parser.ProcessLogAsync(logPath, "0000000000", parserRegion, cancellationToken);
 
         // Create a report, upload the given fights, terminate. Segment ids are renumbered 1..N.
         public async Task<string> UploadPreparedAsync(string fileName, IList<ParserEngine.FightUpload> uploads,
@@ -254,7 +254,7 @@ namespace DalamudActCompat.Host.FflogsUpload
             return reportCode;
         }
 
-        public async Task<string> UploadLogAsync(string logPath, int serverOrRegion, string regionCode, int visibility, string guildId, string description,
+        public async Task<string> UploadLogAsync(string logPath, int serverOrRegion, int parserRegion, int visibility, string guildId, string description,
             CancellationToken cancellationToken = default)
         {
             var fileName = Path.GetFileName(logPath);
@@ -264,7 +264,7 @@ namespace DalamudActCompat.Host.FflogsUpload
             {
                 result = await _parser.ProcessAndUploadLogAsync(
                     logPath,
-                    regionCode,
+                    parserRegion,
                     async parserVersion =>
                     {
                         reportCode = await CreateReportAsync(
@@ -304,7 +304,7 @@ namespace DalamudActCompat.Host.FflogsUpload
             return result.ReportCode;
         }
 
-        public void StartLiveLog(string logDirectory, int serverOrRegion, string regionCode, int visibility, string guildId, string description, bool uploadPreviousFights)
+        public void StartLiveLog(string logDirectory, int serverOrRegion, int parserRegion, int visibility, string guildId, string description, bool uploadPreviousFights)
         {
             if (IsLiveLogging) { UploadLog.Warn("Live logging already in progress"); return; }
             var liveLogCts = new CancellationTokenSource();
@@ -321,7 +321,7 @@ namespace DalamudActCompat.Host.FflogsUpload
                 string reportCode = null;
                 try
                 {
-                    await liveParser.StartLiveLogAsync(logDirectory, regionCode, uploadPreviousFights,
+                    await liveParser.StartLiveLogAsync(logDirectory, parserRegion, uploadPreviousFights,
                         async (masterData, fight, segmentId, startTime, endTime) =>
                         {
                             if (reportCode == null)

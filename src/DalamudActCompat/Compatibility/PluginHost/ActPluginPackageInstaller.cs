@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Infrastructure.Storage;
+using DalamudActCompat.Protocol;
 
 namespace DalamudActCompat.Compatibility.PluginHost;
 
@@ -95,6 +96,13 @@ public sealed partial class ActPluginPackageInstaller
             CreateManifestWhenMissing(stagingDirectory);
             var manifest = await ReadManifestAsync(stagingDirectory, cancellationToken).ConfigureAwait(false);
             ValidateManifest(manifest, stagingDirectory);
+            // Checked on import only: Discover must keep listing an older copy so its owner can
+            // still see it, remove it, or import the supported version over it.
+            if (string.Equals(manifest.Id, SilverDasherCompatibility.PluginId, StringComparison.OrdinalIgnoreCase) &&
+                !SilverDasherCompatibility.IsSupported(Path.Combine(stagingDirectory, manifest.EntryAssembly)))
+            {
+                throw new InvalidDataException(SilverDasherCompatibility.UnsupportedMessage);
+            }
             // Provenance comes from the import entry point, never a package's own claim.
             manifest.UserInstalled = userInitiated;
             // Data-only bundle refreshes keep the DLL version/hash. Stamp the archive we
@@ -296,7 +304,13 @@ public sealed partial class ActPluginPackageInstaller
     public static bool IsUserManaged(ActPluginManifest manifest)
         // Simulant and generic plugins were always manual imports, including manifests
         // created before provenance was recorded. Bundled extensions retain their workflow.
-        => RequiresManualAuthorization(manifest) || manifest.Id.Equals("simulant", StringComparison.OrdinalIgnoreCase);
+        // SilverDasher is not a bundled extension anymore, so a copy left by a release that still
+        // shipped it counts as self-installed too: same label, and its owner can remove it. It is
+        // recognized here instead of rewriting its manifest, because UserInstalled would disable
+        // a working copy until the player consents again.
+        => RequiresManualAuthorization(manifest) ||
+           manifest.Id.Equals("simulant", StringComparison.OrdinalIgnoreCase) ||
+           manifest.Id.Equals(SilverDasherCompatibility.PluginId, StringComparison.OrdinalIgnoreCase);
 
     public static IReadOnlyList<ActCapability> GetRequestedCapabilities(
         ActPluginManifest manifest)
@@ -431,7 +445,11 @@ public sealed partial class ActPluginPackageInstaller
         var fileName = Path.GetFileName(dllPath);
         var known = KnownPlugins.FirstOrDefault(
             plugin => string.Equals(plugin.AssemblyName, fileName, StringComparison.OrdinalIgnoreCase));
-        if (known?.Id is "silverdasher" or "matcha")
+        if (known?.Id == SilverDasherCompatibility.PluginId)
+        {
+            throw new InvalidDataException(SilverDasherCompatibility.IncompletePackageMessage);
+        }
+        if (known?.Id == "matcha")
         {
             throw new InvalidDataException(
                 $"{known.Name} must be installed from its complete ZIP package so companion data files are preserved.");
@@ -886,8 +904,7 @@ public sealed partial class ActPluginPackageInstaller
                     StringComparison.OrdinalIgnoreCase) ||
                 requiredFiles.Any(path => !File.Exists(path)))
             {
-                throw new InvalidDataException(
-                    "SilverDasher package must preserve its loader plus the sibling libs and data directories.");
+                throw new InvalidDataException(SilverDasherCompatibility.IncompletePackageMessage);
             }
         }
         else if (string.Equals(manifest.Id, "matcha", StringComparison.OrdinalIgnoreCase))

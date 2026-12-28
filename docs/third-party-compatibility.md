@@ -14,7 +14,8 @@ Unscrambler.XIV 7.56.1 和 FFXIV_ACT_Plugin 3.0.3.1。
 插件会明确提示兜底解析不保证 FF Logs 排名有效，不再静默生成看似安全的上传日志。
 
 Triggernometry 中文维护版 2.2.0.1、ACT.FoxTTS 3.3.1.189、PostNamazu
-1.3.6.6、SilverDasher 0.6.0.4 和 Cafe.Matcha 26.8.12.1622 随本插件发布。
+1.3.6.6 和 Cafe.Matcha 26.8.12.1622 随本插件发布。SilverDasher（银山雀儿）不再随本插件发布，
+只兼容用户自行导入的完整 ZIP；旧版本已经装好的副本、设置和启用状态保留。
 首次安装，以及随包或在线 DLL 的版本/哈希实际变化后，
 游戏内会弹出告知窗口，展示 DLL 作者、当前维护者、版本、许可证、项目网址、
 源码网址、DLL 实际下载网址和 SHA-256；窗口不会自动打开网页，未确认时不会加载
@@ -42,7 +43,7 @@ DLL，不是官方发布包：仿生石 v0.1.0.0 需要的调用调度器在上�
 | PostNamazu | [Natsukage/PostNamazu](https://github.com/Natsukage/PostNamazu) | `PostNamazu.dll` 或作者 ZIP；普通 ACT 插件，同时联动 FFXIV_ACT_Plugin、OverlayPlugin、Triggernometry | 在原共享 Host 中运行；程序集、`InitPlugin`、ACT/FFXIV facade、日志、Clipboard 和语义命令 Broker 分阶段显示状态。“复制日志”只在 UI 线程快照，拼接和 Clipboard 重试转到有界 STA 队列。任意地址读写/`calli` 已禁止；游戏命令默认拒绝，等待游戏内逐动作验收 |
 | ACT.FoxTTS | [Noisyfox/ACT.FoxTTS](https://github.com/Noisyfox/ACT.FoxTTS) | 当前官方 Release 为 7z，解压后选择 `ACT.FoxTTS.dll`；普通 ACT 插件 | 在原共享 Host 中运行并可加载；音频设备和所选网络语音后端等待游戏内实测 |
 | Triggernometry 中文维护版 | [MnFeN/Triggernometry](https://github.com/MnFeN/Triggernometry) | `Triggernometry.dll` + `*.triglations.xml`；普通 ACT 插件 | 在原共享 Host 中运行；离线真实 DLL 已验证配置读取、标准日志、网络等价事件、区域限制、战斗开始/结束、正则、游戏侧 TTS 授权和 Host 内输出调度闭环。管理员状态保持真实，普通权限能力改为说明；网络、外部程序和高风险脚本默认拒绝；实际音频设备输出仍待游戏内手测 |
-| SilverDasher | FFCafe / The Players | 经授权随包的完整 `0.7.0.1` 包 | 默认关闭；用户启用后在原共享 Host 中最后加载。通知、日志、TTS、订阅和受控内存兼容桥已接入 |
+| SilverDasher | FFCafe / The Players | 不随本插件发布；用户从作者的 QQ 群 582145824 取得完整 `0.7.0.1` ZIP 后自行导入 | 确认权限后在原共享 Host 中最后加载；其他版本在导入时会被拒绝并说明原因。通知、日志、TTS、订阅和受控内存兼容桥已接入 |
 | Cafe.Matcha | [thewakingsands/matcha](https://github.com/thewakingsands/matcha) | 精确源码提交 `6cf242b` 加公开 DACT 兼容补丁；完整包与入口 DLL 双哈希固定 | 默认启用；严格在共享 Host 插件之后启动，单独运行于第二个 Host，拥有独立 IPC、收发包有界队列、权限快照、停止和重启入口 |
 | Triggernometry 原版 | [paissaheavyindustries/Triggernometry](https://github.com/paissaheavyindustries/Triggernometry) | Release ZIP；普通 ACT 插件 | 仅保留兼容基线，不作为中文用户首选来源 |
 

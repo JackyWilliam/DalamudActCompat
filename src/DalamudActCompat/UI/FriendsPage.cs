@@ -522,6 +522,7 @@ internal sealed partial class FriendsUiManager
         var composer = official ? 30 * s : ui.ComposerHeight > 0 ? ui.ComposerHeight : 72 * s;
         var above = (showLatest ? 30 * s + spacing : 0) + (unconfirmed ? 80 * s + spacing : 0) + statusHeight;
         var historyHeight = Math.Max(90 * s, bottom - top - composer - above - spacing);
+        var historyBottom = top + historyHeight;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
         if (ImGui.BeginChild("messages", new Vector2(-1, historyHeight), false))
             DrawMessages(id, view, ui, state, page);
@@ -533,6 +534,7 @@ internal sealed partial class FriendsUiManager
         if (official)
         {
             DactUi.Hint(uiText.Get("这里接收 DACT 官方通知，不支持回复。", "DACT announcements appear here. Replies are disabled."));
+            if (!page) DrawChatHandles(ui, top, historyBottom);
             return;
         }
         if (unconfirmed && view.PendingSend is { } pending) DrawPendingSend(id, pending, state);
@@ -578,6 +580,35 @@ internal sealed partial class FriendsUiManager
         // keeps the keyboard so the next message can be typed straight away.
         if (enter || send) ui.RefocusDraft = true;
         ui.ComposerHeight = ImGui.GetItemRectMax().Y - composerTop;
+        if (!page) DrawChatHandles(ui, top, historyBottom);
+    }
+
+    // The floating window moves by any blank spot above or below the messages, up to its edges.
+    // Call it after everything else is drawn: ImGui gives the mouse to the first item under it,
+    // so the buttons, the input and the resize borders keep theirs without the handles having
+    // to go around them.
+    private static void DrawChatHandles(ChatWindow ui, float messagesTop, float messagesBottom)
+    {
+        var window = ImGuiP.GetCurrentWindow();
+        var min = ImGui.GetWindowPos();
+        var max = min + ImGui.GetWindowSize();
+        var (cursor, content) = (window.DC.CursorPos, window.DC.CursorMaxPos);
+        // Part of the padding is outside the content clip rectangle, where items ignore the mouse.
+        ImGui.PushClipRect(min, max, false);
+        Handle("##chat-drag-top", min.Y, messagesTop);
+        Handle("##chat-drag-bottom", messagesBottom, max.Y);
+        ImGui.PopClipRect();
+        // Counted as content, the part in the padding would let the mouse wheel scroll the window.
+        (window.DC.CursorPos, window.DC.CursorMaxPos) = (cursor, content);
+
+        void Handle(string id, float from, float to)
+        {
+            if (to - from < 1) return;
+            ImGui.SetCursorScreenPos(new Vector2(min.X, from));
+            ImGui.InvisibleButton(id, new Vector2(max.X - min.X, to - from));
+            // Both share one controller, and an idle handle would cancel the other one's drag.
+            if (ImGui.IsItemActive()) ui.Drag.HandleItem();
+        }
     }
 
     // The editor empties and the bubble shows the moment a message is submitted.
@@ -629,12 +660,6 @@ internal sealed partial class FriendsUiManager
             : status is null ? string.Empty
             : StatusName(status) + (visible && !string.IsNullOrEmpty(friend!.StatusText) ? " · " + friend.StatusText : "") +
               (visible && friend!.Duty?.Name is { } duty ? uiText.Get(" · 正在进行：", " · In duty: ") + duty : "");
-        if (!page && windows.TryGetValue(id, out var dragged))
-        {
-            ImGui.InvisibleButton("##chat-header-drag", new Vector2(Math.Max(1, textWidth), 40 * s));
-            dragged.Drag.HandleItem();
-            ImGui.SetCursorScreenPos(start);
-        }
         using (DactFonts.Push(DactFonts.H2))
         {
             if (official) DactUi.DrawText(ImGui.GetWindowDrawList(), start, 20 * s, DactUi.Fit(title, textWidth), palette.Gold, DactFonts.H2);
@@ -728,11 +753,14 @@ internal sealed partial class FriendsUiManager
         var settled = frame - ui.LastDrawFrame > 2 || !state.InitialSyncComplete || ui.Appeared.Count == 0 && messages.Length > 1;
         ui.LastDrawFrame = frame;
         if (settled || ui.Appeared.Count > 64) ui.Appeared.Clear();
+        var arriving = false;
         float Appear(CloudChatMessage message)
         {
             var key = message.OperationId != Guid.Empty ? "op:" + message.OperationId : "id:" + message.Id;
             if (!ui.Appeared.TryGetValue(key, out var at)) ui.Appeared[key] = at = settled ? double.NegativeInfinity : now;
-            return double.IsNegativeInfinity(at) ? 1 : DactMotion.Progress(at, MessageSeconds);
+            var progress = double.IsNegativeInfinity(at) ? 1 : DactMotion.Progress(at, MessageSeconds);
+            arriving |= progress < 1;
+            return progress;
         }
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 10) * s);
         // · 已发送 marks my latest message while nothing has been said after it.
@@ -763,7 +791,8 @@ internal sealed partial class FriendsUiManager
         ui.LastMessage = last;
         ui.LastScroll = scroll;
         var focused = page ? controlCentreFocused : ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
-        if (focused && ui.AtBottom && tailVisible)
+        // A message has no height yet when it starts to slide in, so its end looks visible at once.
+        if (focused && ui.AtBottom && tailVisible && !arriving)
         {
             var incoming = messages.Where(m => m.RecipientId == me).Select(m => m.Id).DefaultIfEmpty().Max();
             controller.MarkRead(id, incoming);

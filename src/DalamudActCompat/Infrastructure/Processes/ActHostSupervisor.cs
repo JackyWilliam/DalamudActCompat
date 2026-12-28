@@ -445,13 +445,13 @@ public sealed class ActHostSupervisor : IAsyncDisposable
             new HostPluginInvocation(pluginId, action, arguments),
             deadline: DateTimeOffset.UtcNow.AddSeconds(2));
 
-    public bool RequestTts(string text, string source)
+    public bool RequestTts(string text, string source, int speedPercent = 100)
         => !string.IsNullOrWhiteSpace(text) &&
            state == HostSupervisorState.Running &&
            ipc.TryEnqueue(
                HostMessageTypes.TtsRequest,
                HostMessagePriority.Control,
-               new HostTtsRequest(text, source),
+               new HostTtsRequest(text, source, speedPercent),
                deadline: DateTimeOffset.UtcNow.AddSeconds(2));
 
     public bool ReplyCommand(

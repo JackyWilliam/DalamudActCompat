@@ -44,7 +44,7 @@ public sealed class FflogsSettings
     public DalamudActCompat.Protocol.FflogsUploadOptions CreateUploadOptions(bool chineseSite)
         => new(
             Math.Clamp(UploadVisibility, 0, 2),
-            chineseSite ? 1 : UploadRegion,
+            chineseSite ? DalamudActCompat.Protocol.FflogsUploadProtocol.ChineseRegion : UploadRegion,
             UploadGuildId ?? string.Empty,
             UploadDescription ?? string.Empty,
             UploadPreviousFights);

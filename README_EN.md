@@ -22,7 +22,7 @@ The project is currently released and validated primarily on **Windows with XIVL
 | Meter styles | Choose one of Classic, Horizontal, or Role Split; customize ordered slots in Page preview; Horizontal shows one card per player, with its own color and opacity |
 | Encounter history | Store runs and individual pulls, then inspect party data and raw logs; Progression records how far each attempt got and the most common wipes |
 | Cactbot / HTML overlays | Install Cactbot resources and create, resize, lock, or click through in-game overlays |
-| Common ACT extensions | Use Triggernometry, PostNamazu, ACT.FoxTTS, SilverDasher, and Cafe.Matcha |
+| Common ACT extensions | Use Triggernometry, PostNamazu, ACT.FoxTTS, and Cafe.Matcha; a SilverDasher package you import yourself is also supported (it is not included) |
 | Imported extensions | Preflight DLL/ZIP packages and load compatible ACT plugins in a generic Host after permission review |
 | Accounts and cloud sync | Register with an activation key, optionally sign in automatically, create up to three friend invitations, and back up configuration with end-to-end encryption; each account can be signed in on up to five PCs |
 | Friends and chat | A Friends page and chat windows you can pop out: presence, messages and offline messages, with unread indicators, incoming bubbles, quick replies, and four notification sounds |
@@ -146,7 +146,7 @@ Enabling an extension and granting permissions are separate conditions. An enabl
 
 | Component | Runtime | First action after an update or failure |
 | --- | --- | --- |
-| Triggernometry, PostNamazu, ACT.FoxTTS, SilverDasher | Shared Host | `/actcompat status` → Restart shared Host |
+| Triggernometry, PostNamazu, ACT.FoxTTS, user-imported SilverDasher | Shared Host | `/actcompat status` → Restart shared Host |
 | Cafe.Matcha | Dedicated Matcha Host | `/actcompat status` → Restart Matcha Host |
 | User-imported ACT extensions | Generic Host | `/actcompat status` → Restart generic Host |
 | FFXIV_ACT_Plugin, OverlayPlugin | In-game parser | Control Center → Settings → Restart parser |
@@ -189,7 +189,7 @@ FFXIV / Dalamud process
    ├─ Control Center, Combat Meter, history, and overlays
    ├─ account, friends, and cloud sync UI ── local pipe ── DactAccount.exe (separate process, closed source)
    └─ bounded IPC
-      ├─ Shared Host: Triggernometry / PostNamazu / FoxTTS / SilverDasher
+      ├─ Shared Host: Triggernometry / PostNamazu / FoxTTS / user-imported SilverDasher
       ├─ Matcha Host: Cafe.Matcha
       └─ Generic Host: compatible user-imported ACT extensions
 ```

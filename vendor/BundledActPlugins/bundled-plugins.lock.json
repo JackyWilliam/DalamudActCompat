@@ -51,25 +51,6 @@
                         "enableAfterInstall":  true
                     },
                     {
-                        "id":  "silverdasher",
-                        "name":  "银山雀儿 / SilverDasher",
-                        "version":  "0.7.0.1",
-                        "author":  "The Players / SilverDasher",
-                        "maintainer":  "SilverDasher maintainers / QQ group 582145824",
-                        "copyright":  "Copyright © The Players 2022-2026",
-                        "projectUrl":  "https://www.ffcafe.cn/act/",
-                        "downloadUrl":  "https://www.ffcafe.cn/act/",
-                        "sourceUrl":  "https://www.ffcafe.cn/act/",
-                        "license":  "The supplied package contains no license file; redistribution of this bundled version was authorized by the upstream maintainer on 2026-08-10",
-                        "licenseFile":  "",
-                        "relativeAssembly":  "Plugins/SilverDasher/SilverDasher.dll",
-                        "sha256":  "a3f356743a438b49cc0796858ca3b127e79de90e4d7e960177ebda50a8568cf8",
-                        "relativePackage":  "silverdasher/SilverDasher-0.7.0.1-cafe.zip",
-                        "packageSha256":  "b51c8d09789d30ab38a44137b476b08413a9761ce21c728a2b92f03961d5c553",
-                        "disableOnlineUpdates":  true,
-                        "enableAfterInstall":  false
-                    },
-                    {
                         "id":  "matcha",
                         "name":  "抹茶 / Cafe.Matcha",
                         "version":  "26.9.26.1753",

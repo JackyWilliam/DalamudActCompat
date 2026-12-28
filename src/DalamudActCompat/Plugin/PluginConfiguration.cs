@@ -55,6 +55,13 @@ public sealed class PluginConfiguration : IPluginConfiguration
     // has already been acknowledged, preventing repeated popups until a newer unverified patch.
     public string LastDay0HookNoticeGameVersion { get; set; } = string.Empty;
 
+    // The project announcement this player already confirmed.
+    // ResetToDefaults keeps it on purpose: resetting settings is no reason to repeat a message.
+    public string AcknowledgedAnnouncementId { get; set; } = string.Empty;
+
+    // The first-use guide for hunt intel was finished or declined. Kept by ResetToDefaults as well.
+    public bool HuntGuideDone { get; set; }
+
     public EncounterResetMode EncounterResetMode { get; set; } = EncounterResetMode.DactDefault;
     public int EncounterResetSeconds { get; set; } = 5;
 
@@ -120,6 +127,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
     // AI 助手: off by default. The API key never lives here (see AiKeyStore), so it stays out of
     // the configuration file and cloud sync.
     public DalamudActCompat.Ai.AiSettings Ai { get; set; } = new();
+
+    // 狩猎情报: on by default; the whole feature, sharing and receiving each have their own switch.
+    public DalamudActCompat.HuntIntel.HuntIntelSettings HuntIntel { get; set; } = new();
 
     // Native audio / TTS management and independent WASAPI device routing (EdgeTTS.Dalamud compatible).
     public AudioSettings Audio { get; set; } = new();
@@ -190,6 +200,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
             changed = true;
         }
         changed |= Audio.Normalize();
+        HuntIntel ??= new DalamudActCompat.HuntIntel.HuntIntelSettings();
+        HuntIntel.Normalize();
         changed |= Appearance.Normalize();
         DisabledActPluginIds = new HashSet<string>(
             DisabledActPluginIds ?? [],
@@ -459,6 +471,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         HideHtmlOverlaysWhenGameUnfocused = true;
         OverlayFusion = new GameUiFusionSettings();
         Audio = new AudioSettings();
+        HuntIntel = new DalamudActCompat.HuntIntel.HuntIntelSettings();
         SimplifiedModeEnabled = false;
         LauncherButtonSize = 80;
         LauncherPositionX = 80;
@@ -505,6 +518,10 @@ public sealed class PluginConfiguration : IPluginConfiguration
         ParserScope = snapshot.ParserScope;
         ParserCaptureMode = Day0ParserPolicy.Normalize(snapshot.ParserCaptureMode);
         LastDay0HookNoticeGameVersion = snapshot.LastDay0HookNoticeGameVersion ?? string.Empty;
+        // Restoring a backup made before the player confirmed it must not show the message again.
+        if (!string.IsNullOrEmpty(snapshot.AcknowledgedAnnouncementId))
+            AcknowledgedAnnouncementId = snapshot.AcknowledgedAnnouncementId;
+        HuntGuideDone |= snapshot.HuntGuideDone;
         EncounterResetMode = snapshot.EncounterResetMode;
         EncounterResetSeconds = snapshot.EncounterResetSeconds;
         ShowLauncherButton = snapshot.ShowLauncherButton;
@@ -514,6 +531,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
         OverlayFusion.Normalize();
         Audio = (snapshot.Audio ?? new AudioSettings()).Clone();
         Audio.Normalize();
+        // A backup from before this feature says nothing about it. Falling back to the defaults would
+        // switch sharing on again for a player who has switched it off.
+        if (snapshot.HuntIntel is not null) HuntIntel = snapshot.HuntIntel.Clone();
         SimplifiedModeEnabled = snapshot.SimplifiedModeEnabled;
         LauncherButtonSize = snapshot.LauncherButtonSize;
         LauncherPositionX = snapshot.LauncherPositionX;
