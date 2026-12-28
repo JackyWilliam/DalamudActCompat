@@ -1,11 +1,19 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility;
 
 namespace DalamudActCompat.Meter;
 
 internal sealed class MeterHeightAnchor
 {
+    internal const float CompactHeight = 60;
+
     private Vector2? pendingPosition;
+
+    // Dalamud multiplies SizeConstraints by its global scale, but collapsed heights are measured
+    // in real pixels. Unscaled, the minimum could exceed the height being animated to: the window
+    // never got there, so the animation restarted forever and a downward collapse kept bouncing.
+    internal static float CompactMinimumHeight => CompactHeight / ImGuiHelpers.GlobalScale;
 
     public void PrepareNextWindow(MeterCollapseDirection direction, bool locating)
     {

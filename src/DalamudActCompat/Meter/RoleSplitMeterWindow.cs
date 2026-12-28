@@ -17,7 +17,6 @@ public enum RoleSplitGroup
 
 public sealed class RoleSplitMeterWindow : Window
 {
-    private const float CompactWindowMinimumHeight = 60;
     private const float WindowResizeAnimationDurationSeconds = 0.18f;
     private static readonly Vector4 Navy = new(0.035f, 0.055f, 0.09f, 1);
     private static readonly Vector4 NavyRaised = new(0.075f, 0.10f, 0.15f, 0.94f);
@@ -155,7 +154,11 @@ public sealed class RoleSplitMeterWindow : Window
         {
             MinimumSize = new Vector2(
                 380,
-                Compact || isHeightAnimationActive ? CompactWindowMinimumHeight : 190),
+                // A changed follow scope expands the pane in Draw; until then it is still collapsed,
+                // and the taller minimum would push its bottom edge down.
+                Compact || isHeightAnimationActive || observedFollowScope != configuration.Meter.FollowsParserScope
+                    ? MeterHeightAnchor.CompactMinimumHeight
+                    : 190),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
         if (locateOnNextDraw)
@@ -500,7 +503,7 @@ public sealed class RoleSplitMeterWindow : Window
                 summaryHeight +
                 2);
         }
-        BeginWindowHeightAnimation(Math.Max(CompactWindowMinimumHeight, targetHeight));
+        BeginWindowHeightAnimation(Math.Max(MeterHeightAnchor.CompactHeight, targetHeight));
     }
 
     private void CaptureExpandedHeight()

@@ -21,7 +21,6 @@ public sealed class MeterWindow : Window
     internal const float MinimumExpandedWindowHeight = 170;
     internal const float DefaultExpandedWindowWidth = 500;
     internal const float DefaultExpandedWindowHeight = 420;
-    private const float CompactWindowMinimumHeight = 60;
     // The line height the meter's fixed sizes were drawn for.
     private const float DesignLineHeight = 17;
     private const float WindowResizeAnimationDurationSeconds = 0.18f;
@@ -231,8 +230,10 @@ public sealed class MeterWindow : Window
         {
             MinimumSize = new Vector2(
                 120,
-                settings.EffectiveClassicCompact || isHeightAnimationActive
-                    ? CompactWindowMinimumHeight
+                // observedCompactMode: expanding from the layout editor only starts the animation
+                // in Draw. The taller minimum one frame earlier would push the bottom edge down.
+                settings.EffectiveClassicCompact || observedCompactMode || isHeightAnimationActive
+                    ? MeterHeightAnchor.CompactMinimumHeight
                     : MinimumExpandedWindowHeight),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
