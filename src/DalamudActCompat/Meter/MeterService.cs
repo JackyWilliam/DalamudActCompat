@@ -309,9 +309,13 @@ public sealed class MeterService
         var partyIds = (context?.PartyMemberIds ?? encounter.Combatants.Select(player => player.Id).ToArray())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var localGroup = context?.LocalPartyGroup ?? encounter.Combatants.FirstOrDefault(player => player.IsLocalPlayer)?.PartyGroup ?? 0;
-        return players.Where(player => player.IsLocalPlayer || (scope != ParserScope.Self &&
-            (IsLimitBreak(player) || partyIds.Contains(player.Id) &&
-                (scope == ParserScope.Alliance || player.PartyGroup == localGroup)))).ToArray();
+        // Alone, a Limit Break can only be the player's own, so "self only" keeps its row. In a
+        // party the row is the whole team's and stays out of "self only".
+        var alone = partyIds.Count(static id => !IsLimitBreak(id, id)) <= 1;
+        return players.Where(player => player.IsLocalPlayer ||
+            (IsLimitBreak(player) && (scope != ParserScope.Self || alone)) ||
+            (scope != ParserScope.Self && partyIds.Contains(player.Id) &&
+                (scope == ParserScope.Alliance || player.PartyGroup == localGroup))).ToArray();
     }
 
     public IReadOnlyList<CombatantRow> GetRows()

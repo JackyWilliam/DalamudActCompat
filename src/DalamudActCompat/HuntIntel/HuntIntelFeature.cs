@@ -11,16 +11,19 @@ internal sealed class HuntIntelFeature : IDisposable
     private readonly HuntAlertOverlay overlay;
     private readonly HuntIntelService service;
     private readonly Action<HuntItem> openMap;
-    private readonly Action<string, HuntItem?> print;
+    private readonly Action<HuntChatLine> print;
     // 说什么，以及相对平时的语速。
     private readonly Action<string, int> speak;
     private readonly HuntTravel travel;
     private readonly HuntOutside outside;
+    private readonly UiText words;
+    private readonly HuntLateLink lateLink;
     private (int World, HuntIntelSettings? Settings) checkedWorlds;
+    private IReadOnlyList<HuntChoice>? lastChoices;
 
     public HuntIntelFeature(PluginConfiguration configuration, UiText text, IHuntGame game, IHuntNames names,
         Func<AccountRequest, CancellationToken, Task<AccountResponse>> send, Func<int> programRuns,
-        Action<HuntItem> openMap, Action<string, HuntItem?> print, Action<string, int> speak, Action<string> warn,
+        Action<HuntItem> openMap, Action<HuntChatLine> print, Action<string, int> speak, Action<string> warn,
         IHuntTravelGame travelGame, HuntOutside outside)
     {
         this.configuration = configuration;
@@ -28,17 +31,24 @@ internal sealed class HuntIntelFeature : IDisposable
         this.print = print;
         this.speak = speak;
         this.outside = outside;
+        words = text;
         Names = names;
         Text = new HuntText(text, names);
         travel = new HuntTravel(() => Settings, travelGame, Text, text, Say);
         overlay = new HuntAlertOverlay(text, Open, () => OpenList?.Invoke(), StopTravel);
         service = new HuntIntelService(() => Settings, game, send, programRuns, Show, warn);
+        lateLink = new HuntLateLink(() => View, KeepListOpen, world => Settings.Covers(world, World, DataCenterWorlds), () => ServerTime);
     }
 
     public HuntIntelSettings Settings => configuration.HuntIntel;
     public IHuntNames Names { get; }
     public HuntText Text { get; }
     public HuntView? View => service.View;
+    // 可以逐个勾选的目标。列表关着时账号程序不再给，但它们不会变，所以记着上一次的：重新打开设置时不会先空一下。
+    // 旧的账号程序从来不给，一直是空的。
+    public IReadOnlyList<HuntChoice>? Choices => View?.Choices ?? lastChoices;
+    // 这个 FATE 是不是在名单里，在那里勾选。
+    public bool IsChoice(int fate) => Choices?.Any(choice => choice.Kind == HuntKind.Fate && choice.Target == fate) == true;
     public bool IsUnsupported => service.IsUnsupported;
     public int World => service.World;
     public IReadOnlyList<int> DataCenterWorlds => service.DataCenterWorlds;
@@ -64,8 +74,10 @@ internal sealed class HuntIntelFeature : IDisposable
     public void Update()
     {
         service.Update();
+        lastChoices = Choices;
         DropUnknownWorlds();
-        if (!Settings.Enabled) travel.Stop();
+        if (!Settings.Enabled) StopTravel();
+        lateLink.Update();
         travel.Update();
     }
 
@@ -85,29 +97,65 @@ internal sealed class HuntIntelFeature : IDisposable
 
     private void Say(string message, HuntItem item, HuntSay how)
     {
-        print(message, item);
-        if (how != HuntSay.Quietly) overlay.AddNotice(NameOf(item), message, how == HuntSay.CanRetry ? item : null);
+        print(new(message, item));
+        // 再点一次要和这一次点的一样：是从聊天栏点的，就还是没有 vnavmesh 也去。
+        var (ready, evenWithoutNavigation) = asked;
+        if (how != HuntSay.Quietly) overlay.AddNotice(NameOf(item), message, how == HuntSay.CanRetry ? () => Go(item, ready, evenWithoutNavigation) : null);
     }
 
     // 要在 Draw 之前调用，这样气泡一次都不会露出来。
     public void DismissAlerts(Func<HuntItem?, bool> listed) => overlay.Dismiss(listed);
 
     // 点了一条情报：先在地图上标出来，再过去。
-    public void Open(HuntItem item)
-    {
-        openMap(item);
-        travel.Go(item);
-    }
+    public void Open(HuntItem item) => Go(item, ready: false, evenWithoutNavigation: false);
 
     // 点了一个可以去刷的：先到那张地图去。
-    public void Open(HuntCooldown ready)
+    public void Open(HuntCooldown ready) => Go(HuntText.AsItem(ready), ready: true, evenWithoutNavigation: false);
+
+    // 上一次是怎么点的。
+    private (bool Ready, bool EvenWithoutNavigation) asked;
+
+    private void Go(HuntItem item, bool ready, bool evenWithoutNavigation)
     {
-        var item = HuntText.AsItem(ready);
+        // 后点的算数，前面那个问到了也不去了。
+        lateLink.Cancel();
         openMap(item);
-        travel.Go(item, ready: true);
+        // 聊天栏里的旧句子在关掉狩猎情报以后还点得到。
+        if (!Settings.Enabled) return;
+        asked = (ready, evenWithoutNavigation);
+        travel.Go(item, ready, evenWithoutNavigation);
     }
 
-    public void StopTravel() => travel.Stop();
+    // 聊天栏那句后面的「点我过去」。说的不止一个、已经没了、去不了的，或者玩家选了只在地图上标出，就没有。
+    private HuntChatGo? GoLink(HuntAlert alert)
+    {
+        if (!Settings.Travel) return null;
+        var label = words.Get("[点我过去]", "[Go there]");
+        if (alert.Cooldown is { } ready) return alert.Count > 1 ? null : new(null, label, () => Go(HuntText.AsItem(ready), ready: true, evenWithoutNavigation: true));
+        if (alert.Item is not { Elsewhere: false } item || item.State == HuntState.Ended) return null;
+        // 位置未知时，是哪个服务器已经写在前面的文字里；岛里的没有服务器。
+        return new(item.PositionUnknown || item.World == 0 ? null : Names.World(item.World), label, () => GoLate(item));
+    }
+
+    private void GoLate(HuntItem said)
+    {
+        // 关掉以后账号程序不再回答，也不会过去，只在地图上标出来。
+        if (Settings.Enabled) lateLink.Ask(said, item => GoIfThere(said, item));
+        else Go(said, ready: false, evenWithoutNavigation: true);
+    }
+
+    private void GoIfThere(HuntItem said, HuntItem? now)
+    {
+        if (now is null) print(new(words.Format($"情报里已经没有 {NameOf(said)} 了，多半已经结束。", $"{NameOf(said)} is no longer listed, so it is probably over.")));
+        else if (now.State == HuntState.Ended || (now.End > 0 && now.End <= ServerTime)) print(new(words.Format($"{NameOf(now)} 已经结束了。", $"{NameOf(now)} is already over.")));
+        else Go(now, ready: false, evenWithoutNavigation: true);
+    }
+
+    public void StopTravel()
+    {
+        lateLink.Cancel();
+        travel.Stop();
+    }
 
     public bool IsHidden(HuntItem item) => item.Kind == HuntKind.Fate && Settings.HiddenFates.Contains(item.Target);
 
@@ -125,7 +173,7 @@ internal sealed class HuntIntelFeature : IDisposable
         // Popup 表示“气泡或 Windows 通知”，见 HuntIntelSettings.ToMessage。
         if (alert.Popup && Settings.NotifyPopup) overlay.Add(title, Text.Detail(alert), alert.Item, isListed: alert.Cooldown is null);
         if (alert.Popup && Settings.NotifyWindows && background) outside.Notify(title, Text.Detail(alert));
-        if (alert.Chat) print(Text.Line(alert)!, alert.Item);
+        if (alert.Chat) print(new(Text.Line(alert)!, alert.Item, GoLink(alert)));
         if (alert.Voice && (!background || Settings.VoiceInBackground) && Text.Speech(alert, ServerTime) is { } speech) speak(speech, Settings.VoiceSpeed);
     }
 

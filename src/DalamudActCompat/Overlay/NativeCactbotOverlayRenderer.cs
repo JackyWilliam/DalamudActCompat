@@ -51,7 +51,7 @@ internal sealed class NativeCactbotOverlayRenderer
         this.saveConfiguration = saveConfiguration;
     }
 
-    public void Draw(IHtmlOverlayHost host, HtmlOverlayWindowSettings settings)
+    public void Draw(IOffscreenOverlayHost host, HtmlOverlayWindowSettings settings)
     {
         var now = ImGui.GetTime();
         var dt = Math.Clamp(ImGui.GetIO().DeltaTime, 0.001f, 0.1f);
@@ -239,7 +239,7 @@ internal sealed class NativeCactbotOverlayRenderer
     }
 
     private float DrawEditBar(
-        IHtmlOverlayHost host,
+        IOffscreenOverlayHost host,
         HtmlOverlayWindowSettings settings,
         string overlayKey,
         Vector2 min,

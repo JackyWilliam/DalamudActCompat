@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using DalamudActCompat.UI.Kit;
 using Dalamud.Interface.Textures;
 using DalamudActCompat.Infrastructure.Cloud;
 
@@ -47,7 +48,8 @@ internal sealed class CloudRoleNotice(UiText text, ISharedImmediateTexture icon,
         var progress = Math.Clamp((float)(elapsed / .45), 0, 1);
         var eased = 1 - MathF.Pow(1 - progress, 3);
         var viewport = ImGui.GetMainViewport();
-        var scale = Math.Min(Math.Max(.5f, ImGui.GetIO().FontGlobalScale),
+        var interfaceScale = DactFonts.ShownInterfacePercent / 100f;
+        var scale = Math.Min(Math.Max(.5f, ImGui.GetIO().FontGlobalScale * interfaceScale),
             Math.Min(viewport.Size.X / 584, viewport.Size.Y / 384));
         scale *= .94f + .06f * eased + .018f * MathF.Sin(progress * MathF.PI);
         var size = new Vector2(560, 360) * scale;
@@ -71,7 +73,8 @@ internal sealed class CloudRoleNotice(UiText text, ISharedImmediateTexture icon,
         try
         {
             if (!visible) return;
-            ImGui.SetWindowFontScale(scale);
+            // The font is already at the interface size; only the rest of the scale is added.
+            ImGui.SetWindowFontScale(scale / interfaceScale);
             var origin = ImGui.GetWindowPos();
             var draw = ImGui.GetWindowDrawList();
             uint Color(Vector4 color, float opacity = 1) => ImGui.ColorConvertFloat4ToU32(color with { W = color.W * opacity * eased });

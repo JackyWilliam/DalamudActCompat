@@ -399,13 +399,15 @@ internal static partial class DactTheme
         return pressed;
     }
 
+    public static bool WrappedCheckbox(string label, ref bool value) => Checkbox(WrappedLabel(label), ref value);
+
     // Native checkboxes accept multiline labels but do not wrap them. Keep the
     // same hidden ID at every width so changing line breaks cannot reset focus.
-    public static bool WrappedCheckbox(string label, ref bool value)
+    public static string WrappedLabel(string label)
     {
         var caption = label.Split("##", 2)[0];
         var width = Math.Max(1, ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemInnerSpacing.X);
-        if (ImGui.CalcTextSize(caption).X <= width) return Checkbox(caption + "###" + label, ref value);
+        if (ImGui.CalcTextSize(caption).X <= width) return caption + "###" + label;
         var lines = new List<string>(); var remaining = caption;
         while (remaining.Length > 0)
         {
@@ -422,7 +424,7 @@ internal static partial class DactTheme
             if (end < remaining.Length && space > 0) end = space;
             lines.Add(remaining[..end]); remaining = remaining[end..].TrimStart();
         }
-        return Checkbox(string.Join("\n", lines) + "###" + label, ref value);
+        return string.Join("\n", lines) + "###" + label;
     }
 
     public static bool Checkbox(string label, ref bool value)

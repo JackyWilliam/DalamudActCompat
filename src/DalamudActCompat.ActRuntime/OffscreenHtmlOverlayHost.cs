@@ -16,7 +16,7 @@ namespace DalamudActCompat.ActRuntime;
 /// on demand via CDP screencast, extracts structured Cactbot Raidboss state when applicable,
 /// and forwards ImGui mouse/keyboard/IME input back via CDP without ever stealing OS focus.
 /// </summary>
-public sealed class OffscreenHtmlOverlayHost : IHtmlOverlayHost
+public sealed class OffscreenHtmlOverlayHost : IOffscreenOverlayHost
 {
     /// <summary>
     /// Replaces Chromium's OS-level native &lt;select&gt; popup (which renders in a separate Win32
@@ -350,8 +350,6 @@ public sealed class OffscreenHtmlOverlayHost : IHtmlOverlayHost
     public string OverlayTitle { get; }
 
     public bool IsOverlayMode => overlayMode;
-
-    public bool IsNativeInGame => true;
 
     public bool IsShown => visible;
 

@@ -17,11 +17,11 @@ public sealed class ParserEngine : IParserEngine
     public ParserStatus Status => inner.Status;
     public string? ActiveLogDirectory => inner.ActiveLogDirectory;
 
-    public Task StartAsync(CancellationToken cancellationToken) => inner.StartAsync(cancellationToken);
+    public Task<ParserStatus> StartAsync(CancellationToken cancellationToken) => inner.StartAsync(cancellationToken);
 
     public Task StopAsync(CancellationToken cancellationToken) => inner.StopAsync(cancellationToken);
 
-    public Task RestartAsync(CancellationToken cancellationToken) => inner.RestartAsync(cancellationToken);
+    public Task<ParserStatus> RestartAsync(CancellationToken cancellationToken) => inner.RestartAsync(cancellationToken);
 
     public void ResetCurrentEncounter() => inner.ResetCurrentEncounter();
 

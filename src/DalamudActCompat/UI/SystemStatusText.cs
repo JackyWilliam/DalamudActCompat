@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DalamudActCompat.Infrastructure.Diagnostics;
 
 namespace DalamudActCompat.UI;
 
@@ -227,6 +228,31 @@ internal static class SystemStatusText
             RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     }
 
+    // Several failures arrive as one message, so these are looked for anywhere inside it. Each is
+    // DACT's own wording at full length, which no user name or path contains.
+    private static readonly (Regex Matcher, string English)[] Sentences = new (string Source, string English)[]
+    {
+        (FailureText.ParserNotBack, "The parser did not come back. Click Restart parser under Settings · Parser and diagnostics."),
+        (FailureText.HostsNotBack, "An extension Host did not come back. In Runtime status, restart the shared Host first, then any other stopped Host."),
+        (FailureText.ParserAndHostsNotBack, "Neither the parser nor every extension Host came back. Click Restart parser under Settings · Parser and diagnostics. Then, in Runtime status, restart the shared Host first and any other stopped Host after it."),
+        (FailureText.CloudOperationAndRecovery, "The cloud operation failed, and the parser and Hosts did not fully come back."),
+        (FailureText.CloudRestoreAndRollback, "Restoring the configuration failed, and the previous files were not all put back."),
+        (FailureText.CloudRestoreUnreadable, "The restored configuration could not be read, so the previous files were put back."),
+        (FailureText.CloudRestoreUnreadableAndKept, "The cloud configuration was restored but could not be read, and the previous files could not be put back."),
+        (FailureText.CactbotAndRollback, "The Cactbot installation failed, and the previously installed version did not fully come back."),
+        (FailureText.HostPluginsFailed, "A plugin in the extension Host failed to start: "),
+        (FailureText.FactoryResetAndHosts, "Something went wrong, and an extension Host did not come back."),
+        (FailureText.FactoryResetAndRecovery, "Something went wrong, and some recovery steps did not finish."),
+        (FailureText.FactoryResetRollback, "The files from before the reset were not all put back."),
+        (FailureText.InstallAndRecovery, "The installation ran into an error, and the parser and Hosts did not fully come back."),
+        (FailureText.InstallRecovery, "The installation finished, but the parser and Hosts did not fully come back."),
+        (FailureText.InstallAndMatcha, "The installation ran into an error, and the Matcha Host did not come back."),
+        (FailureText.HostStoppedWhileStartingFormat, "An extension Host stopped before it had finished starting (state: {0})."),
+    }.Select(static sentence => (
+        new Regex(Regex.Escape(sentence.Source).Replace(@"\{0}", "([^）]+)", StringComparison.Ordinal),
+            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking),
+        sentence.English)).ToArray();
+
     // Anchored templates preserve timestamps and diagnostics verbatim. Never perform
     // broad substring replacement: server details may contain user names or paths.
     private static readonly Rule[] Rules =
@@ -264,14 +290,21 @@ internal static class SystemStatusText
     {
         if (Messages.TryGetValue(message, out var translated)) return UiTranslations.Get(language, translated);
         if (depth >= 4 || !message.Any(c => c is >= '\u4e00' and <= '\u9fff')) return message;
+        foreach (var (matcher, english) in Sentences)
+            message = matcher.Replace(message, match => Fill(english, match, language));
         foreach (var rule in Rules)
         {
             var match = rule.Matcher.Match(message);
             if (!match.Success) continue;
-            var values = match.Groups.Cast<Group>().Skip(1).Select(group => group.Value).ToArray();
-            if (rule.TranslateFirst) values[0] = Translate(values[0], depth + 1, language);
-            return string.Format(System.Globalization.CultureInfo.InvariantCulture, UiTranslations.Get(language, rule.Format), values);
+            return Fill(rule.Format, match, language, rule.TranslateFirst ? first => Translate(first, depth + 1, language) : null);
         }
         return message;
+    }
+
+    private static string Fill(string format, Match match, string language, Func<string, string>? translateFirst = null)
+    {
+        var values = match.Groups.Cast<Group>().Skip(1).Select(static group => group.Value).ToArray();
+        if (translateFirst is not null) values[0] = translateFirst(values[0]);
+        return string.Format(System.Globalization.CultureInfo.InvariantCulture, UiTranslations.Get(language, format), values);
     }
 }

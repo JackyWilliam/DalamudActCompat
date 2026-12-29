@@ -457,7 +457,9 @@ public sealed partial class MeterStyleEditorWindow
                 changed = true;
             }
         }
-        var trackWidth = ImGui.GetContentRegionAvail().X - 64 * s;
+        // The slider multiplies its width by the scale itself; given screen pixels it grew past the
+        // panel on an enlarged interface and pushed its number out of sight.
+        var trackWidth = ImGui.GetContentRegionAvail().X / s - 64;
         var fontScale = profile.FontScale;
         if (Field(text.Get("字号", "Text scale"), text.Get("只调整当前模板；表头、内容和行高会一起缩放。", "Scales this template's headers, values, and row height together."),
                 () => DactUi.SliderFloat("##profile-font-scale", ref fontScale, .65f, 2, "0.00", trackWidth)))

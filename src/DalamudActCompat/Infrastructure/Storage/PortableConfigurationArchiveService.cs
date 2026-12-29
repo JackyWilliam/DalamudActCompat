@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DalamudActCompat.Infrastructure.Diagnostics;
 
 namespace DalamudActCompat.Infrastructure.Storage;
 
@@ -332,7 +333,7 @@ internal sealed class PortableConfigurationArchiveService
             {
                 preserveExternalUndo = true;
                 throw new AggregateException(
-                    "Portable configuration restore failed and rollback was incomplete.",
+                    FailureText.CloudRestoreAndRollback,
                     [failure, .. rollbackFailures]);
             }
 

@@ -477,7 +477,7 @@ public sealed partial class ControlCenterWindow
         switch (verb)
         {
             case "restart_parser":
-                RestartParser();
+                restartParser();
                 break;
             case "restart_host":
                 RestartHost?.Invoke(argument);

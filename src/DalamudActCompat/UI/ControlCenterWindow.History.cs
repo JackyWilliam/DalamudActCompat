@@ -24,6 +24,7 @@ public sealed partial class ControlCenterWindow
     private IReadOnlyList<Encounter>? historyRowsSource;
     private HistoryFilter historyRowsFilter;
     private IReadOnlyList<HistoryRow> historyRows = [];
+    private EncounterLogFileList? historyLogFiles;
     private string? historySelectedFile;
     private Encounter? historyFileEncounter;
     private string historyRawJson = string.Empty;
@@ -53,6 +54,33 @@ public sealed partial class ControlCenterWindow
         ShowAnimated();
     }
 
+    private void DrawHistoryTabs()
+    {
+        var s = DactUi.S;
+        string[] tabs =
+        [
+            text.Get("近期战斗", "Recent encounters"),
+            text.Get("开荒进度", "Progression"),
+            text.Get("日志文件", "Log files"),
+            text.Get("日志导入与回放", "Import & Replay"),
+        ];
+        // The width DactUi.Tabs needs: its labels stand 18 px apart on a single line.
+        if (tabs.Sum(tab => DactUi.TextWidth(tab)) + 18 * s * (tabs.Length - 1) <= ImGui.GetContentRegionAvail().X)
+        {
+            DactUi.Tabs("history-tabs", tabs, ref historyTab);
+            return;
+        }
+
+        // Four translated names at a large font in a narrow window: the last tab was cut off and
+        // could not be read. Buttons continue on the next line instead.
+        for (var i = 0; i < tabs.Length; i++)
+        {
+            var kind = i == historyTab ? ButtonKind.Secondary : ButtonKind.Ghost;
+            if (i > 0) DactUi.SameLineIfFits(DactUi.ButtonWidth(tabs[i], kind));
+            if (DactUi.Button($"{tabs[i]}##history-tab-{i}", kind)) historyTab = i;
+        }
+    }
+
     private bool DrawHistoryPage()
     {
         var s = DactUi.S;
@@ -65,13 +93,7 @@ public sealed partial class ControlCenterWindow
             {
                 if (DactUi.Button(folderLabel + "##history-folder", icon: "folder")) OpenEncounterLogFolder();
             });
-        DactUi.Tabs("history-tabs",
-        [
-            text.Get("近期战斗", "Recent encounters"),
-            text.Get("开荒进度", "Progression"),
-            text.Get("日志文件", "Log files"),
-            text.Get("日志导入与回放", "Import & Replay"),
-        ], ref historyTab);
+        DrawHistoryTabs();
 
         RefreshProgression();
         // Side by side when the details keep a usable width; narrow windows stack the list on top.
@@ -572,18 +594,19 @@ public sealed partial class ControlCenterWindow
     {
         var s = DactUi.S;
         if (Paths is null) return;
-        Directory.CreateDirectory(Paths.EncounterLogDirectory);
-        var files = Directory.EnumerateFiles(Paths.EncounterLogDirectory, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).ToArray();
-        if (files.Length == 0)
+        if (historyLogFiles?.Directory != Paths.EncounterLogDirectory)
+            historyLogFiles = new EncounterLogFileList(Paths.EncounterLogDirectory, TimeProvider.System);
+        var files = historyLogFiles.Read();
+        if (files.Count == 0)
         {
             DactUi.Wrapped(text.Get("暂无战斗日志。完成一场战斗后会自动生成。", "No encounter logs yet."), DactTheme.Palette.Muted);
             return;
         }
-        if (historySelectedFile is null || !files.Contains(historySelectedFile, StringComparer.OrdinalIgnoreCase)) LoadHistoryFile(files[0]);
+        if (!EncounterLogFile.Contains(files, historySelectedFile)) LoadHistoryFile(files[0].Path);
 
         if (DactUi.BeginPanel("history-log-list", new Vector2(wide ? 236 * s : -1, wide ? height : 230 * s), 8, 2))
         {
-            foreach (var file in files)
+            foreach (var (file, written) in files)
             {
                 var selected = string.Equals(file, historySelectedFile, StringComparison.OrdinalIgnoreCase);
                 ImGui.PushID(file);
@@ -600,7 +623,7 @@ public sealed partial class ControlCenterWindow
                 var name = Path.GetFileNameWithoutExtension(file);
                 var title = DactUi.Fit(name, width - 20 * s);
                 DactUi.DrawText(draw, start + new Vector2(10 * s, 8 * s), 18 * s, title, selected ? DactTheme.Palette.Text : DactTheme.Palette.Muted);
-                DactUi.DrawText(draw, start + new Vector2(10 * s, 29 * s), 16 * s, File.GetLastWriteTime(file).ToString("yyyy-MM-dd HH:mm"), DactTheme.Palette.Muted, DactFonts.Small);
+                DactUi.DrawText(draw, start + new Vector2(10 * s, 29 * s), 16 * s, written, DactTheme.Palette.Muted, DactFonts.Small);
                 if (hovered && title != name) DactUi.Tooltip(name);
                 ImGui.PopID();
             }

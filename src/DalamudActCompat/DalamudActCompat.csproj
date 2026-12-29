@@ -3,11 +3,11 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>DalamudActCompat</AssemblyName>
     <RootNamespace>DalamudActCompat</RootNamespace>
-    <Version>1.0.3.2</Version>
-    <AssemblyVersion>1.0.3.2</AssemblyVersion>
+    <Version>1.0.4.0</Version>
+    <AssemblyVersion>1.0.4.0</AssemblyVersion>
     <Name>DACT</Name>
-    <Author>raynording</Author>
-    <Punchline>In-game ACT-compatible parsing platform foundation.</Punchline>
+    <Author>肥肥皇帝</Author>
+    <Punchline>游戏内的全功能ACT</Punchline>
     <!-- The plugin was listed as "Dalamud ACT Compat" before 1.0. The repair plugin, which must
          not change, opens the installer searching that name; a matching tag keeps it found on
          installers that compare the whole search text (the CN installer also matches InternalName). -->

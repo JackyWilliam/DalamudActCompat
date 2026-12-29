@@ -16,11 +16,27 @@ internal static class DactFonts
 
     private static readonly int[] CrispLookupOrder = [Tiny, Small, Body, H2, Title, RaidbossInfo, RaidbossAlert, RaidbossAlarm];
     private static readonly Dictionary<int, IFontHandle> Handles = new();
-    private static IUiBuilder? uiBuilder;
+    private static Func<float, IFontHandle>? buildFont;
+    private static float bodyPixels;
 
-    public static void Initialize(IUiBuilder ui)
+    // The player's interface size (see InterfaceSize). The handles above stay at Dalamud's own
+    // size whatever it is: the overlays pick among them by pixel size and have sizes of their own.
+    private static InterfaceFontSwitch? interfaceFonts;
+    private static InterfaceFonts? drawing;
+    private static ImFontPtr outside;
+
+    /// <param name="report">Takes a line for the log when the interface size's fonts are ready or failed.</param>
+    public static void Initialize(IUiBuilder ui, Action<string> report)
+        => Initialize(ui.FontDefaultSizePx, pixels => ui.FontAtlas.NewDelegateFontHandle(e => e.OnPreBuild(tk => tk.AddDalamudDefaultFont(pixels))), report);
+
+    /// <param name="defaultBodyPixels">Dalamud's body text size.</param>
+    /// <param name="build">Asks for the default face at a pixel size. Outside the game, the
+    /// screenshot tool hands out fonts of its own here.</param>
+    internal static void Initialize(float defaultBodyPixels, Func<float, IFontHandle> build, Action<string> report)
     {
-        uiBuilder = ui;
+        bodyPixels = defaultBodyPixels;
+        buildFont = build;
+        interfaceFonts = new InterfaceFontSwitch(defaultBodyPixels, build, TimeProvider.System, report);
         foreach (var size in new[] { Title, H2, Small, Tiny })
         {
             AddHandle(size);
@@ -31,14 +47,66 @@ internal static class DactFonts
     {
         foreach (var handle in Handles.Values) handle.Dispose();
         Handles.Clear();
-        uiBuilder = null;
+        interfaceFonts?.Dispose();
+        interfaceFonts = null;
+        drawing = null;
+        buildFont = null;
     }
 
-    private static void AddHandle(int size)
+    private static void AddHandle(int size) => Handles[size] = buildFont!(bodyPixels * size / Body);
+
+    /// <summary>The size the player has chosen; its fonts are built in the background.</summary>
+    public static void SetInterfaceSize(int percent) => interfaceFonts?.Want(percent);
+
+    /// <summary>Builds the chosen size's fonts again after that failed.</summary>
+    public static void RetryInterfaceSize() => interfaceFonts?.Retry();
+
+    /// <summary>What to tell the player about the size they have chosen.</summary>
+    public static InterfaceSizeStatus InterfaceStatus
+        => interfaceFonts?.Status ?? new(InterfaceSizeState.Settled, InterfaceSize.Default, InterfaceSize.Default, null);
+
+    /// <summary>The size DACT's windows are drawn at this frame.</summary>
+    public static int ShownInterfacePercent => interfaceFonts?.ShownPercent ?? InterfaceSize.Default;
+
+    /// <summary>
+    /// Until the result is disposed, text is drawn at the player's interface size. Everything in
+    /// DACT's windows is laid out from the text size (DactUi.S), so their layout follows.
+    /// </summary>
+    public static InterfaceScope PushInterface()
     {
-        var ui = uiBuilder!;
-        var pixels = ui.FontDefaultSizePx * size / Body;
-        Handles[size] = ui.FontAtlas.NewDelegateFontHandle(e => e.OnPreBuild(tk => tk.AddDalamudDefaultFont(pixels)));
+        if (interfaceFonts?.Current() is not { } fonts) return default;
+        outside = ImGui.GetFont();
+        drawing = fonts;
+        return new InterfaceScope(fonts.Body.Push(), null);
+    }
+
+    /// <summary>
+    /// Back to Dalamud's own text size inside a DACT window, for content that is not part of the
+    /// interface: the style editor previews the combat meter, which is never enlarged.
+    /// </summary>
+    public static InterfaceScope PushOutsideInterface()
+    {
+        if (drawing is not { } fonts) return default;
+        ImGui.PushFont(outside);
+        drawing = null;
+        return new InterfaceScope(null, fonts);
+    }
+
+    public readonly struct InterfaceScope(IDisposable? pushed, InterfaceFonts? resumed) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (pushed is not null)
+            {
+                pushed.Dispose();
+                drawing = null;
+            }
+            else if (resumed is not null)
+            {
+                ImGui.PopFont();
+                drawing = resumed;
+            }
+        }
     }
 
     // The three Raidboss sizes are only drawn by the in-game Cactbot renderer, an opt-in mode.
@@ -47,7 +115,7 @@ internal static class DactFonts
     // has them, PushBestForPixels falls back to the largest size already available.
     private static void EnsureRaidbossSizes()
     {
-        if (uiBuilder is null || Handles.ContainsKey(RaidbossInfo))
+        if (buildFont is null || Handles.ContainsKey(RaidbossInfo))
         {
             return;
         }
@@ -63,7 +131,8 @@ internal static class DactFonts
     public static Scope Push(int size)
     {
         if (size == Body) return default;
-        if (Handles.TryGetValue(size, out var handle) && handle.Available) return new Scope(handle.Push(), false);
+        var handle = drawing is { } fonts ? fonts.Find(size) : Handles.GetValueOrDefault(size);
+        if (handle is { Available: true }) return new Scope(handle.Push(), false);
         ImGui.SetWindowFontScale(size / (float)Body);
         return new Scope(null, true);
     }

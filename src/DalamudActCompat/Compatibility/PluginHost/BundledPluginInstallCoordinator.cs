@@ -1,4 +1,6 @@
 using System.Runtime.ExceptionServices;
+using DalamudActCompat.Infrastructure.Diagnostics;
+using DalamudActCompat.Parser;
 
 namespace DalamudActCompat.Compatibility.PluginHost;
 
@@ -11,7 +13,7 @@ internal static class BundledPluginInstallCoordinator
         Func<CancellationToken, Task> stopParser,
         Func<CancellationToken, Task> install,
         Func<CancellationToken, Task> startHost,
-        Func<CancellationToken, Task> startParser,
+        Func<CancellationToken, Task<ParserStatus>> startParser,
         Func<bool> shouldResume,
         CancellationToken cancellationToken,
         TimeSpan resumeTimeout,
@@ -48,51 +50,27 @@ internal static class BundledPluginInstallCoordinator
             operationFailure = ex;
         }
 
-        List<Exception>? resumeFailures = null;
-        if (shouldResume())
+        // resumeCancellationToken ends with the sign-in session that started the install,
+        // so a sign-out (or a quick re-sign-in) cannot be followed by this old resume.
+        // Authorization can also end while the Host restarts; the sequence checks again
+        // before the parser.
+        var recovery = new RuntimeRecoverySequence(shouldResume, resumeTimeout, resumeCancellationToken);
+        if (hostPauseAttempted)
         {
-            // resumeCancellationToken ends with the sign-in session that started the install,
-            // so a sign-out (or a quick re-sign-in) cannot be followed by this old resume.
-            using var resumeCancellation =
-                CancellationTokenSource.CreateLinkedTokenSource(resumeCancellationToken);
-            resumeCancellation.CancelAfter(resumeTimeout);
-            if (hostPauseAttempted)
-            {
-                try
-                {
-                    await startHost(resumeCancellation.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (resumeCancellationToken.IsCancellationRequested)
-                {
-                }
-                catch (Exception ex)
-                {
-                    (resumeFailures ??= []).Add(ex);
-                }
-            }
-
-            // Authorization can end while the Host restarts; check again before the parser.
-            if (parserPauseAttempted && !resumeCancellationToken.IsCancellationRequested && shouldResume())
-            {
-                try
-                {
-                    await startParser(resumeCancellation.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (resumeCancellationToken.IsCancellationRequested)
-                {
-                }
-                catch (Exception ex)
-                {
-                    (resumeFailures ??= []).Add(ex);
-                }
-            }
+            await recovery.RestoreAsync(startHost).ConfigureAwait(false);
         }
+        if (parserPauseAttempted)
+        {
+            await recovery.RestoreParserAsync(startParser).ConfigureAwait(false);
+        }
+        var resumeFailures = recovery.Failures;
 
-        if (operationFailure is not null && resumeFailures is { Count: > 0 })
+        if (operationFailure is not null && resumeFailures.Count > 0)
         {
             throw new AggregateException(
-                "Bundled plugin installation failed and one or more ACT services could not be restored.",
-                [operationFailure, .. resumeFailures]);
+                FailureText.InstallAndRecovery,
+                operationFailure,
+                RuntimeRecoveryException.For(resumeFailures));
         }
 
         if (operationFailure is not null)
@@ -100,10 +78,10 @@ internal static class BundledPluginInstallCoordinator
             ExceptionDispatchInfo.Capture(operationFailure).Throw();
         }
 
-        if (resumeFailures is { Count: > 0 })
+        if (resumeFailures.Count > 0)
         {
             throw new AggregateException(
-                "Bundled plugin installation completed, but one or more ACT services could not be restored.",
+                FailureText.InstallRecovery,
                 resumeFailures);
         }
     }

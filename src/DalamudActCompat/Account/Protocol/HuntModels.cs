@@ -41,6 +41,14 @@ public static class HuntArea
     public const string Chosen = "chosen";
 }
 
+// 要专门进去的地方。里面的目标只有人在里面才去得了。
+public static class HuntIsland
+{
+    public const string Eureka = "eureka";
+    public const string Bozja = "bozja";
+    public const string OccultCrescent = "occultCrescent";
+}
+
 // 和服务器的连接情况。
 public static class HuntConnection
 {
@@ -89,6 +97,14 @@ public sealed record HuntSettings
     public IReadOnlyList<int> Fates { get; init; } = [];
     // FATEs the player never wants to see, whatever is chosen above. Fates wins over it.
     public IReadOnlyList<int> HiddenFates { get; init; } = [];
+    // 单独关掉的 S 级和 SS 级，NotoriousMonster 的行号。
+    public IReadOnlyList<int> HiddenMarks { get; init; } = [];
+    // 正好有额外奖励的普通 FATE。为空表示插件还没有这个开关，跟着 SpecialFates。
+    public bool? BonusFates { get; init; }
+    // HuntIsland 里的值：人在那里的地图上时，要不要显示和提醒那里的 FATE 和紧急遭遇战；人在外面一律不显示。
+    // 为空表示插件还没有这些开关，照原来的规则。
+    public IReadOnlyList<string>? IslandFates { get; init; }
+    public IReadOnlyList<string>? IslandEngagements { get; init; }
     public string Area { get; init; } = HuntArea.DataCenter;
     public IReadOnlyList<int> Worlds { get; init; } = [];
     public IReadOnlyList<int> HiddenExpansions { get; init; } = [];
@@ -156,8 +172,8 @@ public sealed class HuntSheets
 
 public sealed record HuntMonsterRow(int Id, int Base, int Rank);
 public sealed record HuntTerritoryRow(int Id, int Expansion, int Use, bool Pvp, int Duty, IReadOnlyList<int> Monsters);
-// Flags 是表里连续几个是非列，依次为第 0、1、2……位。
-public sealed record HuntFateRow(int Id, int Flags);
+// Flags 是表里连续几个是非列，依次为第 0、1、2……位。Territory 是它出现的地图，0 表示不知道；Level 是适合的最低等级。
+public sealed record HuntFateRow(int Id, int Flags, int Territory = 0, int Level = 0);
 public sealed record HuntEventRow(int Id, int MaxParticipants);
 
 public sealed class HuntView
@@ -183,6 +199,9 @@ public sealed class HuntView
     // 设置里可以隐藏的地图。ShowList 为 false 时为空。
     public IReadOnlyList<int>? Territories { get; init; }
 
+    // 设置里可以逐个勾选的 S 级、SS 级和特殊 FATE。ShowList 为 false 时为空。
+    public IReadOnlyList<HuntChoice>? Choices { get; init; }
+
     // HuntInput.KillsWorld 为 0 时为空。
     public HuntKills? Kills { get; init; }
 
@@ -192,6 +211,9 @@ public sealed class HuntView
     // 最近的几条提醒，插件记住显示过的最大编号，只显示更新的。
     public IReadOnlyList<HuntAlert> Alerts { get; init; } = [];
 }
+
+// Expansion 是 ExVersion 的行号，-1 表示活动和低等级的，不归进哪个版本；Territory 为 0 表示不知道在哪张地图。
+public sealed record HuntChoice(string Kind, int Target, int Expansion, int Territory);
 
 public sealed record HuntItem
 {

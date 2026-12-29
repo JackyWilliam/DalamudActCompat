@@ -97,6 +97,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
     private string tokenClientId = string.Empty;
     private string tokenClientSecret = string.Empty;
     private uint currentTerritoryId;
+    private bool currentRunRanked = true;
     private string currentZoneName = string.Empty;
     private int currentPhase = 1;
     private Task? disposeTask;
@@ -177,7 +178,7 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         get
         {
             var context = GetEncounterContext();
-            return CurrentFflogsEncounterTable.TryResolve(
+            return context.Ranked && CurrentFflogsEncounterTable.TryResolve(
                 context.TerritoryId,
                 context.Phase,
                 out var encounter)
@@ -227,6 +228,10 @@ public sealed class FflogsEstimateService : IAsyncDisposable
             return encounter;
         }
 
+        // One ACT record of an ultimate is a part of the pull, and a part has no ranking. Stored
+        // with the record, its number used to be shown for the whole pull once that had ended.
+        var ranksWholePull = CurrentFflogsEncounterTable.RanksWholePull(rankingEncounter.TerritoryId);
+        var isPartOfPull = ranksWholePull && rankingEncounter.SegmentRecords.Count == 0;
         var changed = false;
         var missingSpecs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var combatants = encounter.Combatants
@@ -241,12 +246,16 @@ public sealed class FflogsEstimateService : IAsyncDisposable
                     return combatant;
                 }
 
-                var estimate = GetPersistedEstimate(rankingCombatant) ??
-                               TryGetCachedEstimate(
-                                   rankingEncounter,
-                                   rankingCombatant,
-                                   settings,
-                                   updateStatus: false);
+                FflogsEstimate? Current() => TryGetCachedEstimate(
+                    rankingEncounter,
+                    rankingCombatant,
+                    settings,
+                    updateStatus: false);
+                // A pull goes on after its last stored number, so there the current one comes first;
+                // the stored one is for a pull that is closed after the duty has been left.
+                var estimate = ranksWholePull
+                    ? Current() ?? GetPersistedEstimate(rankingCombatant)
+                    : GetPersistedEstimate(rankingCombatant) ?? Current();
                 if (estimate is null)
                 {
                     var specName = ToFflogsSpecName(rankingCombatant.Job);
@@ -260,6 +269,11 @@ public sealed class FflogsEstimateService : IAsyncDisposable
                 if (estimate.IsStale)
                 {
                     missingSpecs.Add(ToFflogsSpecName(rankingCombatant.Job));
+                }
+
+                if (isPartOfPull)
+                {
+                    return combatant;
                 }
 
                 changed = true;
@@ -391,10 +405,11 @@ public sealed class FflogsEstimateService : IAsyncDisposable
             return null;
         }
 
-        var encounterDps = combatant.Dps > 0
-            ? combatant.Dps
-            : combatant.TotalDamage / Math.Max(1, encounter.EffectiveDuration.TotalSeconds);
-        var percentile = EstimatePercentile(curve.Points, encounterDps);
+        var rankedDps = RankedDps.Of(
+            encounter,
+            combatant,
+            CurrentFflogsEncounterTable.CountsDowntime(activeEncounter.EncounterId));
+        var percentile = EstimatePercentile(curve.Points, rankedDps);
         var isStale = IsExpired(curve.FetchedAt, settings.CacheHours);
         if (updateStatus)
         {
@@ -511,6 +526,11 @@ public sealed class FflogsEstimateService : IAsyncDisposable
             currentPhase = 1;
         }
 
+        ReportTerritory(territoryId);
+    }
+
+    private void ReportTerritory(uint territoryId)
+    {
         var settings = GetSettingsSnapshot();
         if (!CurrentFflogsEncounterTable.TryResolve(territoryId, 1, out var encounter))
         {
@@ -535,6 +555,31 @@ public sealed class FflogsEstimateService : IAsyncDisposable
                 FflogsEstimateState.Idle,
                 $"Automatically matched {encounter.EncounterName} (FFLogs encounter {encounter.EncounterId}).");
             QueueCatalogLoad(forceRefresh: false);
+        }
+    }
+
+    // Told from the game's thread whenever it changes (see RankedRunPolicy), in a duty and out of
+    // one. Everything that works on "the fight FFLogs ranks here" goes through ActiveEncounter,
+    // which is empty meanwhile.
+    public void NotifyRankedRunChanged(bool ranked)
+    {
+        uint territoryId;
+        lock (encounterContextLock)
+        {
+            if (currentRunRanked == ranked) return;
+            currentRunRanked = ranked;
+            territoryId = currentTerritoryId;
+        }
+
+        if (ranked)
+        {
+            ReportTerritory(territoryId);
+        }
+        else if (CurrentFflogsEncounterTable.TryResolve(territoryId, 1, out _))
+        {
+            SetStatus(
+                FflogsEstimateState.InactiveContent,
+                "This run is above the duty's level, which FFLogs does not rank.");
         }
     }
 
@@ -1385,11 +1430,11 @@ public sealed class FflogsEstimateService : IAsyncDisposable
 
     private FflogsSettings GetSettingsSnapshot() => getSettings().Snapshot();
 
-    private (uint TerritoryId, string ZoneName, int Phase) GetEncounterContext()
+    private (uint TerritoryId, string ZoneName, int Phase, bool Ranked) GetEncounterContext()
     {
         lock (encounterContextLock)
         {
-            return (currentTerritoryId, currentZoneName, currentPhase);
+            return (currentTerritoryId, currentZoneName, currentPhase, currentRunRanked);
         }
     }
 
@@ -1401,7 +1446,9 @@ public sealed class FflogsEstimateService : IAsyncDisposable
             : $"territory {context.TerritoryId}";
         SetStatus(
             FflogsEstimateState.InactiveContent,
-            $"{location} is not part of the current FFLogs ranking tier.");
+            context.Ranked
+                ? $"{location} is not part of the current FFLogs ranking tier."
+                : "This run is above the duty's level, which FFLogs does not rank.");
     }
 
     private bool TryStartBackgroundTask(Func<CancellationToken, Task> work)

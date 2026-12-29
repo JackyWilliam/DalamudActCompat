@@ -72,9 +72,10 @@ public sealed class SimplifiedHomeWindow : Window
         // Indigo of the DACT logo, like the control center; skins substitute their own border.
         DactTheme.PushStyleColor(ImGuiCol.Border, new Vector4(.208f, .251f, .420f, 1));
         DactTheme.PushStyleColor(ImGuiCol.CheckMark, DactTheme.Palette.Accent);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 10);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(20, 18));
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 6);
+        DactUi.BeginFrame();
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 10 * DactUi.S);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(20, 18) * DactUi.S);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 6 * DactUi.S);
         Flags = DactTheme.WindowFlags(Flags);
     }
 
@@ -117,7 +118,7 @@ public sealed class SimplifiedHomeWindow : Window
 
     private void DrawCenteredLogo()
     {
-        const float logoSize = 92;
+        var logoSize = 92 * DactUi.S;
         var availableWidth = ImGui.GetContentRegionAvail().X;
         var startX = ImGui.GetCursorPosX() + Math.Max(0, (availableWidth - logoSize) * 0.5f);
         ImGui.SetCursorPosX(startX);

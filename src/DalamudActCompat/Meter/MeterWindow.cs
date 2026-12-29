@@ -886,21 +886,21 @@ public sealed class MeterWindow : Window
         MeterSettings settings,
         bool hovered)
     {
-        if (settings.FollowsParserScope || !hovered || !ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+        if (!hovered || !ImGui.IsMouseClicked(ImGuiMouseButton.Left))
         {
             return;
         }
 
         if (settings.EffectiveClassicCompact)
         {
-            settings.CompactMode = false;
+            settings.SetCollapsed(MeterPane.Classic, false);
             observedCompactMode = false;
             RestoreExpandedWindowSize(settings);
         }
         else
         {
             CaptureExpandedWindowSize(settings, ImGui.GetWindowSize());
-            settings.CompactMode = true;
+            settings.SetCollapsed(MeterPane.Classic, true);
             observedCompactMode = true;
         }
         headerDrag.Cancel();
@@ -1115,8 +1115,8 @@ public sealed class MeterWindow : Window
         if (hovered)
         {
             DactUi.Tooltip(text.Get(
-                settings.FollowsParserScope ? "当前跟随解析范围；可在插件的战斗统计页切回按榜单设置。" : compact ? "展开：显示完整队伍" : "收起：只显示自己",
-                settings.FollowsParserScope ? "Following parse scope; switch back in the Combat Meter settings page." : compact ? "Expand: show the full party" : "Collapse: show only yourself"));
+                compact ? "展开：显示完整队伍" : "收起：只显示自己",
+                compact ? "Expand: show the full party" : "Collapse: show only yourself"));
         }
     }
 
@@ -1222,15 +1222,17 @@ public sealed class MeterWindow : Window
             players,
             settings.ClassicWindow.SortMode,
             settings.ClassicWindow.DpsSortMetric);
-        if (settings.FollowsParserScope) return ranked;
+        if (settings.FollowsParserScope) return MeterSlotPresentation.WithLimitBreak(ranked, rows);
         if (settings.ClassicAllianceView)
         {
-            return ranked.Take(24).ToArray();
+            return MeterSlotPresentation.WithLimitBreak(ranked.Take(24).ToArray(), rows);
         }
 
-        return MeterSlotPresentation.SelectParty(
-            ranked,
-            MeterSlotPresentation.ResolveLocalPartyGroup(ranked));
+        return MeterSlotPresentation.WithLimitBreak(
+            MeterSlotPresentation.SelectParty(
+                ranked,
+                MeterSlotPresentation.ResolveLocalPartyGroup(ranked)),
+            rows);
     }
 
     // Returns whether the list needed its horizontal scrollbar, which a collapsed window must

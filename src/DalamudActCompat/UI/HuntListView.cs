@@ -222,18 +222,8 @@ internal sealed class HuntListView(HuntIntelFeature hunts, UiText text, Action s
     // around are simply not among the chosen ones, so those are named with the way to change them.
     private void DrawNothing()
     {
-        var settings = hunts.Settings;
-        List<string> chosen = [];
-        if (settings.RankS) chosen.Add(text.Get("S 级", "Rank S"));
-        if (settings.RankSs) chosen.Add(text.Get("SS 级", "Rank SS"));
-        if (settings.RankA) chosen.Add(text.Get("A 级", "Rank A"));
-        if (settings.RankB) chosen.Add(text.Get("B 级", "Rank B"));
-        if (settings.AllFates) chosen.Add(text.Get("全部 FATE", "All FATEs"));
-        else if (settings.SpecialFates) chosen.Add(text.Get("有特殊奖励的 FATE", "FATEs with special rewards"));
-        if (!settings.AllFates && settings.FavouriteFates.Count > 0) chosen.Add(text.Get("收藏的 FATE", "Favourite FATEs"));
-        if (settings.Engagements) chosen.Add(text.Get("紧急遭遇战", "Critical engagements"));
-        var names = string.Join(" / ", chosen);
-        DactUi.Hint(chosen.Count == 0
+        var names = hunts.Text.Watching(hunts.Settings);
+        DactUi.Hint(names.Length == 0
             ? text.Get("还没勾选要看的目标，所以没有情报，也不会提醒。", "No targets are chosen, so there is nothing to show and nothing to alert you about.")
             : text.Format($"现在没有情报。你在看：{names}。其他目标不会列出，也不会提醒。",
                 $"Nothing to show right now. You are watching: {names}. Other targets are neither listed nor alerted."));
@@ -281,7 +271,9 @@ internal sealed class HuntListView(HuntIntelFeature hunts, UiText text, Action s
             return hunts.Travels ? text.Get("点击打开地图，并传送到那张地图", "Click to open the map and teleport there") : text.Get("点击打开地图", "Click to open the map");
         var click = hunts.Travels ? text.Get("点击在地图上标出，并自动寻路过去", "Click to flag it on the map and travel there") : text.Get("点击在地图上标出", "Click to flag it on the map");
         return item.Kind != HuntKind.Fate ? click
-            : click + "\n" + text.Get("右键：不再显示这个 FATE，想看时在设置的「更多筛选」里取消", "Right-click to stop showing this FATE. Bring it back in the settings under More filters");
+            : click + "\n" + (hunts.IsChoice(item.Target)
+                ? text.Get("右键：不再显示这个 FATE，想看时在设置里重新勾上", "Right-click to stop showing this FATE. Check it again in the settings to bring it back")
+                : text.Get("右键：不再显示这个 FATE，想看时在设置的「更多筛选」里取消", "Right-click to stop showing this FATE. Bring it back in the settings under More filters"));
     }
 
     private string Age(HuntItem item, long now)

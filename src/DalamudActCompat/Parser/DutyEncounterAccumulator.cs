@@ -60,6 +60,18 @@ internal sealed class DutyEncounterAccumulator
         return Build(activeSegment, endTime: null, now);
     }
 
+    /// <summary>
+    /// Keeps the FFLogs estimates of the pull so far. The duty may be gone by the time the pull is
+    /// completed, and with it the ranking to compare with.
+    /// </summary>
+    public void KeepEstimates(Encounter pull)
+    {
+        foreach (var combatant in pull.Combatants)
+        {
+            if (completedCombatants.TryGetValue(CombatantKey(combatant), out var totals)) totals.KeepEstimate(combatant);
+        }
+    }
+
     public Encounter? Complete(DateTimeOffset endTime)
     {
         if (!HasData || startTime is null)
@@ -537,18 +549,7 @@ internal sealed class DutyEncounterAccumulator
             {
                 partyGroup = combatant.PartyGroup;
             }
-            if (combatant.FflogsPercentile is { } percentile &&
-                double.IsFinite(percentile) &&
-                percentile >= 0 &&
-                percentile <= 100 &&
-                !string.IsNullOrWhiteSpace(combatant.FflogsEncounterName))
-            {
-                fflogsPercentile = percentile;
-                fflogsEncounterName = combatant.FflogsEncounterName;
-                fflogsDataUpdatedAt = combatant.FflogsDataUpdatedAt;
-                fflogsMetric = combatant.FflogsMetric;
-                fflogsDataStale = combatant.FflogsDataStale;
-            }
+            KeepEstimate(combatant);
             personalDamageDurationSeconds += ResolveDamageDuration(
                 combatant.TotalDamage,
                 combatant.Dps,
@@ -596,6 +597,22 @@ internal sealed class DutyEncounterAccumulator
                 externalDamageDurationSeconds = externalDamageDurationSeconds,
                 raidContributionDamage = raidContributionDamage,
             };
+
+        public void KeepEstimate(Combatant combatant)
+        {
+            if (combatant.FflogsPercentile is { } percentile &&
+                double.IsFinite(percentile) &&
+                percentile >= 0 &&
+                percentile <= 100 &&
+                !string.IsNullOrWhiteSpace(combatant.FflogsEncounterName))
+            {
+                fflogsPercentile = percentile;
+                fflogsEncounterName = combatant.FflogsEncounterName;
+                fflogsDataUpdatedAt = combatant.FflogsDataUpdatedAt;
+                fflogsMetric = combatant.FflogsMetric;
+                fflogsDataStale = combatant.FflogsDataStale;
+            }
+        }
 
         public Combatant ToCombatant(double durationSeconds)
         {

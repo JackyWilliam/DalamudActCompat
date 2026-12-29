@@ -143,6 +143,8 @@ internal sealed class HuntGameReader(
     public HuntSheets ReadSheets()
     {
         var spawns = dataManager.GetExcelSheet<NotoriousMonsterTerritory>();
+        var fates = dataManager.GetExcelSheet<Fate>().Where(row => !row.Name.IsEmpty).ToArray();
+        var places = new HuntFatePlaces(dataManager, warn).Read(fates, dataManager.GetExcelSheet<TerritoryType>());
         return new()
         {
             Monsters = dataManager.GetExcelSheet<NotoriousMonster>().Where(row => row.BNpcBase.RowId != 0)
@@ -152,7 +154,7 @@ internal sealed class HuntGameReader(
                     (int)row.ContentFinderCondition.RowId, row.NotoriousMonsterTerritory.RowId == 0 ? []
                         : spawns.GetRow(row.NotoriousMonsterTerritory.RowId).NotoriousMonsters.Where(item => item.RowId != 0).Select(item => (int)item.RowId).ToArray()))
                 .ToArray(),
-            Fates = dataManager.GetExcelSheet<Fate>().Where(row => !row.Name.IsEmpty).Select(row => new HuntFateRow((int)row.RowId, Flags(row))).ToArray(),
+            Fates = fates.Select(row => new HuntFateRow((int)row.RowId, Flags(row), places.GetValueOrDefault(row.RowId), row.ClassJobLevel)).ToArray(),
             Events = dataManager.GetExcelSheet<Lumina.Excel.Sheets.DynamicEvent>().Where(row => !row.Name.IsEmpty)
                 .Select(row => new HuntEventRow((int)row.RowId, row.MaxParticipants)).ToArray(),
         };

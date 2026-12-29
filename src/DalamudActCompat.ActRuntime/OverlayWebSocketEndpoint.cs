@@ -43,6 +43,8 @@ public enum OverlayWebSocketChangeStatus
     InvalidPort,
     PortInUse,
     StartFailed,
+    // Saved and proven to work, but open overlays only move to it once the parser is back.
+    ParserNotResumed,
 }
 
 public sealed record OverlayWebSocketChange(OverlayWebSocketChangeStatus Status, string? Detail = null)

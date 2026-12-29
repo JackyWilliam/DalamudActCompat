@@ -4,6 +4,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Dalamud.Bindings.ImGui;
 using DalamudActCompat.ActRuntime;
+using DalamudActCompat.Parser;
 using DalamudActCompat.UI.Kit;
 
 namespace DalamudActCompat.UI;
@@ -18,7 +19,8 @@ public sealed partial class ControlCenterWindow
     // Set by the plugin after construction, like the other optional services. A window built
     // without them (previews, tests) simply does not show the entry.
     public Func<OverlayWebSocketEndpoint?>? GetOverlayWebSocket { get; set; }
-    public Func<string, int, Task<OverlayWebSocketChange>>? ApplyOverlayWebSocket { get; set; }
+    // Works in the background and reports once, with null when the change did not finish.
+    public Action<string, int, Action<OverlayWebSocketChange?>>? ApplyOverlayWebSocket { get; set; }
 
     // The search box and the button in the list panel live on other ID stacks than the
     // dialog, so they only ask; DrawOverlays opens it where BeginDialog will look for it.
@@ -43,7 +45,9 @@ public sealed partial class ControlCenterWindow
         overlayWebSocketLanDraft = endpoint?.ReachableFromNetwork ?? false;
         overlayWebSocketLanTouched = false;
         overlayWebSocketPortDraft = (endpoint?.Port ?? OverlayWebSocketEndpoint.DefaultPort).ToString(CultureInfo.InvariantCulture);
-        overlayWebSocketResult = null;
+        // The dialog can be closed while the change is still being saved. A parser that then
+        // stayed down is still down, and nothing else tells the player.
+        if (overlayWebSocketResult?.Status != OverlayWebSocketChangeStatus.ParserNotResumed) overlayWebSocketResult = null;
         overlayWebSocketFaulted = false;
         overlayWebSocketCopied = null;
         // Listing adapters takes a few milliseconds, so once per opening rather than per frame.
@@ -82,9 +86,8 @@ public sealed partial class ControlCenterWindow
         if (endpoint is null)
         {
             DactUi.Pill(text.Get("未运行", "Not running"), PillTone.Warn);
-            DactUi.Wrapped(text.Get(
-                "解析器和 OverlayPlugin 运行后才能查看和修改。",
-                "Available once the parser and OverlayPlugin are running."), DactTheme.Palette.Muted);
+            var (message, failed) = DescribeMissingOverlayWebSocket();
+            DactUi.Wrapped(message, failed ? DactUi.Danger : DactTheme.Palette.Muted);
         }
         else
         {
@@ -186,6 +189,22 @@ public sealed partial class ControlCenterWindow
         DactUi.EndField();
     }
 
+    // The endpoint goes away with the parser: for a moment during every change, and for good when
+    // the parser does not come back. Then the player has to read that the change was saved.
+    private (string Message, bool Failed) DescribeMissingOverlayWebSocket()
+    {
+        if (overlayWebSocketBusy) return (text.Get("正在保存…", "Saving…"), false);
+        return overlayWebSocketResult?.Status == OverlayWebSocketChangeStatus.ParserNotResumed
+            ? (DescribeOverlayWebSocketFailure(OverlayWebSocketChangeStatus.ParserNotResumed), true)
+            : (DescribeOverlayWebSocketFailure(OverlayWebSocketChangeStatus.NotRunning), false);
+    }
+
+    private void ForgetOverlayWebSocketFailureOnceResumed(ParserStatus status)
+    {
+        if (ParserRecovery.IsResumed(status) && overlayWebSocketResult?.Status == OverlayWebSocketChangeStatus.ParserNotResumed)
+            overlayWebSocketResult = null;
+    }
+
     private string DescribeOverlayWebSocketFailure(OverlayWebSocketChangeStatus status) => status switch
     {
         OverlayWebSocketChangeStatus.InvalidPort => text.Get(
@@ -197,6 +216,9 @@ public sealed partial class ControlCenterWindow
         OverlayWebSocketChangeStatus.NotRunning => text.Get(
             "解析器和 OverlayPlugin 运行后才能查看和修改。",
             "Available once the parser and OverlayPlugin are running."),
+        OverlayWebSocketChangeStatus.ParserNotResumed => text.Get(
+            "新设置已保存，但解析器没有恢复。请到「设置 · 解析器与诊断」点「重启解析器」。",
+            "The new settings were saved, but the parser did not come back. Click Restart parser under Settings · Parser and diagnostics."),
         _ => text.Get(
             "服务没能按新设置启动，已恢复原来的设置。",
             "The server could not start with the new settings, so the previous ones were restored."),
@@ -208,22 +230,11 @@ public sealed partial class ControlCenterWindow
         overlayWebSocketBusy = true;
         overlayWebSocketFaulted = false;
         overlayWebSocketResult = null;
-        // Rebinding the socket and restarting the parser must not stall the game's draw thread.
-        _ = Task.Run(async () =>
+        apply(address, port, change =>
         {
-            try
-            {
-                overlayWebSocketResult = await apply(address, port).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                logger.Error(ex, "Changing the overlay WebSocket endpoint failed.");
-                overlayWebSocketFaulted = true;
-            }
-            finally
-            {
-                overlayWebSocketBusy = false;
-            }
+            overlayWebSocketResult = change;
+            overlayWebSocketFaulted = change is null;
+            overlayWebSocketBusy = false;
         });
     }
 

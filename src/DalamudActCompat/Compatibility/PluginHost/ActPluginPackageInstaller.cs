@@ -18,6 +18,7 @@ public sealed partial class ActPluginPackageInstaller
     private const long MaximumExpandedBytes = 256L * 1024 * 1024;
     private readonly PluginPaths paths;
     private readonly SemaphoreSlim installLock = new(1, 1);
+    private int packageChanges;
     private static readonly KnownPlugin[] KnownPlugins =
     [
         new("cactbotself", "CactbotSelf / MoreLogLine", "CactbotSelf.dll", "CactbotSelf.CactbotSelf"),
@@ -33,6 +34,10 @@ public sealed partial class ActPluginPackageInstaller
     {
         this.paths = paths;
     }
+
+    /// <summary>Goes up whenever an install or uninstall finished, successful or not: a failed one
+    /// may have moved the old version out and back.</summary>
+    public int PackageChanges => Volatile.Read(ref packageChanges);
 
     public static bool IsSpecializedPluginId(string pluginId)
         => KnownPlugins.Any(plugin => string.Equals(
@@ -165,6 +170,7 @@ public sealed partial class ActPluginPackageInstaller
         }
         finally
         {
+            Interlocked.Increment(ref packageChanges);
             installLock.Release();
         }
     }
@@ -294,6 +300,7 @@ public sealed partial class ActPluginPackageInstaller
         }
         finally
         {
+            Interlocked.Increment(ref packageChanges);
             installLock.Release();
         }
     }

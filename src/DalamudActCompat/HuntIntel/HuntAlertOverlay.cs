@@ -21,7 +21,7 @@ internal sealed class HuntAlertOverlay(UiText text, Action<HuntItem> open, Actio
         ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoBackground;
 
     // IsNotice 表示说的是为什么要等、为什么停下，一句话要写全，不能截断。
-    private sealed record Bubble(int Id, string Title, string? Detail, HuntItem? Item, bool IsListed, long ShownAt, bool IsNotice = false)
+    private sealed record Bubble(int Id, string Title, string? Detail, HuntItem? Item, bool IsListed, long ShownAt, Action Click, bool IsNotice = false)
     {
         public long ExpiresAt { get; set; } = ShownAt + (IsNotice ? NoticeShownFor : ShownFor);
     }
@@ -32,15 +32,16 @@ internal sealed class HuntAlertOverlay(UiText text, Action<HuntItem> open, Actio
     // isListed 表示它在列表最上面，开着列表就看得到。
     public void Add(string title, string? detail, HuntItem? item, bool isListed = true)
     {
-        Insert(new(++lastId, title, detail, item, isListed, Environment.TickCount64));
+        // “有几条新情报”没有单独的位置，点它就看列表。
+        Insert(new(++lastId, title, detail, item, isListed, Environment.TickCount64, item is null ? openList : () => open(item)));
     }
 
-    // 点了一条之后要说的话。retry 是再点一次能接着去的那条，没有就是点了也没用。
+    // 点了一条之后要说的话。retry 是再点一次就接着去，没有就是点了也没用。
     // 只留最新的一句：前一句说的是上一次点的。
-    public void AddNotice(string title, string message, HuntItem? retry)
+    public void AddNotice(string title, string message, Action? retry)
     {
         bubbles.RemoveAll(bubble => bubble.IsNotice);
-        Insert(new(++lastId, title, message, retry, false, Environment.TickCount64, IsNotice: true));
+        Insert(new(++lastId, title, message, null, false, Environment.TickCount64, retry ?? openList, IsNotice: true));
     }
 
     private void Insert(Bubble bubble)
@@ -85,9 +86,7 @@ internal sealed class HuntAlertOverlay(UiText text, Action<HuntItem> open, Actio
             if (DrawBubble(bubble.Id.ToString(), bubble.IsNotice ? "help" : "target", bubble.Title, lines, new Vector2(outside + (settled - outside) * slide, top), own, opacity, !inCombat))
             {
                 bubble.ExpiresAt = Math.Min(bubble.ExpiresAt, now + FadeFor / 3);
-                // “有几条新情报”没有单独的位置，点它就看列表。
-                if (bubble.Item is { } item) open(item);
-                else openList();
+                bubble.Click();
             }
             top += own.Y + gap;
         }

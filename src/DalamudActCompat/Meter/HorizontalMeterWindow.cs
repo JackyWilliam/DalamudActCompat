@@ -191,9 +191,8 @@ public sealed partial class HorizontalMeterWindow : Window
                 meterService.GetRows(encounter),
                 Profile.SortMode,
                 Profile.DpsSortMetric);
-            rows = configuration.Meter.FollowsParserScope
-                ? ranked
-                : MeterSlotPresentation.SelectParty(ranked, ResolvePartyGroup(encounter, ranked));
+            var live = encounter;
+            rows = SelectShownRows(ranked, configuration.Meter.FollowsParserScope, () => ResolvePartyGroup(live, ranked));
         }
 
         var origin = ImGui.GetCursorScreenPos();
@@ -225,15 +224,24 @@ public sealed partial class HorizontalMeterWindow : Window
         DrawPopups(encounter);
     }
 
+    // Which of the ranked rows this meter shows, for the window and for the style editor's
+    // preview. The party group is only asked for when it is needed: resolving it can save a choice.
+    internal static IReadOnlyList<CombatantRow> SelectShownRows(
+        IReadOnlyList<CombatantRow> ranked,
+        bool followsParserScope,
+        Func<int> partyGroup)
+        => MeterSlotPresentation.WithLimitBreak(
+            followsParserScope ? ranked : MeterSlotPresentation.SelectParty(ranked, partyGroup()),
+            ranked);
+
     internal void DrawEditorPreview(
         Encounter encounter,
         IReadOnlyList<CombatantRow> rows,
         MeterPreviewInteraction previewInteraction)
     {
         var ranked = MeterSlotPresentation.SortAndRank(rows, Profile.SortMode, Profile.DpsSortMetric);
-        var shown = configuration.Meter.FollowsParserScope
-            ? ranked
-            : MeterSlotPresentation.SelectParty(ranked, ResolvePartyGroup(encounter, ranked, persistChanges: false));
+        var shown = SelectShownRows(ranked, configuration.Meter.FollowsParserScope,
+            () => ResolvePartyGroup(encounter, ranked, persistChanges: false));
         // The pane is much smaller than a meter, down to one card across. The cards scroll in it, and
         // the bar below them stays in view: its totals are slots to select like any other.
         cardUnderPointer = null;

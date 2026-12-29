@@ -169,6 +169,8 @@ public sealed partial class ControlCenterWindow
         void ResetSettingsSubpages() { scenesPage = false; audioPage = false; }
         Setting("palette", "外观与皮肤", "Appearance and skins", "设置", "Settings", settings, null, ResetSettingsSubpages);
         Setting("gear", "界面语言", "Interface language", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages);
+        // Named after what players look for as well: "the text is too small" is a question about text.
+        Setting("gear", "界面大小 / 字体大小", "Interface size / text size", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages);
         Setting("sparkle", "开屏动画", "Splash animation", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages);
         Setting("home", "显示 ACT 快捷按钮", "Show ACT quick button", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages,
             () => configuration.ShowLauncherButton, value => { configuration.ShowLauncherButton = value; saveConfiguration(); });

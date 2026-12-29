@@ -61,15 +61,16 @@ and releases are maintained at
 
 The release archive also bundles optional ACT extensions. DalamudActCompat
 displays their author, version, license/permission status, project URL, source
-URL, download URL, and SHA-256 details in game on first install and again after
-every DalamudActCompat update. The extensions are not loaded until that notice
-is acknowledged. Triggernometry, ACT.FoxTTS, and PostNamazu use registered
-author sources for update checks. Cafe.Matcha remains on its disclosed,
-hash-pinned complete package. URLs are displayed for attribution
+URL, download URL, and SHA-256 details in game on first install and again
+whenever one of these DLLs or packages changes. The extensions are not loaded
+until that notice is acknowledged. Triggernometry and ACT.FoxTTS are checked
+against their authors' public sources at startup. PostNamazu and Cafe.Matcha are
+not updated online; they stay on the disclosed, hash-pinned builds below until a
+DalamudActCompat release replaces them. URLs are displayed for attribution
 and verification; the notice does not open them. Cafe.Matcha
 is enabled after installation and starts last in its own dedicated Host process.
 
-- Triggernometry CN Maintained Edition 2.2.0.1
+- Triggernometry CN Maintained Edition 2.4.3.0
   - Original author/copyright holder: Paissa Heavy Industries
   - Current CN maintainer and distributor: MnFeN
   - Project/source: <https://github.com/MnFeN/Triggernometry>
@@ -88,8 +89,6 @@ is enabled after installation and starts last in its own dedicated Host process.
     (`tools/build-postnamazu-snapshot.ps1`). It is not an official release asset: the
     call scheduler that Simulant v0.1.0.0 requires is on upstream master but not yet in a
     release, and the build keeps the version number the source declares.
-  - Redistribution is authorized by the author; the upstream repository does
-    not declare an SPDX license.
 - Cafe.Matcha 26.9.26.1753 (DACT5)
   - Author/copyright: FFCafe and Cafe.Matcha contributors
   - Project: <https://github.com/thewakingsands/matcha>

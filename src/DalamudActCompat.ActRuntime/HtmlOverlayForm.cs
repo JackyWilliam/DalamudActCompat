@@ -626,56 +626,16 @@ internal sealed class HtmlOverlayForm : IHtmlOverlayHost
 
     public bool IsOverlayMode => overlayMode;
 
-    public bool IsNativeInGame => false;
-
     public bool IsShown => visible;
 
     public bool IsVisibleEditing
         => visible && settings?.IsEditing == true;
-
-    public bool IsSuppressedOrHidden => !visible || temporarilyHidden || (overlayMode && settings?.IsUserHidden == true);
-
-    public bool IsCactbotRaidboss => IsCactbotRaidbossPage(pageUri);
-
-    public OffscreenOverlayStatus Status => OffscreenOverlayStatus.Ready;
-
-    public string StatusDetail => browserStateDetail;
-
-    public HtmlOverlayWindowSettings? Settings => settings;
-
-    public Size DefaultSize => ClientSize;
-
-    public int ViewportWidth => form?.ClientSize.Width is > 0 ? form.ClientSize.Width : ClientSize.Width;
-
-    public int ViewportHeight => form?.ClientSize.Height is > 0 ? form.ClientSize.Height : ClientSize.Height;
-
-    public NativeCactbotSnapshot LatestCactbotSnapshot => NativeCactbotSnapshot.Empty;
 
     public IReadOnlyCollection<int> BrowserProcessIds => browserProcessIds.Keys.ToArray();
 
     public Task ShutdownCompletion => shutdownCompletion.Task;
 
     string IHtmlOverlayHost.ChooseCactbotDirectory(string currentDirectory) => ChooseCactbotDirectory(currentDirectory);
-
-    bool IHtmlOverlayHost.TryGetLatestFrame(out OffscreenFrameSnapshot frame)
-    {
-        frame = default;
-        return false;
-    }
-
-    void IHtmlOverlayHost.ResizeViewport(int width, int height) { }
-
-    void IHtmlOverlayHost.SetCapturePolicy(bool captureVisuals, int targetFps) { }
-
-    void IHtmlOverlayHost.ForwardMouseMove(float x, float y, int buttons) { }
-
-    void IHtmlOverlayHost.ForwardMouseButton(bool down, int button, float x, float y, int clickCount, int buttons) { }
-
-    void IHtmlOverlayHost.ForwardMouseWheel(float x, float y, float deltaX, float deltaY) { }
-
-    void IHtmlOverlayHost.ForwardKeyEvent(bool down, int virtualKey, string key, string code, int modifiers) { }
-
-    void IHtmlOverlayHost.ForwardTextInput(string text) { }
 
     public bool Navigate(Uri uri)
     {

@@ -93,6 +93,12 @@ internal static class CurrentFflogsEncounterTable
                 : new[] { (duty.PhaseOneEncounterId, duty.Difficulty) })
             .ToHashSet();
 
+    // The fights in which FFLogs divides by the whole time, transitions included. In all others it
+    // leaves out the time in which no enemy can be hit. There is no pattern to it and the API does
+    // not say, so it was read off two public kills of each fight here (damage divided by the DPS
+    // shown, against the length of the fight) on 2026-12-29. A new fight has to be looked up too.
+    private static readonly HashSet<int> DowntimeCounted = [101, 103, 105, 1073, 1074, 1075, 1076];
+
     private static readonly HashSet<uint> LindwurmPhaseTwoActions =
     [
         0xBBD8,
@@ -106,6 +112,8 @@ internal static class CurrentFflogsEncounterTable
         0xBBE1,
         0xBCF3,
     ];
+
+    internal static bool CountsDowntime(int encounterId) => DowntimeCounted.Contains(encounterId);
 
     internal static bool IsSupportedEncounter(int encounterId)
         => EncounterIds.Contains(encounterId);

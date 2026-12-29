@@ -17,6 +17,7 @@ public sealed class SettingsWindow : Window
     internal OverlayHotkeyEditor? HotkeyEditor { get; set; }
     private readonly PluginConfiguration configuration;
     private readonly IParserEngine parserEngine;
+    private readonly Action restartParser;
     private readonly PluginPaths paths;
     private readonly PluginLogger logger;
     private readonly Action saveConfiguration;
@@ -51,6 +52,7 @@ public sealed class SettingsWindow : Window
     public SettingsWindow(
         PluginConfiguration configuration,
         IParserEngine parserEngine,
+        Action restartParser,
         PluginPaths paths,
         PluginLogger logger,
         Action saveConfiguration,
@@ -79,6 +81,7 @@ public sealed class SettingsWindow : Window
     {
         this.configuration = configuration;
         this.parserEngine = parserEngine;
+        this.restartParser = restartParser;
         this.paths = paths;
         this.logger = logger;
         this.saveConfiguration = saveConfiguration;
@@ -351,18 +354,7 @@ public sealed class SettingsWindow : Window
 
         if (DactTheme.Button(text.Get("重启解析器", "Restart parser")))
         {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                    await parserEngine.RestartAsync(timeout.Token).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    logger.Error(ex, "Parser restart failed.");
-                }
-            });
+            restartParser();
         }
 
         ImGui.Separator();
@@ -481,8 +473,8 @@ public sealed class SettingsWindow : Window
                 "正在安装 Cactbot 资源…",
                 "Installing Cactbot assets…"),
             CactbotOperationState.Error => text.Format(
-                $"Cactbot 安装失败：{status.ErrorMessage}",
-                $"Cactbot installation failed: {status.ErrorMessage}"),
+                $"Cactbot 安装失败：{text.SystemMessage(status.ErrorMessage ?? string.Empty)}",
+                $"Cactbot installation failed: {text.SystemMessage(status.ErrorMessage ?? string.Empty)}"),
             _ when isCactbotInstalled() => text.Get(
                 "资源已安装；OverlayPlugin 事件源可用。",
                 "Assets installed; OverlayPlugin event source is available."),

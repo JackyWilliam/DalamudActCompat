@@ -1171,7 +1171,18 @@ public sealed partial class HelpWindow : Window
         {
             if (merged.Count > 0 && carry.Length == 0 && IsNoLineStart(token[0]))
             {
+                // French and "A · B" put a space before the mark; the mark stays with the word before it.
+                if (merged.Count > 1 && string.IsNullOrWhiteSpace(merged[^1]))
+                {
+                    merged[^2] += merged[^1];
+                    merged.RemoveAt(merged.Count - 1);
+                }
+
                 merged[^1] += token;
+            }
+            else if (carry.Length > 0 && string.IsNullOrWhiteSpace(token))
+            {
+                carry += token;
             }
             else if (token.Length == 1 && IsNoLineEnd(token[0]))
             {
@@ -1191,11 +1202,12 @@ public sealed partial class HelpWindow : Window
     private static bool IsWideCharacter(char character)
         => character is >= '⺀' and <= '鿿' or >= '豈' and <= '﫿' or >= '＀' and <= '￯';
 
+    // The kana at the end only lengthen or modify the one before them, so Japanese keeps the two together.
     private static bool IsNoLineStart(char character)
-        => "，。、；：！？）」』】〉》”’％…·,.;:!?)%".Contains(character);
+        => "，。、；：！？）」』】〉》”’％…·,.;:!?)%»ーァィゥェォッャュョヮぁぃぅぇぉっゃゅょゎ".Contains(character);
 
     private static bool IsNoLineEnd(char character)
-        => "（「『【〈《“‘(".Contains(character);
+        => "（「『【〈《“‘(«".Contains(character);
 
     private void OpenUrl(string url)
     {

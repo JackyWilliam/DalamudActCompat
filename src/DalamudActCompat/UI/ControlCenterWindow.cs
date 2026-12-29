@@ -97,6 +97,7 @@ public sealed partial class ControlCenterWindow : Window
     private long discoveryNoticeUntil;
     private readonly WindowDragController headerDrag = new();
     private readonly IParserEngine parserEngine;
+    private readonly Action restartParser;
     private readonly PluginLogger logger;
     private readonly UiText text;
     private readonly FflogsEstimateService fflogsEstimateService;
@@ -177,6 +178,7 @@ public sealed partial class ControlCenterWindow : Window
     private bool visibilityStylePushed;
     private long resetEncounterConfirmationExpiresAt;
     private string? factoryResetResult;
+    private bool factoryResetFailed;
     private ThirdPartyPluginInstallStatus? openedGenericPermissionStatus;
     private ThirdPartyPluginInstallStatus? openedPluginFailureStatus;
     private bool pluginFailureLogCopied;
@@ -207,6 +209,7 @@ public sealed partial class ControlCenterWindow : Window
     public ControlCenterWindow(
         PluginConfiguration configuration,
         IParserEngine parserEngine,
+        Action restartParser,
         PluginLogger logger,
         UiText text,
         FflogsEstimateService fflogsEstimateService,
@@ -265,6 +268,7 @@ public sealed partial class ControlCenterWindow : Window
     {
         this.configuration = configuration;
         this.parserEngine = parserEngine;
+        this.restartParser = restartParser;
         this.logger = logger;
         this.text = text;
         this.fflogsEstimateService = fflogsEstimateService;
@@ -606,8 +610,8 @@ public sealed partial class ControlCenterWindow : Window
             CactbotOperationState.Checking => text.Get("正在检查资源…", "Checking assets…"),
             CactbotOperationState.Installing => text.Get("正在安装资源…", "Installing assets…"),
             CactbotOperationState.Error => text.Format(
-                $"安装失败：{status.ErrorMessage}",
-                $"Installation failed: {status.ErrorMessage}"),
+                $"安装失败：{text.SystemMessage(status.ErrorMessage ?? string.Empty)}",
+                $"Installation failed: {text.SystemMessage(status.ErrorMessage ?? string.Empty)}"),
             _ when isCactbotInstalled() => text.Get("资源已安装", "Assets installed"),
             _ => text.Get("资源未安装", "Assets not installed"),
         };
@@ -1555,7 +1559,7 @@ public sealed partial class ControlCenterWindow : Window
             _ => PillTone.Warn,
         };
         DactUi.CardTitleRow(displayName, () => DactUi.Pill(text.Get(labelZh, labelEn), tone));
-        if (!string.IsNullOrWhiteSpace(status.Detail)) DactUi.Hint(status.Detail);
+        if (!string.IsNullOrWhiteSpace(status.Detail)) DactUi.Hint(text.SystemMessage(status.Detail));
 
         if (status.State == ThirdPartyPluginInstallState.Failed)
         {
@@ -1607,7 +1611,7 @@ public sealed partial class ControlCenterWindow : Window
         DactUi.Divider();
         DactUi.Wrapped(string.IsNullOrWhiteSpace(status.Detail)
             ? text.Get("导入过程没有返回具体原因。", "The import did not return a specific reason.")
-            : status.Detail, palette.Text);
+            : text.SystemMessage(status.Detail), palette.Text);
         DactUi.Hint(text.Get(
             "关闭只会清除本次失败提示，不会删除原始 DLL / ZIP 或已安装插件。",
             "Closing clears only this failure notice; it does not delete the original DLL / ZIP or installed plugins."));
@@ -2256,17 +2260,22 @@ public sealed partial class ControlCenterWindow : Window
         DactUi.Pill(statusLabel, CloudStatusTone(snapshot), maxWidth: pillWidth);
         if (!string.IsNullOrWhiteSpace(snapshot.StatusMessage)) DactUi.Hint(text.SystemMessage(snapshot.StatusMessage));
 
-        CloudInfoRow(text.Get("账号", "Account"), () =>
+        var accountLabel = text.Get("账号", "Account");
+        var latestLabel = text.Get("最近备份", "Latest backup");
+        var versionsLabel = text.Get("云端版本", "Cloud versions");
+        // Some languages need far more than the 72 px that fit the Chinese labels.
+        var labelWidth = Math.Max(72 * s, new[] { accountLabel, latestLabel, versionsLabel }.Max(static label => DactUi.TextWidth(label, DactFonts.Small)));
+        CloudInfoRow(accountLabel, labelWidth, () =>
         {
             if (snapshot.CanUseDact && Friends is not null) Friends.DrawAccountName(snapshot);
             else DactUi.Text(snapshot.IsSignedIn ? snapshot.Username ?? "—" : text.Get("尚未登录", "Signed out"));
         });
         var regionBackups = RegionCloudBackups(snapshot);
         var latest = regionBackups.FirstOrDefault();
-        CloudInfoRow(text.Get("最近备份", "Latest backup"), () => DactUi.Text(
+        CloudInfoRow(latestLabel, labelWidth, () => DactUi.Text(
             latest is null ? text.Get("暂无", "None") : latest.CreatedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm"),
             latest is null ? palette.Muted : palette.Text));
-        CloudInfoRow(text.Get("云端版本", "Cloud versions"), () => DactUi.Text($"{regionBackups.Count} / 2"));
+        CloudInfoRow(versionsLabel, labelWidth, () => DactUi.Text($"{regionBackups.Count} / 2"));
         DactUi.Divider();
 
         var autoSync = configuration.AutoCloudSyncEnabled;
@@ -2277,12 +2286,13 @@ public sealed partial class ControlCenterWindow : Window
             configuration.AutoCloudSyncEnabled = autoSync;
             saveConfiguration();
         }
+        var openLabel = text.Get("打开云同步", "Open Cloud Sync");
         if (snapshot.IsSignedIn)
         {
             if (DactUi.Button(text.Get("刷新状态", "Refresh status") + "##cloud-quick-refresh", icon: "refresh", disabled: snapshot.IsBusy)) cloud.Refresh();
-            ImGui.SameLine(0, 8 * s);
+            DactUi.SameLineIfFits(DactUi.ButtonWidth(openLabel, ButtonKind.Primary));
         }
-        if (DactUi.Button(text.Get("打开云同步", "Open Cloud Sync") + "##cloud-quick-open", ButtonKind.Primary))
+        if (DactUi.Button(openLabel + "##cloud-quick-open", ButtonKind.Primary))
         {
             selectedPage = Page.Cloud;
             ImGui.CloseCurrentPopup();
@@ -2291,13 +2301,13 @@ public sealed partial class ControlCenterWindow : Window
         DactUi.EndPopover();
     }
 
-    // Label column (72 px, small muted) beside the value, like dsl infoRow.
-    private static void CloudInfoRow(string label, Action value)
+    // Label column (small muted) beside the value, like dsl infoRow.
+    private static void CloudInfoRow(string label, float labelWidth, Action value)
     {
         var s = DactUi.S;
         var top = ImGui.GetCursorPos();
         DactUi.DrawText(ImGui.GetWindowDrawList(), ImGui.GetCursorScreenPos(), 18 * s, label, DactUi.HintColor, DactFonts.Small);
-        ImGui.SetCursorPos(new Vector2(top.X + 80 * s, top.Y));
+        ImGui.SetCursorPos(new Vector2(top.X + labelWidth + 8 * s, top.Y));
         ImGui.BeginGroup();
         value();
         ImGui.EndGroup();
@@ -2631,6 +2641,8 @@ public sealed partial class ControlCenterWindow : Window
     // Paths for 文件位置; set by the plugin (absent in screenshot tests).
     internal Infrastructure.Storage.PluginPaths? Paths { get; set; }
 
+    private readonly InterfaceSizeField interfaceSizeField = new();
+
     private const string FactoryResetDialog = "factory-reset-confirm";
     private bool fileLocationsOpen;
 
@@ -2679,6 +2691,12 @@ public sealed partial class ControlCenterWindow : Window
         var changed = false;
         DactUi.BeginCard("settings-general", text.Get("通用", "General"));
         changed |= UiLanguageSelector.DrawField(configuration, text);
+        var interfaceSize = configuration.InterfaceSizePercent;
+        if (interfaceSizeField.Draw(text, ref interfaceSize, DactFonts.InterfaceStatus, DactFonts.RetryInterfaceSize))
+        {
+            configuration.InterfaceSizePercent = interfaceSize;
+            changed = true;
+        }
         changed |= DrawSearchShortcutField();
         changed |= DrawSplashAnimationField();
         var showLauncher = configuration.ShowLauncherButton;
@@ -2698,9 +2716,9 @@ public sealed partial class ControlCenterWindow : Window
         DactUi.EndField();
         if (DactUi.Button(text.Get("重置快捷按钮大小与位置", "Reset quick-button size and position") + "##launcher-reset", icon: "reset"))
         {
-            configuration.LauncherPositionX = 80;
-            configuration.LauncherPositionY = 160;
-            configuration.LauncherButtonSize = 80;
+            configuration.LauncherPositionX = LauncherPlacement.Default.X;
+            configuration.LauncherPositionY = LauncherPlacement.Default.Y;
+            configuration.LauncherButtonSize = LauncherPlacement.DefaultSize;
             configuration.ShowLauncherButton = true;
             changed = true;
         }
@@ -2888,7 +2906,7 @@ public sealed partial class ControlCenterWindow : Window
         else ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (22 * s - ImGui.GetTextLineHeight()) * .5f);
         DactUi.Wrapped(ParserMessage(), DactUi.HintColor, DactFonts.Small, ImGui.GetContentRegionAvail().X);
         if (!string.IsNullOrWhiteSpace(parserStatus.Detail)) DactUi.Hint(parserStatus.Detail);
-        if (DactUi.Button(text.Get("重启解析器", "Restart parser") + "##restart-parser", icon: "reset")) RestartParser();
+        if (DactUi.Button(text.Get("重启解析器", "Restart parser") + "##restart-parser", icon: "reset")) restartParser();
         var visible = isStatusVisible();
         var statusLabel = visible ? text.Get("关闭详细运行状态", "Close detailed runtime status") : text.Get("详细运行状态", "Detailed runtime status");
         DactUi.SameLineIfFits(DactUi.ButtonWidth(statusLabel, icon: "pulse"));
@@ -2917,8 +2935,7 @@ public sealed partial class ControlCenterWindow : Window
                 "恢复出厂设置会停止 ACT 宿主、备份所有可变数据，并恢复两个系统插件和默认设置。",
                 "Factory reset stops the ACT host, backs up all mutable data, and restores the two system plugins and default settings."),
                 DactUi.HintColor, DactFonts.Small, textWidth);
-            if (!string.IsNullOrWhiteSpace(factoryResetResult))
-                DactUi.Wrapped($"{text.Get("最近一次出厂备份", "Last factory reset backup")}: {factoryResetResult}", DactUi.HintColor, DactFonts.Small, textWidth);
+            DrawFactoryResetResult(textWidth);
         }
         ImGui.EndGroup();
         var height = ImGui.GetItemRectSize().Y + 28 * s;
@@ -2932,6 +2949,13 @@ public sealed partial class ControlCenterWindow : Window
         ImGui.Dummy(new Vector2(width, height));
     }
 
+    private void DrawFactoryResetResult(float width = 0)
+    {
+        if (string.IsNullOrWhiteSpace(factoryResetResult)) return;
+        if (factoryResetFailed) DactUi.Wrapped(factoryResetResult, DactUi.Danger, DactFonts.Small, width);
+        else DactUi.Wrapped($"{text.Get("最近一次出厂备份", "Last factory reset backup")}: {factoryResetResult}", DactUi.HintColor, DactFonts.Small, width);
+    }
+
     private void DrawFactoryResetDialog()
     {
         var s = DactUi.S;
@@ -2943,8 +2967,7 @@ public sealed partial class ControlCenterWindow : Window
         DactUi.Hint(text.Get(
             "按确认继续。此前状态仍可从备份目录恢复。",
             "Press confirm to continue. The previous state remains recoverable from the backup directory."));
-        if (!string.IsNullOrWhiteSpace(factoryResetResult))
-            DactUi.Hint($"{text.Get("最近一次出厂备份", "Last factory reset backup")}: {factoryResetResult}");
+        DrawFactoryResetResult();
         if (DactUi.Button(text.Get("取消", "Cancel") + "##factory-cancel")) DactUi.CloseDialog(FactoryResetDialog);
         ImGui.SameLine(0, 8 * s);
         if (DactUi.Button(text.Get("确认恢复", "Confirm factory reset") + "##factory-confirm", ButtonKind.Danger))
@@ -3075,7 +3098,7 @@ public sealed partial class ControlCenterWindow : Window
     {
         configuration.EnableParsing = enabled;
         saveConfiguration();
-        RestartParser();
+        restartParser();
     }
 
     // The parser's own messages are for the log. A switch the player flipped is said in their words.
@@ -3086,22 +3109,6 @@ public sealed partial class ControlCenterWindow : Window
         return parserStatus.State == ParserState.Disabled
             ? text.Get("系统插件 FFXIV_ACT_Plugin 已停用", "The system plugin FFXIV_ACT_Plugin is switched off")
             : parserStatus.Message;
-    }
-
-    private void RestartParser()
-    {
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                await parserEngine.RestartAsync(timeout.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                logger.Error(ex, "Parser restart failed.");
-            }
-        });
     }
 
     private void DrawPageHeader(string title, string description, bool showDivider = true)
@@ -3197,7 +3204,11 @@ public sealed partial class ControlCenterWindow : Window
         return true;
     }
 
-    private void OnParserStatusChanged(object? sender, ParserStatus status) => parserStatus = status;
+    private void OnParserStatusChanged(object? sender, ParserStatus status)
+    {
+        parserStatus = status;
+        ForgetOverlayWebSocketFailureOnceResumed(status);
+    }
 
     private string LocalizeState(ParserState state) => state switch
     {
@@ -3390,6 +3401,7 @@ public sealed partial class ControlCenterWindow : Window
         try
         {
             factoryResetResult = await factoryReset().ConfigureAwait(false);
+            factoryResetFailed = false;
         }
         catch (OperationCanceledException)
         {
@@ -3398,7 +3410,8 @@ public sealed partial class ControlCenterWindow : Window
         catch (Exception ex)
         {
             logger.Error(ex, "Factory reset failed.");
-            factoryResetResult = $"{text.Get("恢复出厂设置失败", "Factory reset failed")}: {ex.Message}";
+            factoryResetFailed = true;
+            factoryResetResult = $"{text.Get("恢复出厂设置失败", "Factory reset failed")}: {text.SystemMessage(ex.Message)}";
         }
     }
 

@@ -134,39 +134,20 @@ public sealed record NativeCactbotSnapshot(
         0);
 }
 
+/// <summary>An overlay page, however it gets on screen.</summary>
 public interface IHtmlOverlayHost : IDisposable
 {
     string OverlayTitle { get; }
 
     bool IsOverlayMode { get; }
 
-    bool IsNativeInGame { get; }
-
     bool IsShown { get; }
 
     bool IsVisibleEditing { get; }
 
-    bool IsSuppressedOrHidden { get; }
-
-    bool IsCactbotRaidboss { get; }
-
-    OffscreenOverlayStatus Status { get; }
-
-    string StatusDetail { get; }
-
-    HtmlOverlayWindowSettings? Settings { get; }
-
-    Size DefaultSize { get; }
-
-    int ViewportWidth { get; }
-
-    int ViewportHeight { get; }
-
     IReadOnlyCollection<int> BrowserProcessIds { get; }
 
     Task ShutdownCompletion { get; }
-
-    NativeCactbotSnapshot LatestCactbotSnapshot { get; }
 
     bool Navigate(Uri uri);
 
@@ -185,6 +166,31 @@ public interface IHtmlOverlayHost : IDisposable
     void ResetRegistrationAndLayout();
 
     string ChooseCactbotDirectory(string currentDirectory);
+}
+
+/// <summary>
+/// A page without a window of its own: DACT draws it inside the game and hands it the input.
+/// A desktop window does both itself, so it must not have to pretend here.
+/// </summary>
+public interface IOffscreenOverlayHost : IHtmlOverlayHost
+{
+    bool IsSuppressedOrHidden { get; }
+
+    bool IsCactbotRaidboss { get; }
+
+    OffscreenOverlayStatus Status { get; }
+
+    string StatusDetail { get; }
+
+    HtmlOverlayWindowSettings? Settings { get; }
+
+    Size DefaultSize { get; }
+
+    int ViewportWidth { get; }
+
+    int ViewportHeight { get; }
+
+    NativeCactbotSnapshot LatestCactbotSnapshot { get; }
 
     bool TryGetLatestFrame(out OffscreenFrameSnapshot frame);
 

@@ -292,8 +292,8 @@ public sealed class ThirdPartyPluginNoticeWindow : Window
     {
         DactUi.BeginCard("third-party-notice-summary", text.Get("关于这些 DLL", "About these DLLs"), gap: 6);
         DactUi.Wrapped(text.Get(
-            "DACT 随安装包提供以下第三方 ACT DLL，并在启动时检查其公开上游。它们不由本项目开发，也不代表原作者或维护者与本项目存在合作、认可或联系。首次安装、本插件每次更新及发现上游 DLL 更新后，都会在安装或更新前展示本声明。",
-            "DACT bundles the third-party ACT DLLs below and checks their public upstream sources at startup. They are not authored by this project, and no collaboration, endorsement, or affiliation with their authors or maintainers is implied. This notice is shown before installation on first use, after each plugin update, and when a newer upstream DLL is found."));
+            "DACT 随安装包提供以下第三方 ACT DLL。它们不由本项目开发，也不代表原作者或维护者与本项目存在合作、认可或联系。其中一部分会在启动时检查公开上游，其余的只随 DACT 更新。首次安装，以及这些 DLL 有变化时，都会在安装或更新前展示本声明。",
+            "DACT bundles the third-party ACT DLLs below. They are not authored by this project, and no collaboration, endorsement, or affiliation with their authors or maintainers is implied. Some are checked against their public upstream sources at startup; the others change only with a DACT update. This notice is shown before the first installation and whenever one of these DLLs changes."));
         DactUi.Hint(text.Get(
             "下列网址仅用于核对作者项目、许可证、源码和实际下载来源；仅在点击按钮后打开。",
             "The URLs below identify the author project, license, source, and actual download location; they open only when you click a button."));
@@ -573,6 +573,23 @@ public sealed class ThirdPartyPluginNoticeWindow : Window
     internal static bool CanAdvanceToPermissionChoice(int pendingCount)
         => pendingCount == 0;
 
+    // Shared with the completion notification so both places give the same instruction.
+    internal static string ParserNeedsRestartText(UiText text, bool hostNeedsRestart)
+        => hostNeedsRestart
+            ? text.Get(
+                "第三方 DLL 和来源声明已保存，但解析器和兼容 Host 都没有恢复。请到「设置 · 解析器与诊断」点「重启解析器」，再到「运行状态」重启没有运行的 Host。",
+                "Third-party DLLs and source notices saved, but neither the parser nor the compatibility Host came back. Click Restart parser under Settings · Parser and diagnostics, then restart the stopped Host in Runtime status.")
+            : text.Get(
+                "第三方 DLL 和来源声明已保存，但解析器没有恢复。请到「设置 · 解析器与诊断」点「重启解析器」。",
+                "Third-party DLLs and source notices saved, but the parser did not come back. Click Restart parser under Settings · Parser and diagnostics.");
+
+    // A supervisor retries only a Host that failed after it had connected, so no retry is promised.
+    // The shared Host comes first: it can be running with failed plugins, and Matcha waits for them.
+    internal static string HostNeedsRestartText(UiText text)
+        => text.Get(
+            "第三方 DLL 和来源声明已保存，但兼容 Host 没有完全恢复。请到「运行状态」先重启共享 Host，再重启其他没有运行的 Host。",
+            "Third-party DLLs and source notices saved, but the compatibility Host did not fully come back. In Runtime status, restart the shared Host first, then any other stopped Host.");
+
     private void CompleteInstallWhenReady()
     {
         if (installTask is not { IsCompleted: true })
@@ -595,9 +612,9 @@ public sealed class ThirdPartyPluginNoticeWindow : Window
                 ? text.Get(
                     "内置 DLL 已安装/更新，告知记录已保存。",
                     "Bundled DLLs were installed/updated and the notice acknowledgement was saved.")
-                : text.Format(
-                    $"内置 DLL 和告知记录已保存；兼容 Host 正在后台恢复：{outcome.RuntimeWarning}",
-                    $"Bundled DLLs and acknowledgements were saved; the compatibility Host is recovering in the background: {outcome.RuntimeWarning}");
+                : outcome.ParserNeedsRestart
+                ? ParserNeedsRestartText(text, outcome.HostNeedsRestart)
+                : HostNeedsRestartText(text) + Environment.NewLine + text.SystemMessage(outcome.RuntimeWarning ?? string.Empty);
             if (shouldPromptForPermissions())
             {
                 BeginPermissionChoice();
@@ -612,7 +629,7 @@ public sealed class ThirdPartyPluginNoticeWindow : Window
             updateCheckInProgress = false;
             Refresh(openWhenPending: false);
             logger.Error(ex, "Bundled ACT plugin installation failed.");
-            result = $"{text.Get("内置 DLL 安装失败", "Bundled DLL installation failed")}: {ex.GetBaseException().Message}";
+            result = $"{text.Get("内置 DLL 安装失败", "Bundled DLL installation failed")}: {text.SystemMessage(ex.GetBaseException().Message)}";
         }
         finally
         {

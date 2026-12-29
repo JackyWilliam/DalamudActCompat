@@ -156,8 +156,36 @@ public sealed class MeterSettings
     [JsonIgnore]
     internal bool FollowsParserScope => DisplayScope == MeterDisplayScope.ParserScope;
 
+    public MeterCollapse CollapsedInParserScope { get; set; } = new();
+
     [JsonIgnore]
-    internal bool EffectiveClassicCompact => CompactMode && !FollowsParserScope;
+    internal bool EffectiveClassicCompact => IsCollapsed(MeterPane.Classic);
+
+    /// <summary>Whether a pane is collapsed under the display scope in use.</summary>
+    internal bool IsCollapsed(MeterPane pane) => (FollowsParserScope, pane) switch
+    {
+        (false, MeterPane.Classic) => CompactMode,
+        (false, MeterPane.RoleSplitDamage) => RoleSplitDamageCompact,
+        (false, MeterPane.RoleSplitHealer) => RoleSplitHealerCompact,
+        (true, MeterPane.Classic) => CollapsedInParserScope.Classic,
+        (true, MeterPane.RoleSplitDamage) => CollapsedInParserScope.RoleSplitDamage,
+        (true, MeterPane.RoleSplitHealer) => CollapsedInParserScope.RoleSplitHealer,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane)),
+    };
+
+    internal void SetCollapsed(MeterPane pane, bool collapsed)
+    {
+        switch (FollowsParserScope, pane)
+        {
+            case (false, MeterPane.Classic): CompactMode = collapsed; break;
+            case (false, MeterPane.RoleSplitDamage): RoleSplitDamageCompact = collapsed; break;
+            case (false, MeterPane.RoleSplitHealer): RoleSplitHealerCompact = collapsed; break;
+            case (true, MeterPane.Classic): CollapsedInParserScope.Classic = collapsed; break;
+            case (true, MeterPane.RoleSplitDamage): CollapsedInParserScope.RoleSplitDamage = collapsed; break;
+            case (true, MeterPane.RoleSplitHealer): CollapsedInParserScope.RoleSplitHealer = collapsed; break;
+            default: throw new ArgumentOutOfRangeException(nameof(pane));
+        }
+    }
 
     public int HorizontalPartyGroup { get; set; }
 
@@ -233,6 +261,7 @@ public sealed class MeterSettings
     internal bool NormalizeCustomization()
     {
         var changed = false;
+        CollapsedInParserScope ??= new();
         if (!Enum.IsDefined(DisplayScope))
         {
             DisplayScope = MeterDisplayScope.MeterSettings;

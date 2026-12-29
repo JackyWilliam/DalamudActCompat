@@ -16,10 +16,10 @@ internal sealed class HuntGuideWindow(HuntIntelFeature hunts, UiText text, Func<
 {
     // Every usual step fits in the first height, so the buttons stay under the mouse: a second click
     // must not land on a switch of the next step. What is unfolded adds to it, up to the second.
-    private const float UsualStep = 336;
+    private const float UsualStep = 400;
     private const float LongestStep = 496;
     private static readonly int Steps = HuntSettingsEditor.Groups.Length;
-    private readonly HuntSettingsEditor editor = new(hunts, text);
+    private readonly HuntSettingsEditor editor = new(hunts, text, treesOpen: false);
     private readonly float[] heights = new float[Steps + 1];
     private int step;
     private bool again;
@@ -34,6 +34,8 @@ internal sealed class HuntGuideWindow(HuntIntelFeature hunts, UiText text, Func<
 
     protected override void DrawContent()
     {
+        // What there is to tick arrives with the list. Asked for from the start, it is there by the first step.
+        hunts.KeepListOpen();
         if (step == 0) DrawOffer();
         else DrawStep();
     }

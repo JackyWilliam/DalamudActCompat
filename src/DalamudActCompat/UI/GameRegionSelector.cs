@@ -89,7 +89,7 @@ internal static class GameRegionSelector
                 $"Auto ({FormatRegion(text, region)})"),
         };
 
-    private static string FormatRegion(UiText text, HostGameRegion region)
+    internal static string FormatRegion(UiText text, HostGameRegion region)
         => region == HostGameRegion.Chinese
             ? text.Get("国服", "China")
             : text.Get("国际服", "Global");

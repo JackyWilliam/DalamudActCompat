@@ -218,6 +218,22 @@ internal static class MeterSlotPresentation
                 .FirstOrDefault(static group => group is > 0 and <= 3);
     }
 
+    // One rule for all three meters: the team's Limit Break row closes whatever players a meter
+    // shows. Each meter used to pick its players and lose the row on the way, so a Limit Break
+    // showed nowhere. Without damage it is left out: that is a tank's or healer's Limit Break, or
+    // one cast by somebody this party does not include, and would only add an empty line.
+    public static IReadOnlyList<CombatantRow> WithLimitBreak(
+        IReadOnlyList<CombatantRow> players,
+        IEnumerable<CombatantRow> all)
+    {
+        var limitBreak = all.FirstOrDefault(static row =>
+            MeterService.IsLimitBreak(row.Id, row.Name) && row.TotalDamage > 0);
+        var withoutIt = players.Any(static row => MeterService.IsLimitBreak(row.Id, row.Name))
+            ? players.Where(static row => !MeterService.IsLimitBreak(row.Id, row.Name)).ToArray()
+            : players;
+        return limitBreak is null ? withoutIt : [.. withoutIt, limitBreak with { Rank = null }];
+    }
+
     public static IReadOnlyList<CombatantRow> SelectParty(
         IEnumerable<CombatantRow> rows,
         int partyGroup,

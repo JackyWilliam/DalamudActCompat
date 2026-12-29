@@ -358,31 +358,29 @@ public sealed class SelfHostedActRuntime : IDisposable
            htmlOverlays.Values.Any(static window => window.IsVisibleEditing);
 
     public bool HasVisibleLegacyEditingOverlay
-        => (cactbotOverlay is { IsNativeInGame: false, IsVisibleEditing: true }) ||
-           htmlOverlays.Values.Any(static window => !window.IsNativeInGame && window.IsVisibleEditing);
+        => cactbotOverlay is { IsVisibleEditing: true } and not IOffscreenOverlayHost ||
+           htmlOverlays.Values.Any(static window => window is not IOffscreenOverlayHost && window.IsVisibleEditing);
 
     public OverlayRenderMode ActiveOverlayRenderMode
         => getGameUiFusionSettings().RenderMode;
 
-    public IReadOnlyList<IHtmlOverlayHost> GetActiveNativeOverlays()
+    public IReadOnlyList<IOffscreenOverlayHost> GetActiveNativeOverlays()
     {
-        var result = new List<IHtmlOverlayHost>();
-        var cactbot = cactbotOverlay;
-        if (cactbot is { IsNativeInGame: true, IsShown: true })
+        var result = new List<IOffscreenOverlayHost>();
+        if (cactbotOverlay is IOffscreenOverlayHost { IsShown: true } cactbot)
         {
             result.Add(cactbot);
         }
 
         foreach (var (_, window) in htmlOverlays)
         {
-            if (window.IsNativeInGame && window.IsShown)
+            if (window is IOffscreenOverlayHost { IsShown: true } offscreen)
             {
-                result.Add(window);
+                result.Add(offscreen);
             }
         }
 
-        var settingsHost = cactbotSettings;
-        if (settingsHost is { IsNativeInGame: true, IsShown: true })
+        if (cactbotSettings is IOffscreenOverlayHost { IsShown: true } settingsHost)
         {
             result.Add(settingsHost);
         }
@@ -401,9 +399,9 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
     }
 
-    private static void ApplyCapturePolicy(IHtmlOverlayHost? host, GameUiFusionSettings fusion)
+    private static void ApplyCapturePolicy(IHtmlOverlayHost? overlay, GameUiFusionSettings fusion)
     {
-        if (host is null || !host.IsNativeInGame)
+        if (overlay is not IOffscreenOverlayHost host)
         {
             return;
         }
@@ -2509,23 +2507,32 @@ public sealed class SelfHostedActRuntime : IDisposable
         if (NetworkDamageFallbackParser.TryParse(
                 logInfo.originalLogLine,
                 out var networkDamage) &&
-            !IsLimitBreakAction(networkDamage.ActionId, networkDamage.ActionName) &&
             ResolveNetworkDamageActor(identities, networkDamage) is { } networkActor)
         {
+            // A Limit Break counts for the team's row, never for whoever pressed it. It used to be
+            // left out here altogether, so in a duty the row stayed at 0 whenever the game
+            // confirmed none of its hits: a striking dummy in explorer mode keeps its HP.
+            var row = IsLimitBreakAction(networkDamage.ActionId, networkDamage.ActionName)
+                ? ChineseCombatChatContext.LimitBreakActorName
+                : networkActor.DisplayName;
             lock (encounterSync)
             {
-                completedEncounter = RecordFallbackDamageUnsafe(
-                    now,
-                    networkActor.DisplayName,
-                    networkDamage.TargetName,
-                    networkDamage.Damage,
-                    networkDamage.ActionName,
-                    networkDamage.IsCritical,
-                    networkDamage.IsDirectHit,
-                    zone);
+                // Whether it is in scope depends on who cast it, not on the row it is counted in.
+                if (IncludesParserEvent(networkActor.DisplayName, networkDamage.TargetName))
+                {
+                    completedEncounter = RecordScopedFallbackDamageUnsafe(
+                        now,
+                        row,
+                        networkDamage.TargetName,
+                        networkDamage.Damage,
+                        networkDamage.ActionName,
+                        networkDamage.IsCritical,
+                        networkDamage.IsDirectHit,
+                        zone);
+                }
                 recentNetworkDamage.Add(new RecentNetworkDamage(
                     now,
-                    networkActor.DisplayName,
+                    row,
                     networkDamage.TargetName,
                     networkDamage.Damage));
                 PruneRecentNetworkDamageUnsafe(now);
@@ -2571,7 +2578,9 @@ public sealed class SelfHostedActRuntime : IDisposable
                 var canonicalActor = isLimitBreak
                     ? ChineseCombatChatContext.LimitBreakActorName
                     : identity!.DisplayName;
-                if (!isLimitBreak && ConsumeMatchingNetworkDamageUnsafe(
+                // A Limit Break is recorded from its network line as well now, so the chat line
+                // for the same hit is a duplicate like any other.
+                if (ConsumeMatchingNetworkDamageUnsafe(
                         now,
                         canonicalActor,
                         target,
@@ -2617,9 +2626,22 @@ public sealed class SelfHostedActRuntime : IDisposable
         bool isCritical,
         bool isDirectHit,
         string zone)
-    {
-        if (!IncludesParserEvent(actor, target)) return null;
+        => IncludesParserEvent(actor, target)
+            ? RecordScopedFallbackDamageUnsafe(now, actor, target, damage, action, isCritical, isDirectHit, zone)
+            : null;
 
+    // For damage whose scope the caller has already decided. The row it is counted in is not
+    // always who dealt it: a Limit Break goes to the team's row.
+    private ActEncounterSnapshot? RecordScopedFallbackDamageUnsafe(
+        DateTimeOffset now,
+        string actor,
+        string target,
+        long damage,
+        string action,
+        bool isCritical,
+        bool isDirectHit,
+        string zone)
+    {
         // Chat-only damage can create a fallback encounter without an ACT swing.
         eventClock.Observe(now);
 
@@ -2743,14 +2765,21 @@ public sealed class SelfHostedActRuntime : IDisposable
         // mode is unchanged, and resending undoes any write made behind our back.
         parser?.SetParseFilterMode((FFXIV_ACT_Plugin.Config.ParseFilterMode)
             ParserScopePolicy.ResolveEffectiveScope(getParserScope(), identities));
-        TrackPlayerDeaths(identities);
+        // The parser thread holds these locks while it builds a snapshot, and the first one after
+        // every start also compiles that code: the whole game stood still for 65 to 115 ms on the
+        // first hit. A frame therefore leaves its checks to the next one when the parser is busy.
+        // Every check looks at the current state again, so nothing is lost by leaving one out.
+        // Replays supply a frame time and do wait: their result must not depend on timing.
+        var lockWait = frameTime is null ? 0 : Timeout.Infinite;
+        TrackPlayerDeaths(identities, lockWait);
 
         ActEncounterSnapshot? activeChatEncounter = null;
         ActEncounterSnapshot? completedChatEncounter = null;
         EncounterData? transitionEncounterToPublish = null;
         EncounterData? activeEncounterToEnd = null;
         var endingAtModeBoundary = false;
-        lock (encounterSync)
+        if (!Monitor.TryEnter(encounterSync, lockWait)) return;
+        try
         {
             // Production samples time after acquiring the encounter lock; replay tests
             // supply a frame time so grace boundaries do not depend on machine speed.
@@ -2824,6 +2853,10 @@ public sealed class SelfHostedActRuntime : IDisposable
                 transitionEncounterToPublish = activeEncounter;
             }
         }
+        finally
+        {
+            Monitor.Exit(encounterSync);
+        }
 
         if (activeChatEncounter is not null)
         {
@@ -2861,12 +2894,17 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
 
         var resetAt = frameTime ?? eventClock.Now;
-        lock (statisticsLifecycleLock)
+        if (!Monitor.TryEnter(statisticsLifecycleLock, lockWait)) return;
+        try
         {
             // Serialize the expiry decision with ACT actions so a hit arriving at
             // the deadline cannot reopen the just-finalized statistics snapshot.
             if (statisticsResetTimer.Observe(getEncounterResetOptions(), inCombat || localDeathWhilePartyContinues(), resetAt))
                 CompleteStatisticsSegment(resetAt);
+        }
+        finally
+        {
+            Monitor.Exit(statisticsLifecycleLock);
         }
     }
 
@@ -4321,10 +4359,11 @@ public sealed class SelfHostedActRuntime : IDisposable
         int DirectHits,
         int CriticalDirectHits);
 
-    private void TrackPlayerDeaths(IReadOnlyList<ActPlayerIdentity> identities)
+    private void TrackPlayerDeaths(IReadOnlyList<ActPlayerIdentity> identities, int lockWait)
     {
         EncounterData? encounterToPublish = null;
-        lock (encounterSync)
+        if (!Monitor.TryEnter(encounterSync, lockWait)) return;
+        try
         {
             if (activeEncounter is null && chatEncounterId == Guid.Empty)
             {
@@ -4378,6 +4417,10 @@ public sealed class SelfHostedActRuntime : IDisposable
                     chatEncounterDirty = true;
                 }
             }
+        }
+        finally
+        {
+            Monitor.Exit(encounterSync);
         }
 
         if (encounterToPublish is not null)

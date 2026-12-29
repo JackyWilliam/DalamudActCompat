@@ -1,3 +1,4 @@
+using System.Runtime.Serialization;
 using DactAccount.Protocol;
 using Newtonsoft.Json;
 
@@ -31,7 +32,18 @@ public sealed class HuntIntelSettings
     public bool Engagements { get; set; } = true;
     public bool SpecialFates { get; set; } = true;
     public bool AllFates { get; set; }
+    // 正好有额外奖励的普通 FATE。
+    public bool BonusFates { get => bonusFates ?? SpecialFates; set => bonusFates = value; }
+    private bool? bonusFates = true;
+    // HuntIsland 里的值，只管人在里面的时候。博兹雅的 FATE 以前默认就看不到。
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public SortedSet<string> IslandFates { get; set; } = [HuntIsland.Eureka, HuntIsland.OccultCrescent];
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public SortedSet<string> IslandEngagements { get; set; } = [HuntIsland.Bozja, HuntIsland.OccultCrescent];
     public HuntIntelArea Area { get; set; }
+    // 收不收这个服务器的情报。current 是人所在的，dataCenter 是它那个大区的全部服务器。
+    public bool Covers(int world, int current, IReadOnlyList<int> dataCenter)
+        => Area switch { HuntIntelArea.World => world == current, HuntIntelArea.Chosen => Worlds.Contains(world), _ => dataCenter.Contains(world) };
 
     // Json.NET 默认往现有集合里追加，恢复备份时会和当前的混在一起，所以整个替换。
     // 有序是为了内容不变时发给账号程序的字节也不变。
@@ -40,6 +52,9 @@ public sealed class HuntIntelSettings
     // 玩家单个关掉的 FATE，不列出也不提醒。同一个 FATE 不会既在这里又在收藏里。
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public SortedSet<int> HiddenFates { get; set; } = [];
+    // 单独关掉的 S 级和 SS 级。
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public SortedSet<int> HiddenMarks { get; set; } = [];
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public SortedSet<int> Worlds { get; set; } = [];
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
@@ -63,16 +78,48 @@ public sealed class HuntIntelSettings
 
     public const int SlowestVoice = 50, FastestVoice = 200;
 
+    // 旧版本留下的文件里没有上面三项。先清空，读完还空着就按旧开关补上，更新前后看到的才一样。
+    // 要在读文件时就补：没改过设置的旧文件要和新的默认设置完全相同，不然会被当成玩家改过的，挤掉云端的备份。
+    [OnDeserializing]
+    private void ForgetDefaults(StreamingContext _) => (bonusFates, IslandFates, IslandEngagements) = (null, null!, null!);
+
+    [OnDeserialized]
+    private void FillFromOldSwitches(StreamingContext _)
+    {
+        bonusFates ??= SpecialFates;
+        IslandEngagements ??= Engagements ? [HuntIsland.Bozja, HuntIsland.OccultCrescent] : [];
+        // 博兹雅的 FATE 在表里没有特殊标记，以前要选“全部”才看得到。
+        IslandFates ??= AllFates ? [HuntIsland.Eureka, HuntIsland.Bozja, HuntIsland.OccultCrescent] : SpecialFates ? [HuntIsland.Eureka, HuntIsland.OccultCrescent] : [];
+    }
+
     // 手工改坏的配置文件不能让插件起不来。
     public void Normalize()
     {
         FavouriteFates ??= [];
         HiddenFates ??= [];
+        HiddenMarks ??= [];
+        IslandFates ??= [];
+        IslandEngagements ??= [];
         Worlds ??= [];
         HiddenExpansions ??= [];
         HiddenTerritories ??= [];
         if (!Enum.IsDefined(Area)) Area = HuntIntelArea.DataCenter;
         VoiceSpeed = Math.Clamp(VoiceSpeed, SlowestVoice, FastestVoice);
+    }
+
+    internal void ShowFates(string island, bool on) => Switch(IslandFates, island, on);
+
+    internal void ShowEngagements(string island, bool on)
+    {
+        Switch(IslandEngagements, island, on);
+        // 旧的账号程序只认得这一个开关。
+        Engagements = IslandEngagements.Count > 0;
+    }
+
+    private static void Switch(SortedSet<string> islands, string island, bool on)
+    {
+        if (on) islands.Add(island);
+        else islands.Remove(island);
     }
 
     public HuntIntelSettings Clone()
@@ -81,6 +128,9 @@ public sealed class HuntIntelSettings
         copy.Normalize();
         copy.FavouriteFates = [.. copy.FavouriteFates];
         copy.HiddenFates = [.. copy.HiddenFates];
+        copy.HiddenMarks = [.. copy.HiddenMarks];
+        copy.IslandFates = [.. copy.IslandFates];
+        copy.IslandEngagements = [.. copy.IslandEngagements];
         copy.Worlds = [.. copy.Worlds];
         copy.HiddenExpansions = [.. copy.HiddenExpansions];
         copy.HiddenTerritories = [.. copy.HiddenTerritories];
@@ -115,7 +165,8 @@ public sealed class HuntIntelSettings
         Share = Share, Receive = Receive,
         RankB = RankB, RankA = RankA, RankS = RankS, RankSs = RankSs,
         Engagements = Engagements, SpecialFates = SpecialFates, AllFates = AllFates,
-        Fates = [.. FavouriteFates], HiddenFates = [.. HiddenFates],
+        Fates = [.. FavouriteFates], HiddenFates = [.. HiddenFates], HiddenMarks = [.. HiddenMarks],
+        BonusFates = BonusFates, IslandFates = [.. IslandFates], IslandEngagements = [.. IslandEngagements],
         Area = Area switch { HuntIntelArea.World => HuntArea.World, HuntIntelArea.Chosen => HuntArea.Chosen, _ => HuntArea.DataCenter },
         Worlds = [.. Worlds], HiddenExpansions = [.. HiddenExpansions], HiddenTerritories = [.. HiddenTerritories],
         // 气泡和 Windows 通知是同一个提醒的两种样子，由插件按游戏在不在前台来选，账号程序不用分。

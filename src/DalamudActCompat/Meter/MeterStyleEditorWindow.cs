@@ -227,6 +227,8 @@ public sealed partial class MeterStyleEditorWindow : Window
         }, cards: profile == configuration.Meter.HorizontalWindow);
         if (ImGui.BeginChild(id, new Vector2(-1, height), true))
         {
+            // The meter is never enlarged with DACT's windows, so neither is its preview.
+            using var meterSize = InterfaceFrame.PushOutside();
             draw();
         }
         var clicked = ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows) &&

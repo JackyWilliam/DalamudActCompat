@@ -88,22 +88,12 @@ public sealed class RoleSplitMeterWindow : Window
 
     private List<MeterSlotDefinition> Slots => Profile.Slots;
 
+    private MeterPane Pane => group == RoleSplitGroup.Healer ? MeterPane.RoleSplitHealer : MeterPane.RoleSplitDamage;
+
     private bool Compact
     {
-        get => !configuration.Meter.FollowsParserScope && (group == RoleSplitGroup.Healer
-            ? configuration.Meter.RoleSplitHealerCompact
-            : configuration.Meter.RoleSplitDamageCompact);
-        set
-        {
-            if (group == RoleSplitGroup.Healer)
-            {
-                configuration.Meter.RoleSplitHealerCompact = value;
-            }
-            else
-            {
-                configuration.Meter.RoleSplitDamageCompact = value;
-            }
-        }
+        get => configuration.Meter.IsCollapsed(Pane);
+        set => configuration.Meter.SetCollapsed(Pane, value);
     }
 
     private string? windowTitleLanguage;
@@ -213,7 +203,8 @@ public sealed class RoleSplitMeterWindow : Window
         if (observedFollowScope != configuration.Meter.FollowsParserScope)
         {
             observedFollowScope = configuration.Meter.FollowsParserScope;
-            if (observedFollowScope) BeginWindowHeightAnimation(expandedHeight);
+            // The other scope has its own collapsed state; collapsing is applied after the list is drawn.
+            if (!Compact) BeginWindowHeightAnimation(expandedHeight);
         }
         AdvanceWindowHeightAnimation();
         var encounter = meterService.DisplayEncounter;
@@ -230,15 +221,7 @@ public sealed class RoleSplitMeterWindow : Window
 
         var rows = meterService.GetRows(encounter);
         var useHealing = group == RoleSplitGroup.Healer;
-        var groupRows = MeterSlotPresentation.SortAndRank(
-            rows.Where(row => JobRoleClassifier.IsHealer(row.Job) == useHealing),
-            useHealing ? MeterSortMode.Hps : MeterSortMode.Dps,
-            Profile.DpsSortMetric);
-        if (Compact && groupRows.Count > 1)
-        {
-            var retained = groupRows.FirstOrDefault(static row => row.IsLocalPlayer) ?? groupRows[0];
-            groupRows = [retained];
-        }
+        var groupRows = SelectGroupRows(rows, group, Profile.DpsSortMetric, Compact);
         listScrollsHorizontally = DrawSection(groupRows, encounter, useHealing);
         // The summary follows the list directly: the list leaves exactly the summary's height
         // below itself, and anything drawn in between made the whole window scroll.
@@ -254,6 +237,31 @@ public sealed class RoleSplitMeterWindow : Window
         CaptureExpandedHeight();
     }
 
+    // The rows of one of the two lists, for the window and for the style editor's preview.
+    internal static IReadOnlyList<CombatantRow> SelectGroupRows(
+        IReadOnlyList<CombatantRow> rows,
+        RoleSplitGroup group,
+        DpsMetric dpsSortMetric,
+        bool compact)
+    {
+        var useHealing = group == RoleSplitGroup.Healer;
+        var groupRows = MeterSlotPresentation.SortAndRank(
+            rows.Where(row => !MeterService.IsLimitBreak(row.Id, row.Name) &&
+                              JobRoleClassifier.IsHealer(row.Job) == useHealing),
+            useHealing ? MeterSortMode.Hps : MeterSortMode.Dps,
+            dpsSortMetric);
+        if (compact)
+        {
+            // A card for one player, with the height of one row.
+            return groupRows.Count > 1
+                ? [groupRows.FirstOrDefault(static row => row.IsLocalPlayer) ?? groupRows[0]]
+                : groupRows;
+        }
+
+        // A Limit Break is damage: it used to land in this list only because it has no job.
+        return useHealing ? groupRows : MeterSlotPresentation.WithLimitBreak(groupRows, rows);
+    }
+
     internal void DrawEditorPreview(
         Encounter encounter,
         IReadOnlyList<CombatantRow> rows,
@@ -262,15 +270,7 @@ public sealed class RoleSplitMeterWindow : Window
         using var fontScale = new MeterFontScaleScope(Profile.FontScale);
         DrawHeader(encounter, embeddedPreview: true);
         var useHealing = group == RoleSplitGroup.Healer;
-        var groupRows = MeterSlotPresentation.SortAndRank(
-            rows.Where(row => JobRoleClassifier.IsHealer(row.Job) == useHealing),
-            useHealing ? MeterSortMode.Hps : MeterSortMode.Dps,
-            Profile.DpsSortMetric);
-        if (Compact && groupRows.Count > 1)
-        {
-            var retained = groupRows.FirstOrDefault(static row => row.IsLocalPlayer) ?? groupRows[0];
-            groupRows = [retained];
-        }
+        var groupRows = SelectGroupRows(rows, group, Profile.DpsSortMetric, Compact);
         DrawSection(groupRows, encounter, useHealing, previewInteraction);
         MeterSlotPresentation.DrawTeamSummary(
             useHealing ? "role-editor-healer" : "role-editor-damage",
@@ -340,7 +340,7 @@ public sealed class RoleSplitMeterWindow : Window
                 ImGui.OpenPopup($"role-split-history-{group}");
             }
         }
-        if (!embeddedPreview && !configuration.Meter.FollowsParserScope && toggleHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+        if (!embeddedPreview && toggleHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
         {
             if (!Compact && !isHeightAnimationActive && !submittedWindowHeight.HasValue)
             {
@@ -436,8 +436,8 @@ public sealed class RoleSplitMeterWindow : Window
         if (!embeddedPreview && toggleHovered)
         {
             DactUi.Tooltip(text.Get(
-                configuration.Meter.FollowsParserScope ? "当前跟随解析范围；可在插件的战斗统计页切回按榜单设置。" : Compact ? "展开榜单" : "收起榜单",
-                configuration.Meter.FollowsParserScope ? "Following parse scope; switch back in the Combat Meter settings page." : Compact ? "Expand ranking" : "Collapse ranking"));
+                Compact ? "展开榜单" : "收起榜单",
+                Compact ? "Expand ranking" : "Collapse ranking"));
         }
         ImGui.Dummy(new Vector2(1, 3));
     }

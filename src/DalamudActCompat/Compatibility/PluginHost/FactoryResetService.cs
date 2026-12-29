@@ -1,4 +1,5 @@
 using DalamudActCompat.Core.Interfaces;
+using DalamudActCompat.Infrastructure.Diagnostics;
 using DalamudActCompat.Infrastructure.Logging;
 using DalamudActCompat.Infrastructure.Storage;
 using DalamudActCompat.Parser;
@@ -139,25 +140,18 @@ public sealed class FactoryResetService
                 }
             }
 
-            if (stopAttempted && parserWasRunning && !runtimeResumeToken.IsCancellationRequested)
+            if (stopAttempted && parserWasRunning)
             {
-                try
-                {
-                    using var recoveryTimeout = CancellationTokenSource.CreateLinkedTokenSource(
-                        runtimeResumeToken);
-                    recoveryTimeout.CancelAfter(TimeSpan.FromSeconds(10));
-                    await parserEngine.StartAsync(recoveryTimeout.Token).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    recoveryFailures.Add(ex);
-                }
+                var recovery = new RuntimeRecoverySequence(
+                    static () => true, TimeSpan.FromSeconds(10), runtimeResumeToken);
+                await recovery.RestoreParserAsync(parserEngine.StartAsync).ConfigureAwait(false);
+                recoveryFailures.AddRange(recovery.Failures);
             }
 
             if (recoveryFailures.Count > 0)
             {
                 throw new AggregateException(
-                    "Factory reset failed and one or more recovery steps also failed.",
+                    FailureText.FactoryResetAndRecovery,
                     [failure, .. recoveryFailures]);
             }
 
@@ -233,7 +227,7 @@ public sealed class FactoryResetService
 
         if (failures.Count > 0)
         {
-            throw new AggregateException("Factory-reset rollback did not fully restore the original files.", failures);
+            throw new AggregateException(FailureText.FactoryResetRollback, failures);
         }
     }
 

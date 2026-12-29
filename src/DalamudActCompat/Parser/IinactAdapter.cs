@@ -26,6 +26,11 @@ public sealed class IinactAdapter : IParserEngine
     private readonly object dutySessionLock = new();
     private readonly object frameworkGameStateLock = new();
     private readonly object encounterModeTransitionLock = new();
+    // Frames that found the transition lock taken. The parser thread maps a whole snapshot under
+    // it, and compiles that code on the first hit after every start; the game must not stand
+    // still for that. Whoever takes the lock next applies these first, so each frame still takes
+    // effect exactly where it would have by waiting.
+    private readonly List<EncounterModeSnapshot> missedFrames = [];
     private readonly DutyEncounterAccumulator dutySession = new();
     private readonly DutyEncounterFolderAccumulator dutyFolder = new();
     private readonly DutyWipeTracker dutyWipeTracker = new();
@@ -85,13 +90,13 @@ public sealed class IinactAdapter : IParserEngine
         }
     }
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public async Task<ParserStatus> StartAsync(CancellationToken cancellationToken)
     {
         await lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            StartCore(cancellationToken);
+            return StartCore(cancellationToken);
         }
         finally
         {
@@ -99,7 +104,7 @@ public sealed class IinactAdapter : IParserEngine
         }
     }
 
-    private void StartCore(CancellationToken cancellationToken)
+    private ParserStatus StartCore(CancellationToken cancellationToken)
     {
         SetStatus(ParserState.Initializing, "Initializing parser host bridge.");
 
@@ -110,8 +115,7 @@ public sealed class IinactAdapter : IParserEngine
 
             if (!parserEnabled())
             {
-                SetStatus(ParserState.Disabled, "Parsing or its system plugin is switched off.");
-                return;
+                return SetStatus(ParserState.Disabled, "Parsing or its system plugin is switched off.");
             }
 
             activeRun = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -129,7 +133,7 @@ public sealed class IinactAdapter : IParserEngine
                 actRuntime.StartOverlay();
             }
 
-            SetStatus(
+            return SetStatus(
                 ParserState.Running,
                 actRuntime.IsOverlayRunning
                     ? "FFXIV_ACT_Plugin and OverlayPlugin are running in DACT."
@@ -138,13 +142,13 @@ public sealed class IinactAdapter : IParserEngine
         catch (OperationCanceledException)
         {
             CleanupFailedStart();
-            SetStatus(ParserState.Stopped, "Parser initialization cancelled.");
+            return SetStatus(ParserState.Stopped, "Parser initialization cancelled.");
         }
         catch (Exception ex)
         {
             CleanupFailedStart();
             logger.Error(ex, "Parser initialization failed.");
-            SetStatus(ParserState.Faulted, "Parser initialization failed.", ex.Message);
+            return SetStatus(ParserState.Faulted, "Parser initialization failed.", ex.Message);
         }
     }
 
@@ -184,6 +188,7 @@ public sealed class IinactAdapter : IParserEngine
         activeRun = null;
         lock (encounterModeTransitionLock)
         {
+            ApplyMissedFrames();
             encounterCallbacksSuppressed = true;
             FinalizeAccumulatedEncounter(dutySession.CurrentTime, completeFolder: true);
         }
@@ -195,6 +200,7 @@ public sealed class IinactAdapter : IParserEngine
         {
             lock (encounterModeTransitionLock)
             {
+                ApplyMissedFrames();
                 encounterCallbacksSuppressed = false;
             }
         }
@@ -204,13 +210,13 @@ public sealed class IinactAdapter : IParserEngine
         }
     }
 
-    public async Task RestartAsync(CancellationToken cancellationToken)
+    public async Task<ParserStatus> RestartAsync(CancellationToken cancellationToken)
     {
         await lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            StartCore(cancellationToken);
+            return StartCore(cancellationToken);
         }
         finally
         {
@@ -234,7 +240,11 @@ public sealed class IinactAdapter : IParserEngine
             {
                 // Every open overlay page has the old socket address in its URL; the ordinary
                 // restart rebuilds them against the endpoint that was just proven to work.
-                StartCore(cancellationToken);
+                var restarted = StartCore(cancellationToken);
+                if (!ParserRecovery.IsResumed(restarted))
+                {
+                    return new OverlayWebSocketChange(OverlayWebSocketChangeStatus.ParserNotResumed, restarted.Detail);
+                }
             }
 
             return change;
@@ -249,6 +259,7 @@ public sealed class IinactAdapter : IParserEngine
     {
         lock (encounterModeTransitionLock)
         {
+            ApplyMissedFrames();
             var currentEncounterId = stateStore.GetSnapshot().Current?.Id;
             var gameState = ReadFrameworkGameState();
             lock (dutySessionLock)
@@ -310,6 +321,7 @@ public sealed class IinactAdapter : IParserEngine
     {
         lock (encounterModeTransitionLock)
         {
+            ApplyMissedFrames();
             if (encounterCallbacksSuppressed) return;
             FinalizeAccumulatedEncounter(at, completeFolder: false);
             stateStore.ResetCurrent();
@@ -322,6 +334,7 @@ public sealed class IinactAdapter : IParserEngine
         // the final old-mode ACT update could otherwise arrive while its accumulator closes.
         lock (encounterModeTransitionLock)
         {
+            ApplyMissedFrames();
             if (encounterCallbacksSuppressed)
             {
                 return;
@@ -408,6 +421,7 @@ public sealed class IinactAdapter : IParserEngine
                     encounter.TimeAnchor?.Now ?? DateTimeOffset.UtcNow,
                     snapshot.CurrentPartyMemberIds,
                     snapshot.PartyCapacity);
+                if (finished) dutySession.KeepEstimates(CaptureFflogsEstimatesSafely(displayEncounter));
             }
 
             // ACT may finish individual records during downtime or a phase boundary. Those
@@ -445,16 +459,50 @@ public sealed class IinactAdapter : IParserEngine
 
     private void OnFrameworkUpdate(IFramework _)
     {
-        lock (encounterModeTransitionLock)
+        // Read here, on the game's thread: another thread may be the one that applies it.
+        var gameState = getEncounterModeSnapshot();
+        if (!Monitor.TryEnter(encounterModeTransitionLock))
         {
-            OnFrameworkUpdateSerialized();
+            lock (missedFrames)
+            {
+                // Applying an unchanged state a second time does nothing, so only changes are
+                // kept and a long wait cannot pile frames up.
+                if (missedFrames.Count == 0 || missedFrames[^1] != gameState) missedFrames.Add(gameState);
+            }
+            return;
         }
+
+        try
+        {
+            ApplyMissedFrames();
+            ApplyFrame(gameState);
+        }
+        finally
+        {
+            Monitor.Exit(encounterModeTransitionLock);
+        }
+    }
+
+    // Call with the transition lock held, before anything else is done under it.
+    private void ApplyMissedFrames()
+    {
+        EncounterModeSnapshot[] missed;
+        // Held only to move the list: nothing slow may ever run under this one.
+        lock (missedFrames)
+        {
+            if (missedFrames.Count == 0) return;
+            missed = [.. missedFrames];
+            missedFrames.Clear();
+        }
+
+        foreach (var gameState in missed) ApplyFrame(gameState);
     }
 
     private void RefreshFrameworkGameState()
     {
         lock (encounterModeTransitionLock)
         {
+            ApplyMissedFrames();
             var gameState = getEncounterModeSnapshot();
             lock (frameworkGameStateLock)
             {
@@ -488,10 +536,9 @@ public sealed class IinactAdapter : IParserEngine
         frameworkUpdatesSubscribed = false;
     }
 
-    private void OnFrameworkUpdateSerialized()
+    private void ApplyFrame(EncounterModeSnapshot gameState)
     {
         var previousGameState = ReadFrameworkGameState();
-        var gameState = getEncounterModeSnapshot();
         lock (frameworkGameStateLock)
         {
             frameworkGameState = gameState;
@@ -621,7 +668,7 @@ public sealed class IinactAdapter : IParserEngine
         }
     }
 
-    private void SetStatus(ParserState state, string message, string? detail = null)
+    private ParserStatus SetStatus(ParserState state, string message, string? detail = null)
     {
         var next = new ParserStatus(state, message, DateTimeOffset.UtcNow, detail);
         lock (syncRoot)
@@ -630,6 +677,7 @@ public sealed class IinactAdapter : IParserEngine
         }
 
         StatusChanged?.Invoke(this, next);
+        return next;
     }
 
 }

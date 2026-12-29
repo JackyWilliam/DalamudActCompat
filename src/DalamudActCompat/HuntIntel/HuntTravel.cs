@@ -114,13 +114,16 @@ internal sealed class HuntTravel(Func<HuntIntelSettings> settings, IHuntTravelGa
     // 开始找路的时间，还没开始时是空的。
     private long? wayAskedAt;
     private int from;
-    private bool explainedNavigation;
+    // 怎么说过的。只在聊天栏里说过的不算数：点列表的人在等它动，屏幕边上还要再说。
+    private HuntSay? explainedNavigation;
     private bool explainedWorldTravel;
     // 已经叫 Lifestream 动了。没叫过就不能去停它，那可能是玩家自己在用。
     private bool changing;
 
     // 冷却好了、还没有人看到的：到了地图也没有它在哪里的消息可等。
     private bool isReady;
+    // 没有 vnavmesh 也去：能换的服务器、能传送的地图照样去，最后一段玩家自己走。
+    private bool evenWithoutNavigation;
 
     public HuntItem? Target { get; private set; }
     public HelperPlugin Navigation => game.Navigation;
@@ -139,19 +142,15 @@ internal sealed class HuntTravel(Func<HuntIntelSettings> settings, IHuntTravelGa
     };
 
     // 位置已经在地图上标好了，这里只负责过去。
-    public void Go(HuntItem item, bool ready = false)
+    public void Go(HuntItem item, bool ready = false, bool evenWithoutNavigation = false)
     {
         Stop();
         isReady = ready;
+        this.evenWithoutNavigation = evenWithoutNavigation;
         if (!settings().Travel || item.State == HuntState.Ended) return;
-        if (game.Navigation != HelperPlugin.On)
+        if (game.Navigation != HelperPlugin.On && !evenWithoutNavigation)
         {
-            // 不想装的玩家不用每点一次都看一遍，设置页上一直写着。
-            if (explainedNavigation) return;
-            explainedNavigation = true;
-            say(game.Navigation == HelperPlugin.Off
-                ? text.Get("vnavmesh 已经安装但没有打开，在插件安装器里打开它，点一下情报就能自动寻路过去。", "vnavmesh is installed but switched off. Enable it in the plugin installer to travel to a report by clicking it.")
-                : text.Get("安装并打开 vnavmesh 后，点一下情报就能自动寻路过去。安装方法在狩猎情报的设置里。", "With vnavmesh installed and enabled, clicking a report takes you there. The hunt intel settings explain how to install it."), item, HuntSay.Visibly);
+            ExplainNavigation(item, HuntSay.Visibly);
             return;
         }
         if (item.Elsewhere)
@@ -162,6 +161,16 @@ internal sealed class HuntTravel(Func<HuntIntelSettings> settings, IHuntTravelGa
         Target = item;
         if (item.World > 0 && item.World != game.World) StartChangingWorld(item);
         else GoToMap(item);
+    }
+
+    private void ExplainNavigation(HuntItem item, HuntSay how)
+    {
+        // 不想装的玩家不用每点一次都看一遍，设置页上一直写着。
+        if (explainedNavigation == HuntSay.Visibly || explainedNavigation == how) return;
+        explainedNavigation = how;
+        say(game.Navigation == HelperPlugin.Off
+            ? text.Get("vnavmesh 已经安装但没有打开，在插件安装器里打开它，点一下情报就能自动寻路过去。", "vnavmesh is installed but switched off. Enable it in the plugin installer to travel to a report by clicking it.")
+            : text.Get("安装并打开 vnavmesh 后，点一下情报就能自动寻路过去。安装方法在狩猎情报的设置里。", "With vnavmesh installed and enabled, clicking a report takes you there. The hunt intel settings explain how to install it."), item, how);
     }
 
     private void StartChangingWorld(HuntItem item)
@@ -221,7 +230,8 @@ internal sealed class HuntTravel(Func<HuntIntelSettings> settings, IHuntTravelGa
         switch (game.TeleportTo(item.Territory, item.X, item.Z))
         {
             case HuntTeleport.None:
-                End(text.Format($"没有能传送到{map}的以太之光，先自己过去，再点一次就会自动寻路。", $"There is no aetheryte you can teleport to in {map}. Go there yourself, then click it again."));
+                EndOrWalk(text.Format($"没有能传送到{map}的以太之光，先自己过去，再点一次就会自动寻路。", $"There is no aetheryte you can teleport to in {map}. Go there yourself, then click it again."),
+                    text.Format($"没有能传送到{map}的以太之光，要自己过去。", $"There is no aetheryte you can teleport to in {map}. Go there yourself."));
                 break;
             case HuntTeleport.AlreadyNearby:
                 SayNextMap(map);
@@ -256,7 +266,8 @@ internal sealed class HuntTravel(Func<HuntIntelSettings> settings, IHuntTravelGa
             else Stop();
             return;
         }
-        if (!settings().Travel || game.Navigation != HelperPlugin.On)
+        // 到了那张地图以后全靠 vnavmesh，它没了就停。
+        if (!settings().Travel || (game.Navigation != HelperPlugin.On && (!evenWithoutNavigation || stage is Stage.GettingReady or Stage.Moving)))
         {
             Stop();
             return;
@@ -340,7 +351,8 @@ internal sealed class HuntTravel(Func<HuntIntelSettings> settings, IHuntTravelGa
     }
 
     private void SayInstance(HuntItem item)
-        => End(text.Format($"它在副本区 {item.Instance}，到以太之光旁切换过去，再点一次就会自动寻路。", $"It is in instance {item.Instance}. Switch to it at an aetheryte, then click it again."));
+        => EndOrWalk(text.Format($"它在副本区 {item.Instance}，到以太之光旁切换过去，再点一次就会自动寻路。", $"It is in instance {item.Instance}. Switch to it at an aetheryte, then click it again."),
+            text.Format($"它在副本区 {item.Instance}，到以太之光旁切换过去，剩下的路要自己走。", $"It is in instance {item.Instance}. Switch to it at an aetheryte; the rest of the way is on foot."));
 
     private void Arrive(HuntItem item)
     {
@@ -357,6 +369,12 @@ internal sealed class HuntTravel(Func<HuntIntelSettings> settings, IHuntTravelGa
                     "It is somewhere on this map, but nobody has seen the exact spot yet. Once the list shows coordinates, click it again to go there.")
                 : item.Kind == HuntKind.A ? text.Get("就是这张地图。还没有人看到它，要自己找。", "This is the map. Nobody has seen it yet, so it is up to you to find it.")
                 : text.Get("就是这张地图。还没有人看到它，出现的条件要自己凑。", "This is the map. Nobody has seen it yet, and what makes it appear is up to you."), HuntSay.Visibly);
+            return;
+        }
+        if (game.Navigation != HelperPlugin.On)
+        {
+            End(text.Get("就是这张地图。剩下的路要自己走，位置已经标在地图上。", "This is the map. The rest of the way is on foot; the position is flagged on your map."), HuntSay.Visibly);
+            ExplainNavigation(item, HuntSay.Quietly);
             return;
         }
         toldAboutMap = false;
@@ -445,7 +463,15 @@ internal sealed class HuntTravel(Func<HuntIntelSettings> settings, IHuntTravelGa
     private static float Range(HuntItem item) => item.Kind is HuntKind.Fate or HuntKind.Engagement ? FateRange : MarkRange;
 
     private void SayNextMap(string map)
-        => End(text.Format($"{map}没有以太之光，这里最近。走进{map}后再点一次就会自动寻路。", $"{map} has no aetheryte; this is the closest place. Walk into {map}, then click it again."));
+        => EndOrWalk(text.Format($"{map}没有以太之光，这里最近。走进{map}后再点一次就会自动寻路。", $"{map} has no aetheryte; this is the closest place. Walk into {map}, then click it again."),
+            text.Format($"{map}没有以太之光，这里最近，剩下的路要自己走。", $"{map} has no aetheryte; this is the closest place. The rest of the way is on foot."));
+
+    // 没有 vnavmesh 时，再点一次也不会自动寻路。
+    private void EndOrWalk(string message, string walk)
+    {
+        if (game.Navigation == HelperPlugin.On) End(message);
+        else End(walk, HuntSay.Visibly);
+    }
 
     private void Enter(Stage next) => (stage, since) = (next, now());
 

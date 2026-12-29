@@ -1,12 +1,13 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using DalamudActCompat.Infrastructure.Diagnostics;
 using DalamudActCompat.Infrastructure.Ipc;
 using DalamudActCompat.Infrastructure.Logging;
 using DalamudActCompat.Protocol;
 
 namespace DalamudActCompat.Infrastructure.Processes;
 
-public sealed class ActHostSupervisor : IAsyncDisposable
+public sealed class ActHostSupervisor : IManagedHost
 {
     private const int MaximumLogBatchItems = 128;
     private const int MaximumLogBatchCharacters = 64 * 1024;
@@ -138,6 +139,8 @@ public sealed class ActHostSupervisor : IAsyncDisposable
 
         return File.Exists(hostExecutable) ? hostExecutable : null;
     }
+
+    public HostSupervisorState State => state;
 
     public HostSupervisorSnapshot Snapshot
         => new(
@@ -479,24 +482,14 @@ public sealed class ActHostSupervisor : IAsyncDisposable
         lifetime.Cancel();
         silverDasherNetworkEvents.Writer.TryComplete();
         matchaNetworkEvents.Writer.TryComplete();
-        try
-        {
-            await silverDasherNetworkWorker.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        try
-        {
-            await matchaNetworkWorker.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-        }
+        // The process is ended last, so nothing before it may cut this short.
+        var steps = new ShutdownSteps(logger);
+        await steps.RunAsync("SilverDasher event worker", () => JoinAsync(silverDasherNetworkWorker)).ConfigureAwait(false);
+        await steps.RunAsync("Matcha event worker", () => JoinAsync(matchaNetworkWorker)).ConfigureAwait(false);
         // Recovery owns mandatory child cleanup beyond its cancellation point.
         // Joining it prevents concurrent process disposal and releasing a disposed lock.
-        await Task.WhenAll(pendingRecoveries).ConfigureAwait(false);
-        await StopAsync(CancellationToken.None).ConfigureAwait(false);
+        await steps.RunAsync("ACT Host recovery", () => Task.WhenAll(pendingRecoveries)).ConfigureAwait(false);
+        await steps.RunAsync("ACT Host stop", () => StopAsync(CancellationToken.None)).ConfigureAwait(false);
 
         ipc.Faulted -= OnIpcFaulted;
         ipc.CommandRequested -= OnCommandRequested;
@@ -507,10 +500,22 @@ public sealed class ActHostSupervisor : IAsyncDisposable
         ipc.MatchaTtsRequested -= OnMatchaTtsRequested;
         ipc.ResourceSampleReceived -= OnResourceSampleReceived;
         await logFlushTimer.DisposeAsync().ConfigureAwait(false);
-        await ipc.DisposeAsync().ConfigureAwait(false);
+        await steps.RunAsync("ACT Host connection", () => ipc.DisposeAsync().AsTask()).ConfigureAwait(false);
         await process.DisposeAsync().ConfigureAwait(false);
         lifetime.Dispose();
         lifecycleLock.Dispose();
+
+        static async Task JoinAsync(Task worker)
+        {
+            try
+            {
+                await worker.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Disposal has just cancelled it.
+            }
+        }
     }
 
     private async Task FlushSilverDasherNetworkAsync(CancellationToken cancellationToken)
@@ -545,8 +550,7 @@ public sealed class ActHostSupervisor : IAsyncDisposable
             if (state is HostSupervisorState.Faulted or HostSupervisorState.CircuitOpen or
                 HostSupervisorState.Stopped)
             {
-                throw new InvalidOperationException(
-                    $"ACT Host stopped before plugin startup completed: {state}.");
+                throw new InvalidOperationException(FailureText.HostStoppedWhileStarting(state));
             }
 
             var health = ipc.HostHealthState;
@@ -557,8 +561,7 @@ public sealed class ActHostSupervisor : IAsyncDisposable
 
             if (health == "plugins.failed")
             {
-                throw new InvalidOperationException(
-                    $"ACT Host plugin startup failed: {ipc.HostHealthDetail}");
+                throw new InvalidOperationException(FailureText.HostPluginsFailed + ipc.HostHealthDetail);
             }
 
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
@@ -578,8 +581,7 @@ public sealed class ActHostSupervisor : IAsyncDisposable
             if (state is HostSupervisorState.Faulted or HostSupervisorState.CircuitOpen or
                 HostSupervisorState.Stopped)
             {
-                throw new InvalidOperationException(
-                    $"ACT Host stopped before {pluginId}/{stageName} was reported: {state}.");
+                throw new InvalidOperationException(FailureText.HostStoppedWhileStarting($"{state}, {pluginId}/{stageName}"));
             }
 
             var stage = ipc.PluginStages.LastOrDefault(candidate =>
@@ -592,8 +594,7 @@ public sealed class ActHostSupervisor : IAsyncDisposable
 
             if (ipc.HostHealthState == "plugins.failed")
             {
-                throw new InvalidOperationException(
-                    $"ACT Host plugin startup failed: {ipc.HostHealthDetail}");
+                throw new InvalidOperationException(FailureText.HostPluginsFailed + ipc.HostHealthDetail);
             }
 
             // Health is sent immediately, while per-plugin stages arrive on the next

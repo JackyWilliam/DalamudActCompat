@@ -7,6 +7,8 @@ internal enum ButtonKind { Primary, Secondary, Ghost, Danger }
 
 internal enum PillTone { Ok, Warn, Off, Error }
 
+internal enum CheckState { None, Some, All }
+
 // Controls of the 1.0 design (tools/ui-redesign/dsl.js), drawn with ImDrawList so they match
 // the Figma components pixel for pixel at the default 17 px font. Layout follows Figma auto
 // layout: a container's gap is ImGui's vertical ItemSpacing while its children are drawn.
@@ -398,6 +400,16 @@ internal static class DactUi
     // dsl checkbox + label: an 18 px box (accent with a check when on) and its label. The whole
     // row is the click target; the check eases in with the fill.
     public static bool Checkbox(string label, ref bool value, int size = DactFonts.Small, bool disabled = false)
+        => CheckboxRow(label, ref value, false, size, disabled);
+
+    // Stands for several choices at once. Clicking one that is only partly on switches all of them on.
+    public static bool Checkbox(string label, CheckState state)
+    {
+        var all = state == CheckState.All;
+        return CheckboxRow(label, ref all, state == CheckState.Some, DactFonts.Small, false);
+    }
+
+    private static bool CheckboxRow(string label, ref bool value, bool partly, int size, bool disabled)
     {
         var id = label.Contains("##", StringComparison.Ordinal) ? label : "##check-" + label;
         var shown = label.Split("##", 2)[0];
@@ -416,6 +428,7 @@ internal static class DactUi
         {
             if (clicked && !disabled && value) VaporMacSkin.TriggerCheckSparkle(box + new Vector2(9 * S), S);
             VaporMacSkin.DrawCheckbox(draw, box, 18 * S, on, !disabled && ImGui.IsItemHovered(), disabled, S);
+            if (partly) PartlyMark(draw, box, VaporMacSkin.AccentPrimary);
             if (textWidth > 0) DrawText(draw, min + new Vector2(26 * S, 0), 24 * S, shown, P.Text with { W = alpha }, size);
             FocusRing(box, box + new Vector2(18 * S), 2);
             return clicked && !disabled;
@@ -423,6 +436,7 @@ internal static class DactUi
         if (P.Ultimate is { } plate && !disabled)
         {
             UltimateSkins.DrawCheckbox(draw, box, 18 * S, value, ImGui.IsItemHovered(), plate, S);
+            if (partly) PartlyMark(draw, box, plate.Active);
             if (textWidth > 0) DrawText(draw, min + new Vector2(26 * S, 0), 24 * S, shown, P.Text with { W = alpha }, size);
             FocusRing(box, box + new Vector2(18 * S), 4);
             return clicked;
@@ -430,10 +444,15 @@ internal static class DactUi
         draw.AddRectFilled(box, box + new Vector2(18 * S), U32(Vector4.Lerp(Field, P.Accent, on) with { W = alpha }), 4 * S);
         if (on < .99f) draw.AddRect(box, box + new Vector2(18 * S), U32(FieldBorder with { W = FieldBorder.W * (1 - on) * alpha }), 4 * S, ImDrawFlags.None, Math.Max(1, S));
         if (on > .01f) DactIcons.Draw(draw, "check", box + new Vector2(3 * S), 12 * S, P.Surface with { W = on * alpha });
+        if (partly) PartlyMark(draw, box, P.Accent);
         if (textWidth > 0) DrawText(draw, min + new Vector2(26 * S, 0), 24 * S, shown, P.Text with { W = alpha }, size);
         FocusRing(box, box + new Vector2(18 * S), 4);
         return clicked && !disabled;
     }
+
+    // Drawn over the unchecked box, so every skin keeps its own frame around it.
+    private static void PartlyMark(ImDrawListPtr draw, Vector2 box, Vector4 ink)
+        => draw.AddRectFilled(box + new Vector2(5 * S), box + new Vector2(13 * S), U32(ink), 2 * S);
 
     // Label on the left, switch on the right, optional hint below (dsl toggleRow).
     public static bool ToggleRow(string label, ref bool value, string? hint = null, bool disabled = false)
@@ -1391,7 +1410,7 @@ internal static class DactUi
     }
 
     // Belongs to the item drawn just before it. It rotates from right to down instead of swapping icons.
-    private static void DisclosureChevron(ImDrawListPtr draw, Vector2 center, bool open, Vector4 ink)
+    internal static void DisclosureChevron(ImDrawListPtr draw, Vector2 center, bool open, Vector4 ink)
     {
         var angle = DactMotion.Float(ImGuiP.GetItemID(), open ? 1 : 0, DactMotion.Normal) * MathF.PI * .5f;
         Vector2 Rotate(Vector2 p) => center + new Vector2(p.X * MathF.Cos(angle) - p.Y * MathF.Sin(angle), p.X * MathF.Sin(angle) + p.Y * MathF.Cos(angle)) * S;

@@ -11,6 +11,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using DalamudActCompat.Core.Interfaces;
 using DalamudActCompat.ActRuntime;
+using DalamudActCompat.CombatLogs;
 using DalamudActCompat.Compatibility.PluginHost;
 using DalamudActCompat.Compatibility.Cactbot;
 using DalamudActCompat.Core.Models;
@@ -71,12 +72,15 @@ public sealed class Plugin : IDalamudPlugin
     private readonly UiText text;
     private readonly EncounterStateStore stateStore;
     private readonly IParserEngine parserEngine;
+    private readonly ParserRestart parserRestart;
+    private readonly CombatLogDirectory combatLogDirectory;
     private readonly IinactAdapter parserAdapter;
     private readonly SelfHostedActRuntime actRuntime;
     private readonly EncounterService encounterService;
     private readonly ProgressionStore progressionStore;
     private readonly ProgressionTracker progressionTracker;
     private readonly ScenePresetController scenePresets;
+    private readonly Fflogs.DutyLevelWatcher dutyLevelWatcher;
     private bool scenePresetFailureLogged;
     private readonly PluginLifecycle lifecycle;
     private readonly MeterService meterService;
@@ -103,6 +107,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly StatusWindow statusWindow;
     private readonly HostMemoryProtectionNotices memoryProtectionNotices = new();
     private readonly LauncherWindow launcherWindow;
+    private readonly InterfaceFrame interfaceFrame;
     private readonly CoreResourceDownloadWindow coreResourceDownloadWindow;
     private readonly ThirdPartyPluginNoticeWindow thirdPartyPluginNoticeWindow;
     private readonly CloudBanNoticeWindow cloudBanNoticeWindow;
@@ -117,6 +122,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly FriendsUiManager friendsUi;
     private readonly DalamudActCompat.HuntIntel.HuntIntelFeature huntIntel;
     private readonly DalamudActCompat.HuntIntel.HuntGameMessages huntMessages;
+    private readonly DalamudActCompat.HuntIntel.HuntChatLinks huntChatLinks;
     private readonly HuntIntelWindow huntIntelWindow;
     private readonly HuntGuideWindow huntGuideWindow;
     private bool huntGuideAsked;
@@ -146,8 +152,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ActHostSupervisor genericHostSupervisor;
     private readonly ISharedImmediateTexture matchaWorldChangedIcon;
     private readonly ISharedImmediateTexture matchaDutyEnteredIcon;
-    private readonly SemaphoreSlim hostTopologyLock = new(1, 1);
-    private string hostTopologyOwner = "none";
+    private readonly HostLifecycleCoordinator hostLifecycle;
     private readonly object permissionSnapshotLock = new();
     private readonly object pluginInstallStatusLock = new();
     private string? activeHostPermissionFingerprint;
@@ -239,7 +244,6 @@ public sealed class Plugin : IDalamudPlugin
     private long cloudAutoSyncDueUtcTicks;
     private int cloudAutoSyncRunning;
     private int cloudStartupSyncRequested;
-    private int combatLogDirectoryChangeInProgress;
 
     public Plugin(
         IDalamudPluginInterface pluginInterface,
@@ -340,24 +344,8 @@ public sealed class Plugin : IDalamudPlugin
         rememberedUsername = new RememberedUsername(Path.Combine(paths.ConfigDirectory, RememberedUsername.FileName),
             error => logger.Warning($"The remembered username could not be read or saved. {error.Message}"));
         accountBackups = new AccountBackups(accountClient, new PortableConfigurationBackupService(), paths.ConfigDirectory);
-        var configuredLogDirectory = string.IsNullOrWhiteSpace(configuration.LogDirectory)
-            ? paths.CombatLogDirectory
-            : configuration.LogDirectory;
-        try
-        {
-            configuredLogDirectory = NormalizeCombatLogDirectory(configuredLogDirectory);
-        }
-        catch (Exception ex) when (IsCombatLogDirectoryException(ex))
-        {
-            logger.Warning(
-                $"Configured FFLogs upload log directory is invalid; using the default directory. {ex.Message}");
-            configuredLogDirectory = paths.CombatLogDirectory;
-        }
-        if (!string.Equals(configuration.LogDirectory, configuredLogDirectory, StringComparison.Ordinal))
-        {
-            configuration.LogDirectory = configuredLogDirectory;
-            configurationChanged = true;
-        }
+        combatLogDirectory = CreateCombatLogDirectory();
+        configurationChanged |= combatLogDirectory.Repair(logger);
         if (configurationChanged)
         {
             pluginInterface.SavePluginConfig(configuration);
@@ -473,7 +461,7 @@ public sealed class Plugin : IDalamudPlugin
             logger,
             BuildGenericHostPermissionSnapshot,
             GetHostGameContext,
-            ResolveActiveCombatLogDirectory,
+            () => combatLogDirectory.Active,
             expectedTtsSource: "generic");
         genericHostSupervisor = new ActHostSupervisor(
             paths.HostDirectory,
@@ -485,6 +473,13 @@ public sealed class Plugin : IDalamudPlugin
             pluginDirectoryProvider: () => paths.ActPluginDirectory,
             sharedAssemblyDirectory: pluginAssemblyDirectory);
         genericHostSupervisor.MatchaTtsRequested += OnGenericTtsRequested;
+        hostLifecycle = new HostLifecycleCoordinator(
+            hostSupervisor,
+            matchaHostSupervisor,
+            genericHostSupervisor,
+            new HostStartRules(IsDactAccessAllowed, IsMatchaConfiguredToRun, IsGenericHostConfiguredToRun),
+            RouteMatchaEvents,
+            logger);
         hostCommandWorker = Task.Run(
             () => RunHostCommandBrokerAsync(hostCommandCancellation.Token),
             CancellationToken.None);
@@ -496,7 +491,7 @@ public sealed class Plugin : IDalamudPlugin
             configuration,
             logger,
             paths,
-            ResolveCombatLogDirectory);
+            () => combatLogDirectory.Saved);
         zoneNameLocalizer = new ZoneNameLocalizer(dataManager, log);
         // 战斗记录 · 开荒进度 keeps its own file; a failed load just starts an empty progression.
         var bossNames = dataManager.GetExcelSheet<Lumina.Excel.Sheets.BNpcName>();
@@ -594,7 +589,7 @@ public sealed class Plugin : IDalamudPlugin
             logger,
             stateStore,
             encounterService,
-            ResolveCombatLogDirectory,
+            () => combatLogDirectory.Saved,
             framework,
             encounterModeStateProvider.Read,
             // Every start and restart goes through this one question, so nothing brings the parser
@@ -604,6 +599,11 @@ public sealed class Plugin : IDalamudPlugin
             fflogsEstimateService.CaptureAvailableEstimates,
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds));
         parserEngine = new ParserEngine(parserAdapter);
+        parserRestart = new ParserRestart(
+            parserEngine,
+            token => hostLifecycle.EnterAsync("parser restart", token),
+            CurrentCloudRuntimeToken,
+            logger);
         meterService = new MeterService(stateStore, () => configuration.Meter, () => configuration.ParserScope);
         chatExportSender = new GameChatExportSender(framework, logger);
         logReplayController = new LogReplayController(
@@ -782,9 +782,11 @@ public sealed class Plugin : IDalamudPlugin
             () => OpenStatusWindow("help"),
             OpenLogDirectory,
             thirdPartyPluginNoticeWindow.OpenManualDisclosure);
+        var combatLogButtons = CreateCombatLogButtons();
         settingsWindow = new ControlCenterWindow(
             configuration,
             parserEngine,
+            RestartParserFromUi,
             logger,
             text,
             fflogsEstimateService,
@@ -797,7 +799,7 @@ public sealed class Plugin : IDalamudPlugin
             ApplyHistoryLimit,
             () => ApplyActPermissionChanges(),
             ResolveGameRegionSelection,
-            SetGameRegionMode,
+            CreateGameRegionSwitch().Choose,
             SetSimplifiedMode,
             SetHideHtmlOverlaysWhenUnfocused,
             SetMeterVisible,
@@ -820,12 +822,19 @@ public sealed class Plugin : IDalamudPlugin
             thirdPartyPluginNoticeWindow.OpenManualDisclosure,
             () => StartBundledPluginUpdateCheck(openWindow: true),
             OpenLogDirectory,
-            OpenCombatLogDirectory,
-            ResolveCombatLogDirectory,
-            SelectCombatLogDirectory,
-            ResetCombatLogDirectory,
+            combatLogButtons.Open,
+            () => combatLogDirectory.Saved,
+            combatLogButtons.Choose,
+            combatLogButtons.ResetToDefault,
             ExportDiagnosticReport,
-            () => packageInstaller.Discover(configuration.DisabledActPluginIds),
+            new InstalledPluginCatalog(
+                // Switches are applied by the catalog on the frame that reads it: this scan may run
+                // in the background, where the set of switched-off extensions must not be touched.
+                () => packageInstaller.Discover(new HashSet<string>()),
+                () => new(paths.ActPluginDirectory, packageInstaller.PackageChanges),
+                // Asked anew each time: a restored backup or a reset replaces the whole set.
+                id => configuration.DisabledActPluginIds.Contains(id),
+                TimeProvider.System).Read,
             OpenActPluginConfiguration,
             GetCompatibilityExtensionResourceStatus,
             StartCompatibilityExtensionResourceDownload,
@@ -908,7 +917,10 @@ public sealed class Plugin : IDalamudPlugin
         settingsWindow.PreviewFriendNotificationSound = sound => friendsNotificationSound.Play(sound, configuration.FriendNotificationSoundVolume, replace: true);
         friendDutyProvider = new FriendDutySnapshotProvider(dataManager, log);
         settingsWindow.Friends = friendsUi;
-        var huntLinks = new DalamudActCompat.HuntIntel.HuntGameLinks(gameGui, chatGui, dataManager);
+        huntChatLinks = new DalamudActCompat.HuntIntel.HuntChatLinks(chatGui, (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            // A banned account stops every DACT feature, and old lines stay in the chat.
+            () => Volatile.Read(ref cloudAccessBlocked) == 0);
+        var huntLinks = new DalamudActCompat.HuntIntel.HuntGameLinks(gameGui, chatGui, dataManager, huntChatLinks);
         huntIntel = new DalamudActCompat.HuntIntel.HuntIntelFeature(configuration, text,
             new DalamudActCompat.HuntIntel.HuntGameReader(clientState, playerState, objectTable, fateTable, condition, dataManager,
                 () => CloudBackupRegions.Code(ResolveGameRegionSelection().ClientRegion), logger.Warning),
@@ -927,12 +939,7 @@ public sealed class Plugin : IDalamudPlugin
         settingsWindow.OpenHuntWindow = huntIntel.OpenList = () => huntIntelWindow.IsOpen = true;
         accountClient.HuntsReceived += huntIntel.Receive;
         settingsWindow.GetOverlayWebSocket = () => actRuntime.OverlayWebSocketEndpoint;
-        settingsWindow.ApplyOverlayWebSocket = async (address, port) =>
-        {
-            // Covers the socket switch plus the parser restart that follows it.
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            return await parserAdapter.SetOverlayWebSocketEndpointAsync(address, port, timeout.Token).ConfigureAwait(false);
-        };
+        settingsWindow.ApplyOverlayWebSocket = ApplyOverlayWebSocket;
         settingsWindow.Paths = paths;
         settingsWindow.GetParserCaptureStatus = () => actRuntime.CaptureStatus;
         settingsWindow.SetParserCaptureMode = SetParserCaptureMode;
@@ -946,6 +953,7 @@ public sealed class Plugin : IDalamudPlugin
         scenePresets = new ScenePresetController(configuration, clientState, condition, dataManager,
             highEndTerritories, SetMeterVisible, OpenHtmlOverlay, CloseHtmlOverlay, SaveConfiguration);
         settingsWindow.ScenePresets = scenePresets;
+        dutyLevelWatcher = new Fflogs.DutyLevelWatcher(framework, playerState, dataManager, fflogsEstimateService.NotifyRankedRunChanged);
         settingsWindow.SubmitFeedback = accountClient.SubmitFeedbackAsync;
         settingsWindow.ListFeedback = accountClient.ListFeedbackAsync;
         // Always answered (empty when cancelled): the feedback dialog waits for it to come back.
@@ -984,7 +992,7 @@ public sealed class Plugin : IDalamudPlugin
                 action.Recast100ms / 10f, action.MaxCharges)
             : null;
         settingsWindow.StatusName = id => dataManager.GetExcelSheet<Lumina.Excel.Sheets.Status>().GetRowOrDefault(id)?.Name.ToString();
-        settingsWindow.ActiveCombatLogDirectory = ResolveActiveCombatLogDirectory;
+        settingsWindow.ActiveCombatLogDirectory = () => combatLogDirectory.Active;
         settingsWindow.LogReplay = logReplayController;
         settingsWindow.PickActLogFile = done => filePicker.OpenFile(
             "import-act-log",
@@ -992,7 +1000,7 @@ public sealed class Plugin : IDalamudPlugin
             [".log"],
             (success, selectedPaths) => done(success ? selectedPaths.FirstOrDefault() : null),
             1,
-            ResolveActiveCombatLogDirectory());
+            combatLogDirectory.Active);
         settingsWindow.ImportEncounterToHistory = encounter => encounterService.QueueFinishedEncounter(encounter);
         settingsWindow.ShowEncounterInMeter = encounter =>
         {
@@ -1094,7 +1102,11 @@ public sealed class Plugin : IDalamudPlugin
         // The user owns opening the control centre, including its sign-in/binding page.
         RestrictWindowsToAuthenticationGate();
 
-        DalamudActCompat.UI.Kit.DactFonts.Initialize(pluginInterface.UiBuilder);
+        DalamudActCompat.UI.Kit.DactFonts.Initialize(pluginInterface.UiBuilder, message => logger.Information(message));
+        // The quick button is left out: its size is a setting of its own.
+        interfaceFrame = new InterfaceFrame(
+            () => configuration.InterfaceSizePercent,
+            [.. windowSystem.Windows.OfType<Window>().Where(window => !ReferenceEquals(window, launcherWindow))]);
         pluginInterface.UiBuilder.Draw += Draw;
         // Tracked like every other background task, so unload joins it instead of racing it.
         StartBackgroundOperation(StartFflogsUploadStartupAsync);
@@ -1136,41 +1148,34 @@ public sealed class Plugin : IDalamudPlugin
     public void Dispose()
     {
         Interlocked.Exchange(ref pluginDisposing, 1);
-        AbandonPendingCloudBanParserStop();
-        bundledUpdateCancellation.Cancel();
-        cloudOperationCancellation.Cancel();
-        BeginCactbotShutdown();
-        BeginBackgroundOperationShutdown();
-        fflogsEstimateService.BeginShutdown();
-        factoryResetOperations.BeginShutdown();
-        lifecycle.BeginShutdown();
-        CancelCloudRuntimeSession();
-        independentHostStartupCancellation.Cancel();
-        bundledPluginUpdateChecker.Dispose();
-        settingsWindow.CancelLogImport();
-        logReplayController.Dispose();
-        chatExportSender.Dispose();
-        nativeAudioManager.Dispose();
+        var steps = new ShutdownSteps(logger);
+        steps.Run("Pending cloud ban", AbandonPendingCloudBanParserStop);
+        steps.Run("Bundled plugin update", () => bundledUpdateCancellation.Cancel());
+        steps.Run("Cloud operation cancellation", () => cloudOperationCancellation.Cancel());
+        steps.Run("Cactbot cancellation", BeginCactbotShutdown);
+        steps.Run("Background operation cancellation", BeginBackgroundOperationShutdown);
+        steps.Run("FFLogs estimate cancellation", () => fflogsEstimateService.BeginShutdown());
+        steps.Run("Factory reset cancellation", () => factoryResetOperations.BeginShutdown());
+        steps.Run("Plugin startup cancellation", () => lifecycle.BeginShutdown());
+        steps.Run("Account session cancellation", CancelCloudRuntimeSession);
+        steps.Run("ACT Host startup cancellation", () => independentHostStartupCancellation.Cancel());
+        steps.Run("Bundled plugin update check", () => bundledPluginUpdateChecker.Dispose());
+        steps.Run("Log import", () => settingsWindow.CancelLogImport());
+        steps.Run("Log replay", () => logReplayController.Dispose());
+        steps.Run("Chat export", () => chatExportSender.Dispose());
+        steps.Run("Audio", () => nativeAudioManager.Dispose());
         // An in-flight AI request then fails as cancelled instead of outliving this load context.
         var aiRelay = AiClient.Relay;
         AiClient.Relay = null;
-        aiRelay?.Dispose();
+        steps.Run("AI relay", () => aiRelay?.Dispose());
 
         // CanUnloadAsync invokes Dispose away from the framework thread. Marshal only the
         // short Dalamud/UI detach phase back before awaiting background component shutdown.
-        try
-        {
-            services.Framework
-                .RunOnFrameworkThread(DetachDalamudResources)
-                .GetAwaiter()
-                .GetResult();
-        }
-        catch (Exception ex)
-        {
-            // Critical parser/Host cleanup must still run if Dalamud is already tearing
-            // down its framework services during game exit.
-            logger.Error(ex, "Dalamud UI/event detach failed during shutdown.");
-        }
+        // It also fails when Dalamud is already tearing down its framework services at game exit.
+        steps.Run("Dalamud UI/event detach", () => services.Framework
+            .RunOnFrameworkThread(DetachDalamudResources)
+            .GetAwaiter()
+            .GetResult());
 
         // Returning early would let Dalamud tear down the load context around live hooks/tasks.
         DisposeComponentsAsync().GetAwaiter().GetResult();
@@ -1202,6 +1207,7 @@ public sealed class Plugin : IDalamudPlugin
         settingsWindow.Detach();
         progressionTracker.Dispose();
         services.Framework.Update -= OnFrameworkUpdateForScenes;
+        dutyLevelWatcher.Dispose();
         services.Framework.Update -= OnFrameworkUpdateForHunts;
         accountClient.HuntsReceived -= huntIntel.Receive;
         statusWindow.Detach();
@@ -1277,6 +1283,7 @@ public sealed class Plugin : IDalamudPlugin
         if (Volatile.Read(ref cloudAccessBlocked) != 0)
         {
             using var blockedAppearanceFrame = DactTheme.PushFrame();
+            using var blockedInterfaceFrame = interfaceFrame.Begin();
             windowSystem.Draw();
             return;
         }
@@ -1286,6 +1293,7 @@ public sealed class Plugin : IDalamudPlugin
             // Close every functional window before this same UI frame is rendered.
             RestrictWindowsToAuthenticationGate();
             using var signedOutAppearanceFrame = DactTheme.PushFrame();
+            using var signedOutInterfaceFrame = interfaceFrame.Begin();
             windowSystem.Draw();
             // What the player's own game shows is announced without an account too.
             DrawHuntAlerts();
@@ -1339,6 +1347,8 @@ public sealed class Plugin : IDalamudPlugin
         configuration.SearchHotkeyYielded = eorzeaUiRunning();
         if (searchHotkey.Poll(SearchHotkey.GameTextInputActive)) searchWindow.ToggleSearch();
         using var appearanceFrame = DactTheme.PushFrame();
+        // The meters above keep their own size; from here on it is DACT's own windows.
+        using var ownInterfaceFrame = interfaceFrame.Begin();
         windowSystem.Draw();
         friendsUi.Draw(settingsWindow.IsOpen, services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat]);
         cloudAdministratorNotice.Draw(accountClient.Snapshot);
@@ -1591,11 +1601,11 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private async Task EnterHostTopologyAsync(string operation, CancellationToken cancellationToken = default)
+    // Matcha's events and the capture of sent packets, which only Matcha reads, switch together.
+    private void RouteMatchaEvents(bool enabled)
     {
-        await hostTopologyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        // Only the current holder writes this, so a long-waiting stop can name the operation.
-        Volatile.Write(ref hostTopologyOwner, $"{operation} (since {DateTimeOffset.Now:HH:mm:ss})");
+        Volatile.Write(ref matchaEventsEnabled, enabled ? 1 : 0);
+        actRuntime.SetNetworkSentCaptureEnabled(enabled);
     }
 
     // Host starts outside the sign-in path hold the topology lock for up to one deadline per
@@ -1683,8 +1693,7 @@ public sealed class Plugin : IDalamudPlugin
                 lifecycle.BeginShutdown();
                 hostCommandCancellation.Cancel();
                 Volatile.Write(ref silverDasherEventsEnabled, 0);
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
+                RouteMatchaEvents(false);
                 cloudBanEnforcementTask = Task.Run(StopDactForCloudBanAsync, CancellationToken.None);
             }
         }
@@ -1778,56 +1787,18 @@ public sealed class Plugin : IDalamudPlugin
     private async Task StopDactComponentsAsync(string reason)
     {
         Volatile.Write(ref silverDasherEventsEnabled, 0);
-        Volatile.Write(ref matchaEventsEnabled, 0);
-        actRuntime.SetNetworkSentCaptureEnabled(false);
-        await StopDactComponentAsync(reason, "parser", parserEngine.StopAsync)
-            .ConfigureAwait(false);
+        RouteMatchaEvents(false);
+        await StopParserAsync(reason).ConfigureAwait(false);
 
         await StopDactHostsAsync(reason, stopParserUnderLock: true).ConfigureAwait(false);
     }
 
-    private async Task StopDactHostsAsync(string reason, bool stopParserUnderLock = false)
-    {
-        var lockAcquired = false;
-        try
-        {
-            // Final stops must not be skipped because another topology operation is slow.
-            // Holders only have cooperative deadlines, which a synchronous parser stop or file
-            // call can outlast, so keep ownership of the stop and name the holder meanwhile.
-            while (!await hostTopologyLock.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false))
-            {
-                logger.Warning(
-                    $"{reason} is still waiting for '{Volatile.Read(ref hostTopologyOwner)}'; " +
-                    "ACT services will be stopped once it finishes.");
-            }
-            lockAcquired = true;
-            Volatile.Write(ref hostTopologyOwner, $"{reason} stop (since {DateTimeOffset.Now:HH:mm:ss})");
-            await StopDactComponentAsync(reason, "generic Host", genericHostSupervisor.StopAsync)
-                .ConfigureAwait(false);
-            await StopDactComponentAsync(reason, "Matcha Host", matchaHostSupervisor.StopAsync)
-                .ConfigureAwait(false);
-            await StopDactComponentAsync(reason, "shared Host", hostSupervisor.StopAsync)
-                .ConfigureAwait(false);
-            if (stopParserUnderLock)
-            {
-                // A maintenance operation that held this lock may have resumed the parser
-                // after the early stop above. Under the lock no resumer is still running.
-                await StopDactComponentAsync(reason, "parser", parserEngine.StopAsync)
-                    .ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex)
-        {
-            logger.Error(ex, $"{reason} could not acquire the ACT Host topology lock.");
-        }
-        finally
-        {
-            if (lockAcquired)
-            {
-                hostTopologyLock.Release();
-            }
-        }
-    }
+    private Task StopDactHostsAsync(string reason, bool stopParserUnderLock = false)
+        // A maintenance operation that held the topology lock may have resumed the parser
+        // after the early stop. Under the lock no resumer is still running.
+        => hostLifecycle.StopAllAsync(
+            reason,
+            stopParserUnderLock ? () => StopParserAsync(reason) : null);
 
     private Task RequestCloudBanParserStopAsync()
     {
@@ -1897,21 +1868,17 @@ public sealed class Plugin : IDalamudPlugin
         completion?.TrySetResult(false);
     }
 
-    private async Task StopDactComponentAsync(
-        string reason,
-        string component,
-        Func<CancellationToken, Task> stop)
+    private async Task StopParserAsync(string reason)
     {
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await stop(timeout.Token).ConfigureAwait(false);
+            await parserEngine.StopAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            // Continue through every component so one broken extension cannot keep the
-            // parser or another managed Host alive after access has been revoked.
-            logger.Error(ex, $"{reason} could not stop {component} cleanly.");
+            // The Hosts still have to stop when the parser cannot.
+            logger.Error(ex, $"{reason} could not stop parser cleanly.");
         }
     }
 
@@ -2018,9 +1985,8 @@ public sealed class Plugin : IDalamudPlugin
             triggernometryNativeBridge.Clear();
             pictoActOverlay.Clear();
             Volatile.Write(ref silverDasherEventsEnabled, 0);
-            Volatile.Write(ref matchaEventsEnabled, 0);
-            actRuntime.SetNetworkSentCaptureEnabled(false);
-            StartBackgroundOperation(StopAllManagedHostsForSimplifiedModeAsync);
+            RouteMatchaEvents(false);
+            StartBackgroundOperation(hostLifecycle.StopAllForSimplifiedModeAsync);
         }
         else
         {
@@ -2075,27 +2041,6 @@ public sealed class Plugin : IDalamudPlugin
         thirdPartyPluginNoticeWindow.IsOpen = snapshot.ThirdPartyNotice;
         meterStyleEditorWindow.IsOpen = snapshot.MeterStyleEditor;
         simplifiedWindowSnapshot = null;
-    }
-
-    private async Task StopAllManagedHostsForSimplifiedModeAsync()
-    {
-        await EnterHostTopologyAsync("simplified mode stop").ConfigureAwait(false);
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            await genericHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-            await matchaHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-            await hostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-            logger.Information("Simplified mode stopped every DACT-managed ACT plugin host.");
-        }
-        catch (Exception ex)
-        {
-            logger.Error(ex, "Simplified mode could not stop every managed ACT plugin host cleanly.");
-        }
-        finally
-        {
-            hostTopologyLock.Release();
-        }
     }
 
     private void OnCommand(string command, string arguments)
@@ -2208,12 +2153,15 @@ public sealed class Plugin : IDalamudPlugin
                 {
                     try
                     {
+                        // Another operation may keep the parser and Hosts down while it changes their files.
+                        using var topology = await hostLifecycle.EnterAsync("host command").ConfigureAwait(false);
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                        if (!IsDactAccessAllowed())
+                        // Both can change while the command waits for that operation.
+                        if (!IsDactAccessAllowed() || configuration.SimplifiedModeEnabled)
                         {
                             return;
                         }
-                        await hostSupervisor.StartAsync(timeout.Token).ConfigureAwait(false);
+                        await hostLifecycle.StartSharedAsync(timeout.Token).ConfigureAwait(false);
                         if (!IsDactAccessAllowed())
                         {
                             return;
@@ -2232,9 +2180,11 @@ public sealed class Plugin : IDalamudPlugin
                 {
                     try
                     {
+                        // Another operation could bring the parser and Hosts back right after this stop.
+                        using var topology = await hostLifecycle.EnterAsync("stop command").ConfigureAwait(false);
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                         await parserEngine.StopAsync(timeout.Token).ConfigureAwait(false);
-                        await hostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
+                        await hostLifecycle.StopSharedAsync(timeout.Token).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
@@ -3191,17 +3141,13 @@ public sealed class Plugin : IDalamudPlugin
         await bundledActPluginInitializationTask.WaitAsync(timeout.Token).ConfigureAwait(false);
         await independentHostStartupTask.WaitAsync(timeout.Token).ConfigureAwait(false);
         var cactbotGateAcquired = false;
-        var hostTopologyAcquired = false;
         try
         {
             await cactbotFileOperationGate.WaitAsync(timeout.Token).ConfigureAwait(false);
             cactbotGateAcquired = true;
-            await EnterHostTopologyAsync("cloud file operation", timeout.Token).ConfigureAwait(false);
-            hostTopologyAcquired = true;
+            using var topology = await hostLifecycle.EnterAsync("cloud file operation", timeout.Token).ConfigureAwait(false);
             var parserWasRunning = parserEngine.Status.State == ParserState.Running;
-            var sharedWasRunning = hostSupervisor.Snapshot.State == HostSupervisorState.Running;
-            var matchaWasRunning = matchaHostSupervisor.Snapshot.State == HostSupervisorState.Running;
-            var genericWasRunning = genericHostSupervisor.Snapshot.State == HostSupervisorState.Running;
+            var hostsBefore = hostLifecycle.Running;
             var completed = false;
             var runtimeQuiesceStarted = false;
             var runtimeRecoveryAttempted = false;
@@ -3214,20 +3160,7 @@ public sealed class Plugin : IDalamudPlugin
                     throw new IOException("无法保存当前 DACT 主配置，云端操作已取消。");
                 }
                 runtimeQuiesceStarted = true;
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
-                if (matchaWasRunning)
-                {
-                    await matchaHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                }
-                if (genericWasRunning)
-                {
-                    await genericHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                }
-                if (sharedWasRunning)
-                {
-                    await hostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                }
+                await hostLifecycle.StopAsync(hostsBefore, timeout.Token).ConfigureAwait(false);
                 if (parserWasRunning)
                 {
                     await parserEngine.StopAsync(timeout.Token).ConfigureAwait(false);
@@ -3249,6 +3182,9 @@ public sealed class Plugin : IDalamudPlugin
                         // Plugin unload always saves the live configuration object. If the
                         // restored JSON cannot replace that object, roll the files back now
                         // so unload cannot overwrite a partially accepted cloud restore.
+                        // The cause is logged here and not passed on: the account page shows the
+                        // innermost message, and the JSON reader's own tells a player nothing.
+                        logger.Error(applyFailure, "The restored configuration could not be loaded.");
                         using var rollbackTimeout =
                             CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
                         rollbackTimeout.CancelAfter(TimeSpan.FromMinutes(1));
@@ -3256,15 +3192,11 @@ public sealed class Plugin : IDalamudPlugin
                             .ConfigureAwait(false);
                         if (!rolledBack)
                         {
-                            throw new AggregateException(
-                                "Cloud files were restored but could not be loaded or rolled back.",
-                                applyFailure);
+                            throw new InvalidDataException(FailureText.CloudRestoreUnreadableAndKept);
                         }
                         ApplyRestoredConfigurationToMemory();
                         completed = false;
-                        throw new InvalidDataException(
-                            "Restored configuration could not be loaded; the original files were recovered.",
-                            applyFailure);
+                        throw new InvalidDataException(FailureText.CloudRestoreUnreadable);
                     }
                 }
                 if (!keepStoppedAfterSuccess || !completed)
@@ -3272,9 +3204,9 @@ public sealed class Plugin : IDalamudPlugin
                     runtimeRecoveryAttempted = true;
                     await RestoreCloudOperationRuntimeWithFreshDeadlineAsync(
                             parserWasRunning,
-                            sharedWasRunning,
-                            matchaWasRunning,
-                            genericWasRunning,
+                            hostsBefore.Shared,
+                            hostsBefore.Matcha,
+                            hostsBefore.Generic,
                             shutdownToken,
                             sessionToken)
                         .ConfigureAwait(false);
@@ -3291,9 +3223,9 @@ public sealed class Plugin : IDalamudPlugin
                     {
                         await RestoreCloudOperationRuntimeWithFreshDeadlineAsync(
                                 parserWasRunning,
-                                sharedWasRunning,
-                                matchaWasRunning,
-                                genericWasRunning,
+                                hostsBefore.Shared,
+                                hostsBefore.Matcha,
+                                hostsBefore.Generic,
                                 shutdownToken,
                                 sessionToken)
                             .ConfigureAwait(false);
@@ -3301,7 +3233,7 @@ public sealed class Plugin : IDalamudPlugin
                     catch (Exception recoveryFailure)
                     {
                         throw new AggregateException(
-                            "Cloud file operation failed and the previous runtime could not be restored.",
+                            FailureText.CloudOperationAndRecovery,
                             operationFailure,
                             recoveryFailure);
                     }
@@ -3311,10 +3243,6 @@ public sealed class Plugin : IDalamudPlugin
         }
         finally
         {
-            if (hostTopologyAcquired)
-            {
-                hostTopologyLock.Release();
-            }
             if (cactbotGateAcquired)
             {
                 cactbotFileOperationGate.Release();
@@ -3330,72 +3258,30 @@ public sealed class Plugin : IDalamudPlugin
         CancellationToken shutdownToken,
         CancellationToken sessionToken)
     {
-        var failures = new List<Exception>();
+        // File/network work owns its own deadline, and so does every component here.
+        var recovery = new RuntimeRecoverySequence(
+            IsDactAccessAllowed, TimeSpan.FromMinutes(1), sessionToken, shutdownToken);
         if (sharedWasRunning)
         {
-            await RestoreAsync(async token =>
-            {
-                await hostSupervisor.StartAsync(token).ConfigureAwait(false);
-                await hostSupervisor.WaitForPluginStartupAsync(token).ConfigureAwait(false);
-            }).ConfigureAwait(false);
+            await recovery.RestoreAsync(hostLifecycle.RestoreSharedAsync).ConfigureAwait(false);
         }
         if (parserWasRunning)
         {
-            await RestoreAsync(token => parserEngine.StartAsync(token)).ConfigureAwait(false);
+            await recovery.RestoreParserAsync(parserEngine.StartAsync).ConfigureAwait(false);
         }
-        if (matchaWasRunning && hostSupervisor.Snapshot.State == HostSupervisorState.Running)
+        if (matchaWasRunning && hostLifecycle.Running.Shared)
         {
-            await RestoreAsync(token => StartMatchaAfterSharedHostAsync(token, throwOnFailure: true))
+            await recovery.RestoreAsync(token => hostLifecycle.StartMatchaAsync(token, throwOnFailure: true))
                 .ConfigureAwait(false);
         }
         if (genericWasRunning)
         {
-            await RestoreAsync(token => StartGenericHostAsync(token)).ConfigureAwait(false);
+            await recovery.RestoreAsync(token => hostLifecycle.StartGenericAsync(token)).ConfigureAwait(false);
         }
 
-        if (failures.Count == 1)
+        if (recovery.Failures.Count > 0)
         {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
-        }
-        if (failures.Count > 1)
-        {
-            throw new AggregateException(
-                "Several runtime components could not be restored after the cloud operation.",
-                failures);
-        }
-
-        // File/network work owns its own deadline, and so does every component here: one
-        // Host failing or using its whole window must not leave the parser or another Host
-        // stopped, because nothing restarts a maintenance-stopped Host automatically.
-        async Task RestoreAsync(Func<CancellationToken, Task> restore)
-        {
-            if (!IsDactAccessAllowed() || sessionToken.IsCancellationRequested)
-            {
-                // A ban or sign-out can arrive while a cloud snapshot owns the topology lock.
-                // Its finally path must never restart components after enforcement began, and
-                // a quick re-sign-in must not inherit this old session's restart.
-                return;
-            }
-
-            using var recoveryTimeout =
-                CancellationTokenSource.CreateLinkedTokenSource(shutdownToken, sessionToken);
-            recoveryTimeout.CancelAfter(TimeSpan.FromMinutes(1));
-            try
-            {
-                await restore(recoveryTimeout.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (shutdownToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (OperationCanceledException) when (sessionToken.IsCancellationRequested)
-            {
-                // Sign-out owns the final stop; an interrupted restart is not a failure.
-            }
-            catch (Exception ex)
-            {
-                failures.Add(ex);
-            }
+            throw RuntimeRecoveryException.For(recovery.Failures);
         }
     }
 
@@ -3424,36 +3310,17 @@ public sealed class Plugin : IDalamudPlugin
             shutdownToken,
             CurrentCloudRuntimeToken());
         var fileGateAcquired = false;
-        var topologyAcquired = false;
         try
         {
             // Each lock is released only if it was acquired: a deadline that expires while
             // waiting for the topology lock must not leak the file-operation gate.
             await cactbotFileOperationGate.WaitAsync(timeout.Token).ConfigureAwait(false);
             fileGateAcquired = true;
-            await EnterHostTopologyAsync("factory reset", timeout.Token).ConfigureAwait(false);
-            topologyAcquired = true;
-            var hostWasRunning = hostSupervisor.Snapshot.State == HostSupervisorState.Running;
-            var matchaWasRunning =
-                matchaHostSupervisor.Snapshot.State == HostSupervisorState.Running;
-            var genericWasRunning =
-                genericHostSupervisor.Snapshot.State == HostSupervisorState.Running;
+            using var topology = await hostLifecycle.EnterAsync("factory reset", timeout.Token).ConfigureAwait(false);
+            var hostsBefore = hostLifecycle.Running;
             try
             {
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
-                if (matchaWasRunning)
-                {
-                    await matchaHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                }
-                if (genericWasRunning)
-                {
-                    await genericHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                }
-                if (hostWasRunning)
-                {
-                    await hostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                }
+                await hostLifecycle.StopAsync(hostsBefore, timeout.Token).ConfigureAwait(false);
 
                 return await factoryResetService
                     .ResetAsync(timeout.Token, runtimeResume.Token)
@@ -3461,58 +3328,29 @@ public sealed class Plugin : IDalamudPlugin
             }
             catch (Exception resetFailure)
             {
-                var restoreFailures = new List<Exception>();
-                using var restore = CancellationTokenSource.CreateLinkedTokenSource(
-                    timeout.Token,
-                    runtimeResume.Token);
-                if (hostWasRunning && !runtimeResume.IsCancellationRequested &&
-                    IsDactAccessAllowed())
+                // The reset may have failed by using up its own time, so every Host gets a new deadline.
+                var recovery = new RuntimeRecoverySequence(
+                    IsDactAccessAllowed, TimeSpan.FromSeconds(45), runtimeResume.Token);
+                if (hostsBefore.Shared)
                 {
-                    try
-                    {
-                        await hostSupervisor.StartAsync(restore.Token).ConfigureAwait(false);
-                        await hostSupervisor.WaitForPluginStartupAsync(restore.Token)
-                            .ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        restoreFailures.Add(ex);
-                    }
+                    await recovery.RestoreAsync(hostLifecycle.RestoreSharedAsync).ConfigureAwait(false);
                 }
-                if (matchaWasRunning &&
-                    hostSupervisor.Snapshot.State == HostSupervisorState.Running &&
-                    !runtimeResume.IsCancellationRequested &&
-                    IsDactAccessAllowed())
+                if (hostsBefore.Matcha && hostLifecycle.Running.Shared)
                 {
-                    try
-                    {
-                        await StartMatchaAfterSharedHostAsync(
-                                restore.Token,
-                                throwOnFailure: true)
-                            .ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        restoreFailures.Add(ex);
-                    }
+                    await recovery.RestoreAsync(token => hostLifecycle.StartMatchaAsync(token, throwOnFailure: true))
+                        .ConfigureAwait(false);
                 }
-                if (genericWasRunning && !runtimeResume.IsCancellationRequested)
+                if (hostsBefore.Generic)
                 {
-                    try
-                    {
-                        await StartGenericHostAsync(restore.Token).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        restoreFailures.Add(ex);
-                    }
+                    await recovery.RestoreAsync(token => hostLifecycle.StartGenericAsync(token)).ConfigureAwait(false);
                 }
 
-                if (restoreFailures.Count > 0)
+                if (recovery.Failures.Count > 0)
                 {
                     throw new AggregateException(
-                        "Factory reset failed and one or more Host processes could not be restored.",
-                        [resetFailure, .. restoreFailures]);
+                        FailureText.FactoryResetAndHosts,
+                        resetFailure,
+                        RuntimeRecoveryException.For(recovery.Failures));
                 }
 
                 throw;
@@ -3520,10 +3358,6 @@ public sealed class Plugin : IDalamudPlugin
         }
         finally
         {
-            if (topologyAcquired)
-            {
-                hostTopologyLock.Release();
-            }
             if (fileGateAcquired)
             {
                 cactbotFileOperationGate.Release();
@@ -3617,7 +3451,7 @@ public sealed class Plugin : IDalamudPlugin
             ThirdPartyPluginInstallState.Removed =>
                 text.Format($"{status.DisplayName} 已删除，原文件保存在备份目录。", $"{status.DisplayName} removed. Original files are saved in the backup directory."),
             ThirdPartyPluginInstallState.Failed =>
-                text.Format($"{status.DisplayName} 操作失败：{status.Detail}", $"{status.DisplayName} operation failed: {status.Detail}"),
+                text.Format($"{status.DisplayName} 操作失败：{text.SystemMessage(status.Detail)}", $"{status.DisplayName} operation failed: {text.SystemMessage(status.Detail)}"),
             _ => null,
         };
         if (content is null)
@@ -3735,12 +3569,11 @@ public sealed class Plugin : IDalamudPlugin
                 configuration.DisabledActPluginIds.Remove(pending.PluginId);
                 SaveConfiguration();
 
-                await EnterHostTopologyAsync("plugin approval preflight").ConfigureAwait(false);
-                try
+                using (await hostLifecycle.EnterAsync("plugin approval preflight").ConfigureAwait(false))
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-                    await StopPluginHostForPackageChangeAsync(pending.PluginId, timeout.Token).ConfigureAwait(false);
-                    await StartPluginHostAfterPackageChangeAsync(pending.PluginId, userRequested: true, timeout.Token).ConfigureAwait(false);
+                    await hostLifecycle.StopForPackageChangeAsync(GetInstalledPluginHost(pending.PluginId), timeout.Token).ConfigureAwait(false);
+                    await hostLifecycle.StartAfterPackageChangeAsync(GetInstalledPluginHost(pending.PluginId), userRequested: true, timeout.Token).ConfigureAwait(false);
                     if (!IsDactAccessAllowed())
                     {
                         return;
@@ -3762,10 +3595,6 @@ public sealed class Plugin : IDalamudPlugin
                             initStage.Detail ?? "Host 未报告插件初始化成功。");
                     }
                 }
-                finally
-                {
-                    hostTopologyLock.Release();
-                }
 
                 SetPluginInstallStatus(pending with
                 {
@@ -3780,18 +3609,13 @@ public sealed class Plugin : IDalamudPlugin
                 var cleanupDetail = string.Empty;
                 try
                 {
-                    await EnterHostTopologyAsync("plugin preflight cleanup").ConfigureAwait(false);
-                    try
+                    using (await hostLifecycle.EnterAsync("plugin preflight cleanup").ConfigureAwait(false))
                     {
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
                         // A failed InitPlugin can leave handlers behind, so only a fresh
                         // process may continue serving the other trusted generic plugins.
-                        await StopPluginHostForPackageChangeAsync(pending.PluginId, timeout.Token).ConfigureAwait(false);
-                        await StartPluginHostAfterPackageChangeAsync(pending.PluginId, userRequested: false, timeout.Token).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        hostTopologyLock.Release();
+                        await hostLifecycle.StopForPackageChangeAsync(GetInstalledPluginHost(pending.PluginId), timeout.Token).ConfigureAwait(false);
+                        await hostLifecycle.StartAfterPackageChangeAsync(GetInstalledPluginHost(pending.PluginId), userRequested: false, timeout.Token).ConfigureAwait(false);
                     }
                 }
                 catch (Exception cleanupFailure)
@@ -3837,11 +3661,10 @@ public sealed class Plugin : IDalamudPlugin
             try
             {
                 string? backupDirectory;
-                await EnterHostTopologyAsync("plugin uninstall").ConfigureAwait(false);
-                try
+                using (await hostLifecycle.EnterAsync("plugin uninstall").ConfigureAwait(false))
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                    await StopPluginHostForPackageChangeAsync(pluginId, timeout.Token).ConfigureAwait(false);
+                    await hostLifecycle.StopForPackageChangeAsync(GetInstalledPluginHost(pluginId), timeout.Token).ConfigureAwait(false);
                     try
                     {
                         backupDirectory = await packageInstaller.UninstallAsync(
@@ -3855,12 +3678,8 @@ public sealed class Plugin : IDalamudPlugin
                     }
                     finally
                     {
-                        await StartPluginHostAfterPackageChangeAsync(pluginId, userRequested: false, timeout.Token).ConfigureAwait(false);
+                        await hostLifecycle.StartAfterPackageChangeAsync(GetInstalledPluginHost(pluginId), userRequested: false, timeout.Token).ConfigureAwait(false);
                     }
-                }
-                finally
-                {
-                    hostTopologyLock.Release();
                 }
 
                 SetPluginInstallStatus(new ThirdPartyPluginInstallStatus(
@@ -3896,48 +3715,6 @@ public sealed class Plugin : IDalamudPlugin
         => pluginId.Equals("matcha", StringComparison.OrdinalIgnoreCase) ? matchaHostSupervisor
             : ActPluginPackageInstaller.IsSpecializedPluginId(pluginId) ? hostSupervisor : genericHostSupervisor;
 
-    private async Task StopPluginHostForPackageChangeAsync(string pluginId, CancellationToken cancellationToken)
-    {
-        var target = GetInstalledPluginHost(pluginId);
-        // A shared-host restart also invalidates Matcha's dependency on that host.
-        if (target == hostSupervisor || target == matchaHostSupervisor)
-        {
-            Volatile.Write(ref matchaEventsEnabled, 0);
-            actRuntime.SetNetworkSentCaptureEnabled(false);
-            if (matchaHostSupervisor.Snapshot.State != HostSupervisorState.Stopped)
-                await matchaHostSupervisor.StopAsync(cancellationToken).ConfigureAwait(false);
-        }
-        if (target.Snapshot.State != HostSupervisorState.Stopped)
-            await target.StopAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    // Only consenting to a plugin is an explicit start. Removing one, or cleaning up after a
-    // failed preflight, restores the previous topology and must keep a user's Host pause.
-    private async Task StartPluginHostAfterPackageChangeAsync(
-        string pluginId,
-        bool userRequested,
-        CancellationToken cancellationToken)
-    {
-        if (!IsDactAccessAllowed()) return;
-        var target = GetInstalledPluginHost(pluginId);
-        if (target == genericHostSupervisor)
-            await StartGenericHostAsync(cancellationToken, userRequested).ConfigureAwait(false);
-        else
-        {
-            if (target == hostSupervisor)
-            {
-                if (userRequested)
-                    await hostSupervisor.StartAsync(cancellationToken).ConfigureAwait(false);
-                else if (!await hostSupervisor.StartAutomaticallyAsync(cancellationToken).ConfigureAwait(false))
-                    return;
-                await hostSupervisor.WaitForPluginStartupAsync(cancellationToken).ConfigureAwait(false);
-            }
-            if (hostSupervisor.Snapshot.State == HostSupervisorState.Running)
-                await StartMatchaAfterSharedHostAsync(cancellationToken, throwOnFailure: true,
-                    userRequested: userRequested && target == matchaHostSupervisor).ConfigureAwait(false);
-        }
-    }
-
     private async Task<BundledPluginInstallOutcome> InstallBundledPluginsAsync(
         IReadOnlyList<BundledActPluginDescriptor> plugins)
     {
@@ -3947,29 +3724,24 @@ public sealed class Plugin : IDalamudPlugin
         // Installing completes regardless of sign-out; resuming the parser and Hosts belongs
         // to the session that paused them and ends with it.
         var sessionToken = CurrentCloudRuntimeToken();
-        await EnterHostTopologyAsync("bundled plugin install", timeout.Token).ConfigureAwait(false);
-        try
+        using (await hostLifecycle.EnterAsync("bundled plugin install", timeout.Token).ConfigureAwait(false))
         {
             using var resume = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, sessionToken);
-            var hostWasRunning = hostSupervisor.Snapshot.State == HostSupervisorState.Running;
+            var hostsBefore = hostLifecycle.Running;
             var parserWasRunning = parserEngine.Status.State == ParserState.Running;
-            var matchaWasRunning =
-                matchaHostSupervisor.Snapshot.State == HostSupervisorState.Running;
             var installCommitted = false;
             Exception? runtimeRecoveryFailure = null;
             try
             {
-                if (matchaWasRunning)
+                if (hostsBefore.Matcha)
                 {
-                    Volatile.Write(ref matchaEventsEnabled, 0);
-                    actRuntime.SetNetworkSentCaptureEnabled(false);
-                    await matchaHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
+                    await hostLifecycle.StopMatchaAsync(timeout.Token).ConfigureAwait(false);
                 }
 
                 await BundledPluginInstallCoordinator.ExecuteAsync(
-                        hostWasRunning,
+                        hostsBefore.Shared,
                         parserWasRunning,
-                        hostSupervisor.StopAsync,
+                        hostLifecycle.StopSharedAsync,
                         parserEngine.StopAsync,
                         async cancellationToken =>
                         {
@@ -3981,7 +3753,7 @@ public sealed class Plugin : IDalamudPlugin
                             // Host fault is a runtime recovery problem, not an installation rollback.
                             installCommitted = true;
                         },
-                        hostSupervisor.StartAsync,
+                        hostLifecycle.StartSharedAsync,
                         parserEngine.StartAsync,
                         () => !bundledUpdateCancellation.IsCancellationRequested &&
                               !sessionToken.IsCancellationRequested &&
@@ -3999,61 +3771,65 @@ public sealed class Plugin : IDalamudPlugin
             {
                 try
                 {
-                    if (matchaWasRunning &&
+                    if (hostsBefore.Matcha &&
                         !sessionToken.IsCancellationRequested &&
-                        hostSupervisor.Snapshot.State == HostSupervisorState.Running)
+                        hostLifecycle.Running.Shared)
                     {
-                        await hostSupervisor.WaitForPluginStartupAsync(resume.Token)
-                            .ConfigureAwait(false);
-                        await StartMatchaAfterSharedHostAsync(
-                                resume.Token,
-                                throwOnFailure: true)
-                            .ConfigureAwait(false);
+                        await hostLifecycle.ResumeMatchaAsync(resume.Token).ConfigureAwait(false);
                     }
+                }
+                catch (OperationCanceledException) when (sessionToken.IsCancellationRequested)
+                {
+                    // Sign-out owns the final stop, so only the failed installation is left to report.
                 }
                 catch (Exception restoreFailure)
                 {
                     throw new AggregateException(
-                        "Bundled plugin installation failed and the Matcha Host could not be restored.",
+                        FailureText.InstallAndMatcha,
                         installFailure,
-                        restoreFailure);
+                        RuntimeRecoveryException.For([restoreFailure]));
                 }
 
                 throw;
             }
 
-            if (runtimeRecoveryFailure is null &&
-                hostWasRunning &&
+            // Matcha depends on the shared Host only, so a parser that stayed down must not
+            // keep it stopped.
+            if (hostsBefore.Shared &&
                 !sessionToken.IsCancellationRequested &&
-                hostSupervisor.Snapshot.State == HostSupervisorState.Running)
+                hostLifecycle.Running.Shared)
             {
                 try
                 {
-                    await hostSupervisor.WaitForPluginStartupAsync(resume.Token).ConfigureAwait(false);
-                    await StartMatchaAfterSharedHostAsync(resume.Token).ConfigureAwait(false);
+                    await hostLifecycle.ResumeMatchaAsync(resume.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (sessionToken.IsCancellationRequested)
+                {
+                    // Sign-out owns the final stop; an interrupted restart is not a failure.
                 }
                 catch (Exception recoveryFailure)
                 {
-                    runtimeRecoveryFailure = recoveryFailure;
+                    runtimeRecoveryFailure = runtimeRecoveryFailure is null
+                        ? recoveryFailure
+                        : new AggregateException(runtimeRecoveryFailure, recoveryFailure);
                 }
             }
 
             if (runtimeRecoveryFailure is not null)
             {
+                var pending = BundledPluginInstallOutcome.RuntimeRecoveryPending(runtimeRecoveryFailure);
+                // In full: the base message is the player's instruction and hides the cause.
                 logger.Warning(
-                    $"Bundled ACT plugins were installed and acknowledged, but runtime recovery is pending: {runtimeRecoveryFailure.GetBaseException().Message}");
-                TryNotifyBundledPluginInstall(
-                    text.Get("第三方 DLL 和来源声明已保存；兼容 Host 未完全恢复，将由监督器继续重试。", "Third-party DLLs and source notices saved. The compatibility Host has not fully recovered; the supervisor will retry."));
-                return BundledPluginInstallOutcome.RuntimeRecoveryPending(runtimeRecoveryFailure);
+                    $"Bundled ACT plugins were installed and acknowledged, but runtime recovery is pending: {runtimeRecoveryFailure}");
+                TryNotifyBundledPluginInstall(pending.ParserNeedsRestart
+                    ? ThirdPartyPluginNoticeWindow.ParserNeedsRestartText(text, pending.HostNeedsRestart)
+                    : ThirdPartyPluginNoticeWindow.HostNeedsRestartText(text));
+                return pending;
             }
 
             TryNotifyBundledPluginInstall(
                 text.Get("第三方 DLL 已按告知版本安装/更新；作者、版本和来源告知已记录。", "Third-party DLLs installed or updated to the disclosed versions; author, version, and source notices recorded."));
             return BundledPluginInstallOutcome.Ready;
-        }
-        finally
-        {
-            hostTopologyLock.Release();
         }
     }
 
@@ -4365,218 +4141,44 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private string OpenCombatLogDirectory()
+    private CombatLogDirectory CreateCombatLogDirectory()
+        => new(
+            paths.CombatLogDirectory,
+            () => configuration.LogDirectory,
+            path => configuration.LogDirectory = path,
+            TrySaveConfiguration,
+            () => parserEngine.ActiveLogDirectory);
+
+    private CombatLogDirectoryButtons CreateCombatLogButtons()
+        => new(
+            combatLogDirectory,
+            new CombatLogDirectoryChange(
+                combatLogDirectory,
+                CombatLogPath.TryPrepare,
+                CreateActiveParserRestart("log directory change", TimeSpan.FromSeconds(20)),
+                StartBackgroundOperation,
+                CurrentCloudRuntimeToken,
+                logger),
+            (title, done) => filePicker.OpenFolder("combat-log", title, done),
+            ShowInExplorer,
+            text,
+            logger);
+
+    private ActiveParserRestart CreateActiveParserRestart(string operation, TimeSpan deadline)
+        => new(
+            parserEngine,
+            token => hostLifecycle.EnterAsync(operation, token),
+            IsDactAccessAllowed,
+            deadline);
+
+    private static void ShowInExplorer(string directory)
     {
-        var directory = ResolveActiveCombatLogDirectory();
         Directory.CreateDirectory(directory);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(directory)
         {
             UseShellExecute = true,
         });
-        logger.Information($"Opened FFLogs log directory '{directory}' (saved directory: '{ResolveCombatLogDirectory()}').");
-        return directory;
     }
-
-    private string ResolveActiveCombatLogDirectory()
-        => parserEngine.ActiveLogDirectory ?? ResolveCombatLogDirectory();
-
-    private string ResolveCombatLogDirectory()
-        => string.IsNullOrWhiteSpace(configuration.LogDirectory)
-            ? paths.CombatLogDirectory
-            : configuration.LogDirectory;
-
-    private void SelectCombatLogDirectory(Action<bool, string> reportResult)
-    {
-        filePicker.OpenFolder("combat-log",
-            text.Get("选择 FFLogs 上传日志目录", "Choose FFLogs upload log directory"),
-            (success, directory) =>
-            {
-                if (success && !string.IsNullOrWhiteSpace(directory))
-                {
-                    ApplyCombatLogDirectory(directory, reportResult);
-                }
-            });
-    }
-
-    private void ResetCombatLogDirectory(Action<bool, string> reportResult)
-        => ApplyCombatLogDirectory(paths.CombatLogDirectory, reportResult);
-
-    private void ApplyCombatLogDirectory(string requestedDirectory, Action<bool, string> reportResult)
-    {
-        // Keep ownership through restart completion so older requests cannot report over a newer selection.
-        if (Interlocked.CompareExchange(ref combatLogDirectoryChangeInProgress, 1, 0) != 0)
-        {
-            reportResult(false, text.Get("日志目录正在切换，请稍后重试。", "The log directory is changing; please try again shortly."));
-            return;
-        }
-        var handedOff = false;
-        try
-        {
-            handedOff = ApplyCombatLogDirectoryCore(requestedDirectory, reportResult);
-        }
-        finally
-        {
-            if (!handedOff) Interlocked.Exchange(ref combatLogDirectoryChangeInProgress, 0);
-        }
-    }
-
-    private bool ApplyCombatLogDirectoryCore(string requestedDirectory, Action<bool, string> reportResult)
-    {
-        if (!TryPrepareCombatLogDirectory(requestedDirectory, out var normalizedDirectory, out var error))
-        {
-            reportResult(
-                false,
-                $"{text.Get("目录不可用：", "Directory unavailable: ")}{error}");
-            return false;
-        }
-
-        var previousDirectory = ResolveCombatLogDirectory();
-        var pathChanged = !string.Equals(
-            previousDirectory,
-            normalizedDirectory,
-            StringComparison.OrdinalIgnoreCase);
-        var parserWasFaulted = parserEngine.Status.State == ParserState.Faulted;
-        var activeDirectory = parserEngine.ActiveLogDirectory;
-        var activeDirectoryDiffers = activeDirectory is not null &&
-            !string.Equals(activeDirectory, normalizedDirectory, StringComparison.OrdinalIgnoreCase);
-        if (!pathChanged && !parserWasFaulted && !activeDirectoryDiffers)
-        {
-            reportResult(true, text.Get("当前已经使用这个目录。", "This directory is already in use."));
-            return false;
-        }
-
-        if (pathChanged)
-        {
-            configuration.LogDirectory = normalizedDirectory;
-            if (!TrySaveConfiguration())
-            {
-                configuration.LogDirectory = previousDirectory;
-                reportResult(
-                    false,
-                    text.Get("保存目录失败，仍使用原目录。", "Could not save the directory; the previous directory is still in use."));
-                return false;
-            }
-
-            // Existing logs belong to the user and may still be needed for an upload, so a
-            // directory switch changes only future writes and never migrates or removes files.
-            logger.Information(
-                $"FFLogs upload log directory changed from '{previousDirectory}' to '{normalizedDirectory}'. " +
-                "Existing log files were left in place.");
-        }
-
-        var parserWasActive = parserEngine.Status.State is
-            ParserState.Running or
-            ParserState.Initializing or
-            ParserState.Faulted;
-        if (!parserWasActive)
-        {
-            reportResult(
-                true,
-                text.Get(
-                    "目录已保存，将在下次启动解析器时生效。",
-                    "Directory saved; it will take effect the next time the parser starts."));
-            return false;
-        }
-
-        reportResult(
-            true,
-            text.Get("目录已保存，正在重启解析器。", "Directory saved; restarting the parser."));
-        var restartEntered = false;
-        var operation = StartBackgroundOperation(async () =>
-        {
-            restartEntered = true;
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                if (!IsDactAccessAllowed())
-                {
-                    reportResult(false, text.Get(
-                        "目录已保存，但当前无权启动解析器；尚未切换写入目录。",
-                        "Directory saved, but parser access is unavailable; the active writer has not switched."));
-                    return;
-                }
-                await parserEngine.RestartAsync(timeout.Token).ConfigureAwait(false);
-                var status = parserEngine.Status;
-                reportResult(
-                    status.State == ParserState.Running,
-                    status.State == ParserState.Running
-                        ? text.Get("目录已更改，解析器已重启。", "Directory changed and the parser restarted.")
-                        : text.Get(
-                            "目录已保存，但解析器没有恢复；请查看上方状态。",
-                            "Directory saved, but the parser did not recover; check the status above."));
-            }
-            catch (Exception ex)
-            {
-                logger.Error(ex, "Parser restart after changing the FFLogs upload log directory failed.");
-                reportResult(
-                    false,
-                    text.Get(
-                        "目录已保存，但解析器重启失败；可重新选择同一目录重试。打开日志仍以实际写入目录为准。",
-                        "Directory saved, but restart failed; select the same directory to retry. Open logs uses the active writer directory."));
-            }
-        }, onCompleted: () =>
-        {
-            try
-            {
-                if (!restartEntered)
-                    reportResult(false, text.Get("目录已保存，但解析器重启被取消。", "Directory saved, but parser restart was cancelled."));
-            }
-            finally { Interlocked.Exchange(ref combatLogDirectoryChangeInProgress, 0); }
-        });
-        if (operation is null)
-        {
-            reportResult(false, text.Get("目录已保存，但插件正在退出，未重启解析器。", "Directory saved, but the plugin is shutting down; parser restart was not started."));
-            return false;
-        }
-        // The tracked task owns admission until success, failure, or a skipped restart.
-        return true;
-    }
-
-    private static bool TryPrepareCombatLogDirectory(
-        string directory,
-        out string normalizedDirectory,
-        out string error)
-    {
-        normalizedDirectory = string.Empty;
-        error = string.Empty;
-        try
-        {
-            normalizedDirectory = NormalizeCombatLogDirectory(directory);
-            Directory.CreateDirectory(normalizedDirectory);
-            var probePath = Path.Combine(
-                normalizedDirectory,
-                $".dact-write-probe-{Guid.NewGuid():N}.tmp");
-            // Creating a delete-on-close probe verifies the exact permission needed by ACT
-            // without risking an existing user file or leaving test data in the log folder.
-            using var probe = new FileStream(
-                probePath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 1,
-                FileOptions.DeleteOnClose);
-            probe.WriteByte(0);
-            return true;
-        }
-        catch (Exception ex) when (IsCombatLogDirectoryException(ex))
-        {
-            error = ex.Message;
-            return false;
-        }
-    }
-
-    private static string NormalizeCombatLogDirectory(string directory)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory.Trim()));
-    }
-
-    private static bool IsCombatLogDirectoryException(Exception exception)
-        => exception is ArgumentException or
-            NotSupportedException or
-            IOException or
-            UnauthorizedAccessException or
-            System.Security.SecurityException;
 
     private DiagnosticReportExport ExportDiagnosticReport()
     {
@@ -4611,7 +4213,7 @@ public sealed class Plugin : IDalamudPlugin
                 configuration.DebugMode,
                 configuration.Fflogs.Enabled,
                 configuration.Meter.SortMode,
-                configuration.Meter.CompactMode,
+                configuration.Meter.EffectiveClassicCompact,
                 installedPlugins,
                 discoveryError,
                 actRuntime.CaptureStatus,
@@ -4835,227 +4437,18 @@ public sealed class Plugin : IDalamudPlugin
             });
     }
 
-    private async Task StartIndependentHostAsync(CancellationToken cancellationToken)
-    {
-        if (configuration.SimplifiedModeEnabled || !IsDactAccessAllowed())
-        {
-            logger.Information("ACT plugin Host startup skipped because DACT is not allowed to start services.");
-            return;
-        }
+    private Task StartIndependentHostAsync(CancellationToken cancellationToken)
+        => hostLifecycle.StartAllAsync(
+            () => !configuration.SimplifiedModeEnabled && IsDactAccessAllowed(),
+            cancellationToken);
 
-        var lockAcquired = false;
-        try
-        {
-            await EnterHostTopologyAsync("Host startup", cancellationToken).ConfigureAwait(false);
-            lockAcquired = true;
-            if (configuration.SimplifiedModeEnabled || !IsDactAccessAllowed())
-            {
-                return;
-            }
-            await HostStartupSequence.StartAsync(
-                async token =>
-                {
-                    if (!await hostSupervisor.StartAutomaticallyAsync(token).ConfigureAwait(false)) return false;
-                    await hostSupervisor.WaitForPluginStartupAsync(token).ConfigureAwait(false);
-                    return true;
-                },
-                token => StartMatchaAfterSharedHostAsync(token, throwOnFailure: true),
-                token => StartGenericHostAsync(token),
-                (role, ex) => logger.Error(ex, $"ACT Host '{role}' startup failed; other independent roles may continue."),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            logger.Information("Independent ACT Host startup was cancelled by plugin shutdown or sign-out.");
-        }
-        catch (Exception ex)
-        {
-            logger.Error(
-                ex,
-                "Independent ACT Host did not start. In-process parsing and overlays remain available, " +
-                "but traditional ACT plugins stay unloaded because hard crash isolation is not active.");
-        }
-        finally
-        {
-            if (lockAcquired)
-            {
-                hostTopologyLock.Release();
-            }
-        }
-    }
+    private void RestartParserFromUi() => StartBackgroundOperation(parserRestart.RestartAsync);
 
-    private async Task StartMatchaAfterSharedHostAsync(
-        CancellationToken cancellationToken,
-        bool throwOnFailure = false,
-        bool userRequested = false)
-    {
-        if (!IsDactAccessAllowed())
-        {
-            Volatile.Write(ref matchaEventsEnabled, 0);
-            actRuntime.SetNetworkSentCaptureEnabled(false);
-            return;
-        }
-        if (!IsMatchaConfiguredToRun())
-        {
-            Volatile.Write(ref matchaEventsEnabled, 0);
-            actRuntime.SetNetworkSentCaptureEnabled(false);
-            if (matchaHostSupervisor.Snapshot.State != HostSupervisorState.Stopped)
-            {
-                await matchaHostSupervisor.StopAsync(cancellationToken).ConfigureAwait(false);
-            }
-            return;
-        }
+    private void RestartHostFromUi() => StartBackgroundOperation(hostLifecycle.RestartSharedAsync);
 
-        try
-        {
-            Volatile.Write(ref matchaEventsEnabled, 1);
-            actRuntime.SetNetworkSentCaptureEnabled(true);
-            if (!IsDactAccessAllowed())
-            {
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
-                return;
-            }
-            if (userRequested)
-                await matchaHostSupervisor.StartAsync(cancellationToken).ConfigureAwait(false);
-            else if (!await matchaHostSupervisor.StartAutomaticallyAsync(cancellationToken).ConfigureAwait(false))
-            {
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
-                return;
-            }
-            await matchaHostSupervisor.WaitForPluginStartupAsync(cancellationToken).ConfigureAwait(false);
-            logger.Information(
-                "Matcha dedicated Host started after the shared ACT Host completed plugin initialization.");
-        }
-        catch (Exception ex)
-        {
-            Volatile.Write(ref matchaEventsEnabled, 0);
-            actRuntime.SetNetworkSentCaptureEnabled(false);
-            logger.Error(
-                ex,
-                "Matcha dedicated Host did not start. The shared ACT Host and all existing extensions remain untouched.");
-            if (throwOnFailure)
-            {
-                throw;
-            }
-        }
-    }
+    private void RestartMatchaHostFromUi() => StartBackgroundOperation(hostLifecycle.RestartMatchaAsync);
 
-    private async Task StartGenericHostAsync(CancellationToken cancellationToken, bool userRequested = false)
-    {
-        if (!IsDactAccessAllowed())
-        {
-            return;
-        }
-        if (!IsGenericHostConfiguredToRun())
-        {
-            if (genericHostSupervisor.Snapshot.State != HostSupervisorState.Stopped)
-            {
-                await genericHostSupervisor.StopAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            return;
-        }
-
-        if (userRequested)
-            await genericHostSupervisor.StartAsync(cancellationToken).ConfigureAwait(false);
-        else if (!await genericHostSupervisor.StartAutomaticallyAsync(cancellationToken).ConfigureAwait(false))
-            return;
-        await genericHostSupervisor.WaitForPluginStartupAsync(cancellationToken).ConfigureAwait(false);
-        logger.Information(
-            "Generic ACT Host is running for user-installed non-specialized plugins.");
-    }
-
-    private void RestartHostFromUi()
-    {
-        StartBackgroundOperation(async () =>
-        {
-            await EnterHostTopologyAsync("shared Host UI restart").ConfigureAwait(false);
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                await hostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                if (!IsDactAccessAllowed())
-                {
-                    return;
-                }
-                await hostSupervisor.StartAsync(timeout.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                logger.Error(ex, "ACT Host UI restart failed.");
-            }
-            finally
-            {
-                hostTopologyLock.Release();
-            }
-        });
-    }
-
-    private void RestartMatchaHostFromUi()
-    {
-        StartBackgroundOperation(async () =>
-        {
-            await EnterHostTopologyAsync("Matcha Host UI restart").ConfigureAwait(false);
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
-                await matchaHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                if (!IsDactAccessAllowed())
-                {
-                    return;
-                }
-                if (hostSupervisor.Snapshot.State != HostSupervisorState.Running)
-                {
-                    logger.Warning(
-                        "Matcha Host was not restarted because the shared ACT Host is not running.");
-                    return;
-                }
-
-                await hostSupervisor.WaitForPluginStartupAsync(timeout.Token).ConfigureAwait(false);
-                await StartMatchaAfterSharedHostAsync(timeout.Token, userRequested: true).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
-                logger.Error(ex, "Matcha Host UI restart failed; the shared ACT Host was not restarted.");
-            }
-            finally
-            {
-                hostTopologyLock.Release();
-            }
-        });
-    }
-
-    private void RestartGenericHostFromUi()
-    {
-        StartBackgroundOperation(async () =>
-        {
-            await EnterHostTopologyAsync("generic Host UI restart").ConfigureAwait(false);
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                if (genericHostSupervisor.Snapshot.State != HostSupervisorState.Stopped)
-                {
-                    await genericHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                }
-
-                await StartGenericHostAsync(timeout.Token, userRequested: true).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                logger.Error(ex, "Generic ACT Host UI restart failed.");
-            }
-            finally
-            {
-                hostTopologyLock.Release();
-            }
-        });
-    }
+    private void RestartGenericHostFromUi() => StartBackgroundOperation(hostLifecycle.RestartGenericAsync);
 
     private void ApplyActPermissionChanges(bool switchFoxTtsToPro = false)
     {
@@ -5065,37 +4458,18 @@ public sealed class Plugin : IDalamudPlugin
             // Bind it to the sign-in session that requested it, so sign-out ends it at once
             // instead of making the sign-out stop wait behind several deadlines.
             var sessionToken = CurrentCloudRuntimeToken();
-            await EnterHostTopologyAsync("permission refresh").ConfigureAwait(false);
+            using var topology = await hostLifecycle.EnterAsync("permission refresh").ConfigureAwait(false);
             try
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(20));
                 if (switchFoxTtsToPro)
                 {
-                    await hostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                    try
-                    {
-                        FoxTtsConfigurationDefaults.SetPro(paths.ConfigDirectory);
-                    }
-                    finally
-                    {
-                        if (IsDactAccessAllowed())
-                        {
-                            await hostSupervisor.StartAsync(timeout.Token).ConfigureAwait(false);
-                        }
-                    }
-
-                    logger.Information(
-                        "ACT Host stopped before FoxTTS was switched to Cafe TTS Pro, then started again.");
-                    await services.Framework.RunOnFrameworkThread(() =>
-                        services.NotificationManager.AddNotification(new()
-                        {
-                            Title = text.Get("ACT 兼容", "ACT Compat"),
-                            Content = text.Get("FoxTTS 已切换为 Cafe TTS Pro，兼容 Host 已重新启动。", "FoxTTS switched to Cafe TTS Pro and the compatibility Host restarted."),
-                        })).ConfigureAwait(false);
-                    return;
+                    // Permissions given in the same step still have to reach the other Hosts,
+                    // whether or not the switch works.
+                    await SwitchFoxTtsToProAsync(sessionToken).ConfigureAwait(false);
                 }
 
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
                 var desiredHost = CreateHostPermissionSnapshot();
                 var desiredMatcha = CreateMatchaHostPermissionSnapshot();
                 var desiredGeneric = CreateGenericHostPermissionSnapshot();
@@ -5109,106 +4483,13 @@ public sealed class Plugin : IDalamudPlugin
                     activeGeneric = activeGenericPermissionFingerprint;
                 }
 
-                var genericChanged = !string.Equals(
-                    activeGeneric,
-                    BuildPermissionFingerprint(desiredGeneric),
-                    StringComparison.Ordinal);
-                var matchaChanged = !string.Equals(
-                    activeMatcha,
-                    BuildPermissionFingerprint(desiredMatcha),
-                    StringComparison.Ordinal);
-                var matchaConfigured = IsMatchaConfiguredToRun();
-                // A running Host keeps the capability snapshot it started with. Stop Matcha
-                // before any shared-Host dependency check, so a revocation always takes effect.
-                if (!matchaConfigured ||
-                    (matchaChanged && matchaHostSupervisor.Snapshot.State == HostSupervisorState.Running))
-                {
-                    Volatile.Write(ref matchaEventsEnabled, 0);
-                    actRuntime.SetNetworkSentCaptureEnabled(false);
-                    try
-                    {
-                        if (matchaHostSupervisor.Snapshot.State != HostSupervisorState.Stopped)
-                        {
-                            await matchaHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                        }
-                        if (!matchaConfigured)
-                        {
-                            logger.Information(
-                                "Matcha was disabled without restarting the shared ACT Host.");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.Error(ex, "Matcha Host could not be stopped for its permission refresh.");
-                    }
-                }
-
-                // Each role gets its own deadline and error boundary, as at startup: a failed
-                // or slow shared restart must not leave generic grants unapplied.
-                await HostStartupSequence.StartAsync(
-                        async token =>
-                        {
-                            if (IsDactAccessAllowed() &&
-                                !string.Equals(
-                                    activeHost,
-                                    BuildPermissionFingerprint(desiredHost),
-                                    StringComparison.Ordinal) &&
-                                await hostSupervisor.RestartAsync(token).ConfigureAwait(false))
-                            {
-                                logger.Information("Shared ACT Host restarted after its configuration changed.");
-                            }
-
-                            if (hostSupervisor.Snapshot.State == HostSupervisorState.Running)
-                            {
-                                return true;
-                            }
-
-                            if (matchaConfigured &&
-                                matchaHostSupervisor.Snapshot.State != HostSupervisorState.Running)
-                            {
-                                logger.Warning(
-                                    "Matcha configuration was saved, but its Host remains stopped because the shared ACT Host is not running.");
-                            }
-                            return false;
-                        },
-                        async token =>
-                        {
-                            if (!matchaConfigured)
-                            {
-                                return;
-                            }
-
-                            await hostSupervisor.WaitForPluginStartupAsync(token).ConfigureAwait(false);
-                            if (matchaHostSupervisor.Snapshot.State != HostSupervisorState.Running)
-                            {
-                                await StartMatchaAfterSharedHostAsync(token).ConfigureAwait(false);
-                            }
-                        },
-                        async token =>
-                        {
-                            if (!IsGenericHostConfiguredToRun())
-                            {
-                                if (genericHostSupervisor.Snapshot.State != HostSupervisorState.Stopped)
-                                {
-                                    await genericHostSupervisor.StopAsync(token).ConfigureAwait(false);
-                                }
-                            }
-                            else if (genericHostSupervisor.Snapshot.State == HostSupervisorState.Running &&
-                                     genericChanged)
-                            {
-                                await genericHostSupervisor.StopAsync(token).ConfigureAwait(false);
-                                await StartGenericHostAsync(token).ConfigureAwait(false);
-                            }
-                            else if (genericHostSupervisor.Snapshot.State != HostSupervisorState.Running)
-                            {
-                                await StartGenericHostAsync(token).ConfigureAwait(false);
-                            }
-                        },
-                        (role, ex) => logger.Error(
-                            ex,
-                            $"ACT Host '{role}' permission refresh failed; the other Hosts were refreshed independently."),
-                        sessionToken,
-                        TimeSpan.FromSeconds(20))
+                await hostLifecycle.RefreshPermissionsAsync(
+                        new HostSelection(
+                            Shared: activeHost != BuildPermissionFingerprint(desiredHost),
+                            Matcha: activeMatcha != BuildPermissionFingerprint(desiredMatcha),
+                            Generic: activeGeneric != BuildPermissionFingerprint(desiredGeneric)),
+                        timeout.Token,
+                        sessionToken)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (sessionToken.IsCancellationRequested)
@@ -5218,92 +4499,45 @@ public sealed class Plugin : IDalamudPlugin
             }
             catch (Exception ex)
             {
-                logger.Error(
-                    ex,
-                    switchFoxTtsToPro
-                        ? "Failed to switch FoxTTS to Cafe TTS Pro and restart the ACT Host."
-                        : "ACT Host permission refresh failed.");
-                if (switchFoxTtsToPro)
-                {
-                    await services.Framework.RunOnFrameworkThread(() =>
-                        services.NotificationManager.AddNotification(new()
-                        {
-                            Title = text.Get("ACT 兼容", "ACT Compat"),
-                            Content = text.Format($"FoxTTS 切换 Cafe TTS Pro 失败：{ex.GetBaseException().Message}", $"FoxTTS could not switch to Cafe TTS Pro: {ex.GetBaseException().Message}"),
-                        })).ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                hostTopologyLock.Release();
+                logger.Error(ex, "ACT Host permission refresh failed.");
             }
         });
     }
 
-    private void StopHostFromUi()
+    private async Task SwitchFoxTtsToProAsync(CancellationToken sessionToken)
     {
-        StartBackgroundOperation(async () =>
+        string notice;
+        try
         {
-            await EnterHostTopologyAsync("shared Host UI stop").ConfigureAwait(false);
-            try
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            await hostLifecycle.RestartSharedAroundAsync(
+                    () => FoxTtsConfigurationDefaults.SetPro(paths.ConfigDirectory),
+                    timeout.Token)
+                .ConfigureAwait(false);
+            logger.Information(
+                "ACT Host stopped before FoxTTS was switched to Cafe TTS Pro, then started again.");
+            notice = text.Get("FoxTTS 已切换为 Cafe TTS Pro，兼容 Host 已重新启动。", "FoxTTS switched to Cafe TTS Pro and the compatibility Host restarted.");
+        }
+        catch (Exception ex) when (!sessionToken.IsCancellationRequested)
+        {
+            logger.Error(ex, "Failed to switch FoxTTS to Cafe TTS Pro and restart the ACT Host.");
+            notice = text.Format($"FoxTTS 切换 Cafe TTS Pro 失败：{ex.GetBaseException().Message}", $"FoxTTS could not switch to Cafe TTS Pro: {ex.GetBaseException().Message}");
+        }
+
+        await services.Framework.RunOnFrameworkThread(() =>
+            services.NotificationManager.AddNotification(new()
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                await hostSupervisor.StopAsync(timeout.Token, userRequested: true).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                logger.Error(ex, "ACT Host UI stop failed.");
-            }
-            finally
-            {
-                hostTopologyLock.Release();
-            }
-        });
+                Title = text.Get("ACT 兼容", "ACT Compat"),
+                Content = notice,
+            })).ConfigureAwait(false);
     }
 
-    private void StopMatchaHostFromUi()
-    {
-        StartBackgroundOperation(async () =>
-        {
-            await EnterHostTopologyAsync("Matcha Host UI stop").ConfigureAwait(false);
-            try
-            {
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                await matchaHostSupervisor.StopAsync(timeout.Token, userRequested: true).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                logger.Error(ex, "Matcha Host UI stop failed.");
-            }
-            finally
-            {
-                hostTopologyLock.Release();
-            }
-        });
-    }
+    private void StopHostFromUi() => StartBackgroundOperation(hostLifecycle.PauseSharedAsync);
 
-    private void StopGenericHostFromUi()
-    {
-        StartBackgroundOperation(async () =>
-        {
-            await EnterHostTopologyAsync("generic Host UI stop").ConfigureAwait(false);
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                await genericHostSupervisor.StopAsync(timeout.Token, userRequested: true).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                logger.Error(ex, "Generic ACT Host UI stop failed.");
-            }
-            finally
-            {
-                hostTopologyLock.Release();
-            }
-        });
-    }
+    private void StopMatchaHostFromUi() => StartBackgroundOperation(hostLifecycle.PauseMatchaAsync);
+
+    private void StopGenericHostFromUi() => StartBackgroundOperation(hostLifecycle.PauseGenericAsync);
 
     private HostPermissionSnapshot BuildHostPermissionSnapshot()
     {
@@ -5447,41 +4681,35 @@ public sealed class Plugin : IDalamudPlugin
 
     private async Task DisposeComponentsAsync()
     {
-        hostCommandQueue.Writer.TryComplete();
-        await hostCommandCancellation.CancelAsync().ConfigureAwait(false);
-        try
-        {
-            await hostCommandWorker.ConfigureAwait(false);
-            hostCommandCancellation.Dispose();
-        }
-        catch (Exception ex)
-        {
-            hostCommandCancellation.Dispose();
-            logger.Error(ex, "ACT Host command broker failed during shutdown.");
-        }
+        var steps = new ShutdownSteps(logger);
+        steps.Run("ACT Host command queue", () => hostCommandQueue.Writer.TryComplete());
+        await steps.RunAsync("ACT Host command cancellation", () => hostCommandCancellation.CancelAsync()).ConfigureAwait(false);
+        await steps.RunAsync("ACT Host command broker", () => hostCommandWorker).ConfigureAwait(false);
+        steps.Run("ACT Host command cancellation", () => hostCommandCancellation.Dispose());
 
         Task banTask;
         lock (cloudBanLock)
         {
             banTask = cloudBanEnforcementTask;
         }
-        await banTask.ConfigureAwait(false);
+        await steps.RunAsync("Cloud ban", () => banTask).ConfigureAwait(false);
         await ShutdownBackgroundOperationsAsync().ConfigureAwait(false);
-        friendsUi.Dispose();
-        huntMessages.Dispose();
-        huntIntel.Dispose();
-        friendsNotificationSound.Dispose();
-        await accountClient.StopAsync().ConfigureAwait(false);
+        steps.Run("Friends window", () => friendsUi.Dispose());
+        steps.Run("Hunt messages", () => huntMessages.Dispose());
+        steps.Run("Hunt chat links", () => huntChatLinks.Dispose());
+        steps.Run("Hunt intel", () => huntIntel.Dispose());
+        steps.Run("Friends sound", () => friendsNotificationSound.Dispose());
+        await steps.RunAsync("Account program", () => accountClient.StopAsync()).ConfigureAwait(false);
         // The provider captures this plugin instance; drop it so an unloaded plugin is not
         // kept alive, and a reload starts from "region unknown" again.
         CloudBackupRegions.Provider = null;
-        cloudOperationCancellation.Dispose();
+        steps.Run("Cloud operation cancellation", () => cloudOperationCancellation.Dispose());
 
         // A reset owns configuration files until its rollback/commit finishes. Waiting here
         // keeps those operations inside the plugin lifetime instead of abandoning them.
-        await factoryResetOperations.WaitForCompletionAsync().ConfigureAwait(false);
+        await steps.RunAsync("Factory reset", () => factoryResetOperations.WaitForCompletionAsync()).ConfigureAwait(false);
         SaveConfiguration();
-        await DisposeRemainingComponentsAsync().ConfigureAwait(false);
+        await DisposeRemainingComponentsAsync(steps).ConfigureAwait(false);
     }
 
     // The one automatic FFLogs sign-in after load, for players who turned it on.
@@ -5531,7 +4759,7 @@ public sealed class Plugin : IDalamudPlugin
                 }
 
                 await fflogsUploadService.StartLiveAsync(
-                        ResolveActiveCombatLogDirectory(),
+                        combatLogDirectory.Active,
                         settings.CreateUploadOptions(chinese),
                         cancellationToken)
                     .ConfigureAwait(false);
@@ -5634,37 +4862,35 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private async Task DisposeRemainingComponentsAsync()
+    private async Task DisposeRemainingComponentsAsync(ShutdownSteps steps)
     {
-        await ShutdownCactbotOperationsAsync().ConfigureAwait(false);
-        await bundledActPluginInitializationTask.ConfigureAwait(false);
-        await independentHostStartupTask.ConfigureAwait(false);
-        independentHostStartupCancellation.Dispose();
-        await EnterHostTopologyAsync("plugin unload").ConfigureAwait(false);
-        try
+        await steps.RunAsync("Cactbot", ShutdownCactbotOperationsAsync).ConfigureAwait(false);
+        await steps.RunAsync("Bundled plugin startup", async () =>
         {
-            await lifecycle.DisposeAsync().ConfigureAwait(false);
-            await parserEngine.DisposeAsync().ConfigureAwait(false);
-            await encounterService.DisposeAsync().ConfigureAwait(false);
-            await fflogsEstimateService.DisposeAsync().ConfigureAwait(false);
-            fflogsUploadService.Dispose();
-            Volatile.Write(ref matchaEventsEnabled, 0);
-            actRuntime.SetNetworkSentCaptureEnabled(false);
-            await matchaHostSupervisor.DisposeAsync().ConfigureAwait(false);
-            await genericHostSupervisor.DisposeAsync().ConfigureAwait(false);
-            await hostSupervisor.DisposeAsync().ConfigureAwait(false);
-        }
-        finally
+            await bundledActPluginInitializationTask.ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        await steps.RunAsync("ACT Host startup", async () =>
         {
-            resourcePackManager.Dispose();
-            hostTopologyLock.Release();
-            lock (cloudRuntimeCancellationLock)
-            {
-                cloudRuntimeCancellation?.Dispose();
-                cloudRuntimeCancellation = null;
-            }
-            cloudRuntimeTransitionGate.Dispose();
+            await independentHostStartupTask.ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        steps.Run("ACT Host startup cancellation", () => independentHostStartupCancellation.Dispose());
+        using (await hostLifecycle.EnterAsync("plugin unload").ConfigureAwait(false))
+        {
+            await steps.RunAsync("Plugin startup and parser stop", () => lifecycle.DisposeAsync().AsTask()).ConfigureAwait(false);
+            await steps.RunAsync("Parser", () => parserEngine.DisposeAsync().AsTask()).ConfigureAwait(false);
+            await steps.RunAsync("Encounters", () => encounterService.DisposeAsync().AsTask()).ConfigureAwait(false);
+            await steps.RunAsync("FFLogs estimates", () => fflogsEstimateService.DisposeAsync().AsTask()).ConfigureAwait(false);
+            steps.Run("FFLogs upload", () => fflogsUploadService.Dispose());
+            await hostLifecycle.DisposeHostsAsync().ConfigureAwait(false);
+            steps.Run("Resource packs", () => resourcePackManager.Dispose());
         }
+
+        lock (cloudRuntimeCancellationLock)
+        {
+            cloudRuntimeCancellation?.Dispose();
+            cloudRuntimeCancellation = null;
+        }
+        steps.Run("Account session gate", () => cloudRuntimeTransitionGate.Dispose());
     }
 
     private void OnReplayLogLineForHost(
@@ -6757,22 +5983,35 @@ public sealed class Plugin : IDalamudPlugin
     private HostGameContext GetHostGameContext()
         => ResolveGameRegionSelection().ToHostContext();
 
-    private void SetGameRegionMode(GameRegionMode mode)
-    {
-        if (configuration.GameRegionMode == mode)
-        {
-            return;
-        }
+    private GameRegionSwitch CreateGameRegionSwitch()
+        => new(
+            ResolveGameRegionSelection,
+            mode =>
+            {
+                configuration.GameRegionMode = mode;
+                SaveConfiguration();
+            },
+            CreateGameRegionRefresh().RunAsync,
+            StartBackgroundOperation,
+            logger);
 
-        configuration.GameRegionMode = mode;
-        SaveConfiguration();
-        var selection = ResolveGameRegionSelection();
-        logger.Information(
-            $"Game region mode changed: mode={selection.Mode}, detected={selection.DetectedRegion}, " +
-            $"effective={selection.EffectiveRegion}, nativeLanguageCode={selection.NativeClientLanguageCode?.ToString() ?? "unknown"}, " +
-            $"language={selection.ClientLanguage}.");
-        StartBackgroundOperation(() => ApplyGameRegionChangeAsync(selection));
-    }
+    private GameRegionRefresh CreateGameRegionRefresh()
+        => new(
+            ResolveGameRegionSelection,
+            CreateActiveParserRestart("game region parser restart", TimeSpan.FromSeconds(45)),
+            hostLifecycle.ReconnectRunningAsync,
+            IsDactAccessAllowed,
+            CurrentCloudRuntimeToken,
+            result => NotifyFromBackgroundAsync(GameRegionSwitchNotice.Title(text), GameRegionSwitchNotice.Text(text, result)),
+            logger);
+
+    private Task NotifyFromBackgroundAsync(string title, string content)
+        => services.Framework.RunOnFrameworkThread(() =>
+            services.NotificationManager.AddNotification(new()
+            {
+                Title = title,
+                Content = content,
+            }));
 
     private void SetParserCaptureMode(ParserCaptureMode mode)
     {
@@ -6785,13 +6024,36 @@ public sealed class Plugin : IDalamudPlugin
         configuration.ParserCaptureMode = normalized;
         SaveConfiguration();
         logger.Information($"Parser capture mode changed to {normalized}; restarting parser if running.");
-        StartBackgroundOperation(async () =>
+        StartBackgroundOperation(parserRestart.RestartForSettingAsync);
+    }
+
+    // Reports null when the change did not finish.
+    private void ApplyOverlayWebSocket(string address, int port, Action<OverlayWebSocketChange?> report)
+    {
+        OverlayWebSocketChange? change = null;
+        // Rebinding the socket and restarting the parser must not stall the game's draw thread.
+        var operation = StartBackgroundOperation(async () =>
         {
-            if (parserEngine.Status.State == ParserState.Running)
+            try
             {
-                await parserEngine.RestartAsync(CancellationToken.None).ConfigureAwait(false);
+                // Bound to the session, so the restart cannot bring the parser back after a sign-out.
+                var session = CurrentCloudRuntimeToken();
+                // Another operation may keep the parser down while it changes its files.
+                using var topology = await hostLifecycle.EnterAsync("overlay address change", session).ConfigureAwait(false);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(session);
+                // Covers the socket switch plus the parser restart that follows it.
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                change = await parserAdapter.SetOverlayWebSocketEndpointAsync(address, port, timeout.Token).ConfigureAwait(false);
             }
-        });
+            catch (Exception ex)
+            {
+                logger.Error(ex, "Changing the overlay WebSocket endpoint failed.");
+            }
+        }, onCompleted: () => report(change));
+        if (operation is null)
+        {
+            report(null);
+        }
     }
 
     private string FormatOverlayFusionStatus()
@@ -6845,115 +6107,22 @@ public sealed class Plugin : IDalamudPlugin
             .ToArray();
         StartBackgroundOperation(async () =>
         {
-            if (parserEngine.Status.State == ParserState.Running)
+            if (await parserRestart.RestartForSettingAsync().ConfigureAwait(false) &&
+                previouslyVisibleOverlays.Length > 0 && Volatile.Read(ref pluginDisposing) == 0)
             {
-                await parserEngine.RestartAsync(CancellationToken.None).ConfigureAwait(false);
-                if (previouslyVisibleOverlays.Length > 0 && Volatile.Read(ref pluginDisposing) == 0)
+                await services.Framework.RunOnFrameworkThread(() =>
                 {
-                    await services.Framework.RunOnFrameworkThread(() =>
+                    foreach (var overlayName in previouslyVisibleOverlays)
                     {
-                        foreach (var overlayName in previouslyVisibleOverlays)
+                        if (!configuration.GetOverlayWindowSettings(overlayName).IsVisible)
                         {
-                            if (!configuration.GetOverlayWindowSettings(overlayName).IsVisible)
-                            {
-                                actRuntime.ShowHtmlOverlay(overlayName);
-                            }
+                            actRuntime.ShowHtmlOverlay(overlayName);
                         }
-                    }).ConfigureAwait(false);
-                }
+                    }
+                }).ConfigureAwait(false);
             }
         });
     }
-
-    private async Task ApplyGameRegionChangeAsync(GameRegionSelection requestedSelection)
-    {
-        if (!IsDactAccessAllowed())
-        {
-            return;
-        }
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        var parserWasActive = parserEngine.Status.State is
-            ParserState.Running or
-            ParserState.Initializing or
-            ParserState.Faulted;
-        if (parserWasActive)
-        {
-            if (!IsDactAccessAllowed())
-            {
-                return;
-            }
-            await parserEngine.RestartAsync(timeout.Token).ConfigureAwait(false);
-        }
-
-        await EnterHostTopologyAsync("game region switch", timeout.Token).ConfigureAwait(false);
-        try
-        {
-            if (!IsDactAccessAllowed())
-            {
-                return;
-            }
-            var sharedWasRunning = hostSupervisor.Snapshot.State == HostSupervisorState.Running;
-            var matchaWasRunning = matchaHostSupervisor.Snapshot.State == HostSupervisorState.Running;
-            var genericWasRunning = genericHostSupervisor.Snapshot.State == HostSupervisorState.Running;
-
-            // Host startup consumes region context during its handshake, so each active process
-            // must reconnect; changing the in-memory repository under loaded ACT plugins is unsafe.
-            if (genericWasRunning)
-            {
-                await genericHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-            }
-            if (matchaWasRunning)
-            {
-                Volatile.Write(ref matchaEventsEnabled, 0);
-                actRuntime.SetNetworkSentCaptureEnabled(false);
-                await matchaHostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-            }
-            if (sharedWasRunning)
-            {
-                await hostSupervisor.StopAsync(timeout.Token).ConfigureAwait(false);
-                if (!IsDactAccessAllowed())
-                {
-                    return;
-                }
-                await hostSupervisor.StartAsync(timeout.Token).ConfigureAwait(false);
-                await hostSupervisor.WaitForPluginStartupAsync(timeout.Token).ConfigureAwait(false);
-            }
-            if (matchaWasRunning && sharedWasRunning)
-            {
-                await StartMatchaAfterSharedHostAsync(timeout.Token, throwOnFailure: true)
-                    .ConfigureAwait(false);
-            }
-            if (genericWasRunning)
-            {
-                await StartGenericHostAsync(timeout.Token).ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            hostTopologyLock.Release();
-        }
-
-        var appliedSelection = ResolveGameRegionSelection();
-        await services.Framework.RunOnFrameworkThread(() =>
-            services.NotificationManager.AddNotification(new()
-            {
-                Title = text.Get("游戏区域已切换", "Game region changed"),
-                Content = text.Format(
-                    $"已切换为 {FormatGameRegion(appliedSelection.EffectiveRegion)}；解析器和正在运行的扩展 Host 已刷新。",
-                    $"Switched to {FormatGameRegion(appliedSelection.EffectiveRegion)}; the parser and active extension Hosts were refreshed."),
-            })).ConfigureAwait(false);
-
-        if (requestedSelection.Mode != configuration.GameRegionMode)
-        {
-            logger.Information(
-                "A newer game-region selection superseded this refresh; the latest selection will own the final restart.");
-        }
-    }
-
-    private string FormatGameRegion(HostGameRegion region)
-        => region == HostGameRegion.Chinese
-            ? text.Get("国服", "China")
-            : text.Get("国际服", "Global");
 
     private static unsafe byte? ReadNativeClientLanguageCode(IPluginLog log)
     {

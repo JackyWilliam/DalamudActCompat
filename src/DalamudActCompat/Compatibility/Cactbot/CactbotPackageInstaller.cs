@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using DalamudActCompat.Infrastructure.Diagnostics;
 using DalamudActCompat.Infrastructure.Logging;
 using DalamudActCompat.Infrastructure.Storage;
 
@@ -174,7 +175,7 @@ public sealed class CactbotPackageInstaller(
             if (recoveryFailures.Count > 0)
             {
                 throw new AggregateException(
-                    "Cactbot installation failed and the previous installation could not be fully restored.",
+                    FailureText.CactbotAndRollback,
                     [failure, .. recoveryFailures]);
             }
 

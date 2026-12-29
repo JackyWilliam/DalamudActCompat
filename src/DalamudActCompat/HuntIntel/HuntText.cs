@@ -20,6 +20,37 @@ internal sealed class HuntText(UiText text, IHuntNames names)
         _ => item.Special ? text.Get("特殊 FATE", "Special FATE") : "FATE",
     };
 
+    // 按玩家现在去得多的先后排。
+    public static readonly string[] Islands = [HuntIsland.OccultCrescent, HuntIsland.Bozja, HuntIsland.Eureka];
+
+    public string Island(string island) => island switch
+    {
+        HuntIsland.OccultCrescent => text.Get("新月岛", "Occult Crescent"),
+        HuntIsland.Bozja => text.Get("博兹雅", "Bozja"),
+        _ => text.Get("优雷卡", "Eureka"),
+    };
+
+    // 在看哪些，一个都没选时是空的。
+    public string Watching(HuntIntelSettings settings)
+    {
+        List<string> chosen = [];
+        if (settings.RankS) chosen.Add(text.Get("S 级", "Rank S"));
+        if (settings.RankSs) chosen.Add(text.Get("SS 级", "Rank SS"));
+        if (settings.RankA) chosen.Add(text.Get("A 级", "Rank A"));
+        if (settings.RankB) chosen.Add(text.Get("B 级", "Rank B"));
+        if (settings.AllFates) chosen.Add(text.Get("全部 FATE", "All FATEs"));
+        else
+        {
+            if (settings.SpecialFates) chosen.Add(text.Get("特殊 FATE", "Special FATEs"));
+            if (settings.BonusFates) chosen.Add(text.Get("有额外奖励的普通 FATE", "Other FATEs with a bonus"));
+            if (settings.FavouriteFates.Count > 0) chosen.Add(text.Get("收藏的 FATE", "Favourite FATEs"));
+        }
+        // 不写上“在里面时”，人在外面的玩家会以为坏了。
+        var islands = string.Join(text.Get("、", ", "), Islands.Where(island => settings.IslandFates.Contains(island) || settings.IslandEngagements.Contains(island)).Select(Island));
+        if (islands.Length > 0) chosen.Add(text.Format($"{islands}（在里面时）", $"{islands} (while inside)"));
+        return string.Join(" / ", chosen);
+    }
+
     public string State(HuntItem item) => item.State switch
     {
         HuntState.Ended => text.Get("已结束", "Over"),

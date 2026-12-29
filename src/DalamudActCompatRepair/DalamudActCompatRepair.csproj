@@ -5,7 +5,7 @@
     <Version>0.1.0.0</Version>
     <AssemblyVersion>0.1.0.0</AssemblyVersion>
     <Name>DACT 修复工具</Name>
-    <Author>raynording</Author>
+    <Author>肥肥皇帝</Author>
     <Punchline>将错误编号 4.4.0.0 修复为 0.4.4.0，保留配置。</Punchline>
     <Description>独立卫月修复插件。先停用 DACT，再在此插件点击修复；自动备份旧安装并安装内置的正式版，完成后重启一次游戏。</Description>
     <RepoUrl>https://github.com/JackyWilliam/DalamudActCompat</RepoUrl>

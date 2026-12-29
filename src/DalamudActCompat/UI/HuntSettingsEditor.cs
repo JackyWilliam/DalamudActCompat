@@ -19,7 +19,8 @@ internal enum HuntSettingsGroup
 // offer the same ones, worded alike. Every group is a short form: the name of a choice on the left,
 // the choice itself on the right. Only what few players need is folded away.
 // Every method that draws returns whether something was changed.
-internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
+// In the guide the trees start folded, so that its first step stays as short as the others.
+internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text, bool treesOpen = true)
 {
     private const int FateResults = 12;
     // The heights of the kit's checkboxes and segments, so that the name beside them lines up.
@@ -27,6 +28,7 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
     private const float SegmentHeight = 32;
     private const float ButtonHeight = 30;
     private const float PillHeight = 22;
+    private readonly HuntTargetTrees trees = new(hunts, text, treesOpen);
     private IReadOnlyList<(string DataCenter, IReadOnlyList<int> Worlds)> worlds = [];
     private bool eachMapOpen;
     private bool eachWorldOpen;
@@ -63,19 +65,17 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
     {
         var settings = Settings;
         var column = Column();
-        var changed = Row(Marks, column, CheckHeight, () =>
-            Check(text.Get("S 级", "Rank S"), settings.RankS, value => settings.RankS = value, first: true)
-            | Check(text.Get("SS 级", "Rank SS"), settings.RankSs, value => settings.RankSs = value)
-            | Check(text.Get("A 级", "Rank A"), settings.RankA, value => settings.RankA = value)
-            | Check(text.Get("B 级", "Rank B"), settings.RankB, value => settings.RankB = value));
-        changed |= Row(ReadyMarks, column, CheckHeight, Ready);
-        changed |= Row("FATE", column, SegmentHeight, Fates);
-        changed |= Row(Engagements, column, CheckHeight, () => Check(
-            text.Get("博兹雅和新月岛里要报名的战斗", "The battles you register for in Bozja and the Occult Crescent"), settings.Engagements,
-            value => settings.Engagements = value, first: true));
-        changed |= Row(WorldsName, column, SegmentHeight, Places);
-        // Which maps there are arrives with the list, so ask for it as if it were open.
+        // What there is to tick, and which maps there are, arrives with the list, so ask for it as if it were open.
         hunts.KeepListOpen();
+        var changed = trees.Draw();
+        DactUi.Divider();
+        using (DactUi.Gap(4))
+        {
+            foreach (var island in HuntText.Islands) changed |= Island(island, column);
+        }
+        DactUi.Divider();
+        changed |= Row(ReadyMarks, column, CheckHeight, Ready);
+        changed |= Row(WorldsName, column, SegmentHeight, Places);
         DactUi.Disclosure(text.Get("更多筛选", "More filters") + MoreSummary(), ref MoreOpen);
         return MoreOpen ? changed | More() : changed;
     }
@@ -91,14 +91,17 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
         return changed;
     }
 
-    // Two settings, but only three combinations mean something different.
-    private bool Fates()
+    private bool Island(string island, float column) => Row(hunts.Text.Island(island), column, CheckHeight, () =>
     {
-        var shown = Settings.AllFates ? 2 : Settings.SpecialFates ? 1 : 0;
-        if (!DactUi.Segmented("##hunts-fates", [text.Get("不看", "None"), text.Get("有特殊奖励的", "With special rewards"), text.Get("全部", "All")], ref shown)) return false;
-        (Settings.SpecialFates, Settings.AllFates) = (shown > 0, shown == 2);
-        return true;
-    }
+        var changed = Check("FATE##hunts-fates-" + island, Settings.IslandFates.Contains(island), on => Settings.ShowFates(island, on), first: true);
+        // Eureka has none.
+        if (island != HuntIsland.Eureka)
+            changed |= Check(text.Get("紧急遭遇战", "Critical engagements") + "##hunts-engagements-" + island, Settings.IslandEngagements.Contains(island), on => Settings.ShowEngagements(island, on));
+        // Said once, below the last of the three.
+        else
+            DactUi.Hint(text.Get("这三个地方，你人在里面时才显示和提醒，在外面都不显示。", "These three only show and alert while you are inside them, never while you are elsewhere."));
+        return changed;
+    });
 
     private bool Places()
     {
@@ -167,7 +170,7 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
         var territories = hunts.View?.Territories ?? [];
         var shown = territories.Count(id => !Settings.HiddenTerritories.Contains(id) && !Settings.HiddenExpansions.Contains(hunts.Names.TerritoryExpansion(id)));
         if (shown < territories.Count) parts.Add(text.Format($"{shown} / {territories.Count} 张地图", $"{shown} of {territories.Count} maps"));
-        if (Settings.HiddenFates.Count > 0) parts.Add(text.Format($"不看 {NamedFates(Settings.HiddenFates).Length} 种 FATE", $"{NamedFates(Settings.HiddenFates).Length} FATEs hidden"));
+        if (ShowsFates && NamedFates(HiddenElsewhere()) is { Length: > 0 } hidden) parts.Add(text.Format($"不看 {hidden.Length} 种其他 FATE", $"{hidden.Length} other FATEs hidden"));
         if (Settings.FavouriteFates.Count > 0) parts.Add(text.Format($"收藏 {NamedFates(Settings.FavouriteFates).Length} 种 FATE", $"{NamedFates(Settings.FavouriteFates).Length} favourite FATEs"));
         return parts.Count == 0 ? string.Empty : " · " + string.Join("、", parts);
     }
@@ -177,13 +180,19 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
         var settings = Settings;
         var column = Column();
         var changed = Row(MapsName, column, CheckHeight, Maps);
-        // Nothing can be hidden from what is not shown.
-        if (settings.AllFates || settings.SpecialFates)
-            changed |= Row(HiddenFates, column, SegmentHeight, () => PickFates("hunts-hidden", hiddenSearch, settings.HiddenFates, settings.Hide,
+        if (ShowsFates)
+            changed |= Row(HiddenFates, column, SegmentHeight, () => PickFates("hunts-hidden", hiddenSearch, HiddenElsewhere(), fate => !hunts.IsChoice(fate), settings.Hide,
                 text.Get("输入名称，勾上就不再显示", "Type a name and check it to hide it")));
-        return changed | Row(FavouriteFates, column, SegmentHeight, () => PickFates("hunts-favourite", favouriteSearch, settings.FavouriteFates, settings.Favour,
+        return changed | Row(FavouriteFates, column, SegmentHeight, () => PickFates("hunts-favourite", favouriteSearch, settings.FavouriteFates, _ => true, settings.Favour,
             text.Get("输入名称，勾上就一定提醒", "Type a name and check it to always be told")));
     }
+
+    // Nothing can be hidden from what is not shown.
+    private bool ShowsFates => Settings is { AllFates: true } or { SpecialFates: true } or { BonusFates: true } || Settings.IslandFates.Count > 0;
+
+    // Those in the tree are brought back there. All others, whatever let them be listed, only here.
+    private SortedSet<int> HiddenElsewhere()
+        => [.. Settings.HiddenFates.Where(fate => !hunts.IsChoice(fate))];
 
     private bool Maps()
     {
@@ -374,7 +383,7 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
     }
 
     // Picks FATEs by name. What has been picked before stays on top, so it can be undone there.
-    private bool PickFates(string id, FateSearch search, SortedSet<int> chosen, Action<IReadOnlyCollection<int>, bool> choose, string placeholder)
+    private bool PickFates(string id, FateSearch search, SortedSet<int> chosen, Func<int, bool> isOffered, Action<IReadOnlyCollection<int>, bool> choose, string placeholder)
     {
         var changed = false;
         DactUi.Input("##" + id + "-search", ref search.Query, placeholder, 64, width: Math.Min(320 * DactUi.S, ImGui.GetContentRegionAvail().X));
@@ -385,8 +394,10 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
             search.Searched = query;
             search.Results = query.Length == 0 ? [] : NamedFates(hunts.Names.FindFates(query));
         }
-        foreach (var (name, ids) in search.Results.Where(fate => !chosen.Overlaps(fate.Ids)).Take(FateResults)) Offer(name, ids, false);
-        if (query.Length > 0 && search.Results.Length == 0) DactUi.Hint(text.Get("没有找到", "No results"));
+        // Filtered here and not when searching: the list may arrive after the player has typed.
+        var results = search.Results.Select(fate => (fate.Name, Ids: fate.Ids.Where(isOffered).ToArray())).Where(fate => fate.Ids.Length > 0);
+        foreach (var (name, ids) in results.Where(fate => !chosen.Overlaps(fate.Ids)).Take(FateResults)) Offer(name, ids, false);
+        if (query.Length > 0 && !results.Any()) DactUi.Hint(text.Get("没有找到", "No results"));
         return changed;
 
         void Offer(string name, int[] ids, bool isChosen)
@@ -431,12 +442,10 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
         return changed;
     }
 
-    private string Marks => text.Get("狩猎怪", "Hunt marks");
     private string ReadyMarks => text.Get("可以去刷的", "Targets to spawn");
-    private string Engagements => text.Get("紧急遭遇战", "Critical engagements");
     private string WorldsName => text.Get("服务器", "Worlds");
     private string MapsName => text.Get("地图", "Maps");
-    private string HiddenFates => text.Get("不看的 FATE", "Hidden FATEs");
+    private string HiddenFates => text.Get("不看的其他 FATE", "Other FATEs to hide");
     private string FavouriteFates => text.Get("收藏的 FATE", "Favourite FATEs");
     private string Ways => text.Get("提醒方式", "Alerts");
     private string SpeedName => text.Get("语速", "Speed");
@@ -446,7 +455,7 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text)
     private float Column()
     {
         var widest = 0f;
-        foreach (var name in (ReadOnlySpan<string>)[Marks, ReadyMarks, Engagements, WorldsName, MapsName, HiddenFates, FavouriteFates, Ways, SpeedName, Occasions])
+        foreach (var name in (string[])[.. HuntText.Islands.Select(hunts.Text.Island), ReadyMarks, WorldsName, MapsName, HiddenFates, FavouriteFates, Ways, SpeedName, Occasions])
             widest = Math.Max(widest, DactUi.TextWidth(name));
         return widest + 20 * DactUi.S;
     }

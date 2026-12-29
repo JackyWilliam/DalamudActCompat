@@ -41,6 +41,7 @@ public sealed class EncounterWindow : Window
     private HistoryPage selectedPage;
     private Guid? selectedRecentId;
     private readonly HashSet<Guid> expandedRecentFolderIds = [];
+    private readonly EncounterLogFileList logFiles;
     private string? selectedFile;
     private Encounter? selectedFileEncounter;
     private string rawJson = string.Empty;
@@ -62,6 +63,7 @@ public sealed class EncounterWindow : Window
     {
         this.stateStore = stateStore;
         this.paths = paths;
+        logFiles = new EncounterLogFileList(paths.EncounterLogDirectory, TimeProvider.System);
         this.configuration = configuration;
         this.text = text;
         this.jobIcons = jobIcons;
@@ -253,9 +255,10 @@ public sealed class EncounterWindow : Window
 
     private void DrawLogFilesPage()
     {
-        Directory.CreateDirectory(paths.EncounterLogDirectory);
         if (DactTheme.Button(text.Get("打开日志文件夹", "Open log folder")))
         {
+            // The list only looks at the folder now and then, so make sure it is there to open.
+            Directory.CreateDirectory(paths.EncounterLogDirectory);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(paths.EncounterLogDirectory)
             {
                 UseShellExecute = true,
@@ -275,18 +278,16 @@ public sealed class EncounterWindow : Window
         }
         ImGui.Spacing();
 
-        var files = Directory.EnumerateFiles(paths.EncounterLogDirectory, "*.json")
-            .OrderByDescending(File.GetLastWriteTimeUtc)
-            .ToArray();
-        if (files.Length == 0)
+        var files = logFiles.Read();
+        if (files.Count == 0)
         {
             ImGui.TextDisabled(text.Get("暂无战斗日志。完成一场战斗后会自动生成。", "No encounter logs yet."));
             return;
         }
 
-        if (selectedFile is null || !files.Contains(selectedFile, StringComparer.OrdinalIgnoreCase))
+        if (!EncounterLogFile.Contains(files, selectedFile))
         {
-            Load(files[0]);
+            Load(files[0].Path);
         }
 
         var listWidth = Math.Clamp(ImGui.GetContentRegionAvail().X * 0.30f, 240, 320);
@@ -296,11 +297,11 @@ public sealed class EncounterWindow : Window
             DactTheme.TextColored(Gold, text.Get("日志文件", "Log files"));
             ImGui.PopTextWrapPos();
             ImGui.Separator();
-            foreach (var file in files)
+            foreach (var (file, written) in files)
             {
                 var label = Path.GetFileNameWithoutExtension(file);
                 if (DrawLogFileCard(
-                        file,
+                        written,
                         label,
                         string.Equals(file, selectedFile, StringComparison.OrdinalIgnoreCase)))
                 {
@@ -322,12 +323,15 @@ public sealed class EncounterWindow : Window
     private void Load(string file)
     {
         selectedFile = file;
-        var json = File.ReadAllText(file);
-        // Only the start of the file is kept for the raw view (see RawJsonPreview).
-        rawJson = RawJsonPreview.Limit(json);
+        rawJson = string.Empty;
         loadError = string.Empty;
         try
         {
+            // Inside the try: the list is up to a second old, so a file cleaned up as the oldest
+            // can still be clicked, and that must end as a message, not as a failed frame.
+            var json = File.ReadAllText(file);
+            // Only the start of the file is kept for the raw view (see RawJsonPreview).
+            rawJson = RawJsonPreview.Limit(json);
             selectedFileEncounter = JsonSerializer.Deserialize<Encounter>(
                 json,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
@@ -616,7 +620,7 @@ public sealed class EncounterWindow : Window
         return null;
     }
 
-    private static bool DrawLogFileCard(string file, string label, bool selected)
+    private static bool DrawLogFileCard(string written, string label, bool selected)
     {
         var lineHeight = ImGui.GetTextLineHeight();
         var height = Math.Max(54, lineHeight * 2 + 20);
@@ -634,7 +638,7 @@ public sealed class EncounterWindow : Window
         }
         drawList.AddText(start + new Vector2(9, 7), ImGui.GetColorU32(DactTheme.Foreground(selected ? IceBlue : NameText)), TrimToWidth(label, width - 18));
         drawList.AddText(start + new Vector2(9, 12 + lineHeight), ImGui.GetColorU32(DactTheme.Foreground(new Vector4(0.66f, 0.69f, 0.74f, 1))),
-            TrimToWidth(File.GetLastWriteTime(file).ToString("yyyy-MM-dd HH:mm"), width - 18));
+            TrimToWidth(written, width - 18));
         ImGui.PopID();
         return clicked;
     }

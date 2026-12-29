@@ -38,17 +38,20 @@ public sealed class LauncherWindow : Window
         this.saveConfiguration = saveConfiguration;
         ShowCloseButton = false;
         RespectCloseHotkey = false;
-        Flags = ImGuiWindowFlags.NoDecoration |
-                ImGuiWindowFlags.NoMove |
-                ImGuiWindowFlags.NoResize |
-                ImGuiWindowFlags.NoSavedSettings |
-                ImGuiWindowFlags.NoBackground |
-                ImGuiWindowFlags.NoScrollbar |
-                ImGuiWindowFlags.NoScrollWithMouse |
-                ImGuiWindowFlags.NoNav |
-                ImGuiWindowFlags.NoFocusOnAppearing |
-                ImGuiWindowFlags.NoBringToFrontOnFocus;
+        Flags = ButtonFlags;
     }
+
+    private const ImGuiWindowFlags ButtonFlags =
+        ImGuiWindowFlags.NoDecoration |
+        ImGuiWindowFlags.NoMove |
+        ImGuiWindowFlags.NoResize |
+        ImGuiWindowFlags.NoSavedSettings |
+        ImGuiWindowFlags.NoBackground |
+        ImGuiWindowFlags.NoScrollbar |
+        ImGuiWindowFlags.NoScrollWithMouse |
+        ImGuiWindowFlags.NoNav |
+        ImGuiWindowFlags.NoFocusOnAppearing |
+        ImGuiWindowFlags.NoBringToFrontOnFocus;
 
     public override bool DrawConditions()
         => configuration.ShowLauncherButton && !configuration.SimplifiedModeEnabled;
@@ -69,6 +72,12 @@ public sealed class LauncherWindow : Window
         PositionCondition = ImGuiCond.Always;
         Size = buttonDimensions;
         SizeCondition = ImGuiCond.Always;
+        // Only the logo is the button (see LauncherHitArea). Over the rest of its square the
+        // window takes no mouse input this frame, so the click reaches the game behind it. While
+        // it is being dragged the mouse runs ahead of it and it must keep following.
+        Flags = isDragging || LauncherHitArea.IsOverLogo(ImGui.GetMousePos(), position, buttonSize)
+            ? ButtonFlags
+            : ButtonFlags | ImGuiWindowFlags.NoMouseInputs;
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0);
     }
@@ -90,7 +99,7 @@ public sealed class LauncherWindow : Window
         var draw = ImGui.GetWindowDrawList();
         var hover = Kit.DactMotion.Float(ImGuiP.GetItemID(), ImGui.IsItemHovered() ? 1 : 0, Kit.DactMotion.Fast);
         // The resting size leaves room for the hover growth so the logo never clips the window.
-        var half = buttonSize * (.46f + .04f * hover);
+        var half = buttonSize * (LauncherHitArea.LogoShare / 2 + .04f * hover);
         var center = min + buttonDimensions * .5f;
         var tint = .88f + .12f * hover;
         draw.AddImage(buttonTexture.GetWrapOrEmpty().Handle, center - new Vector2(half), center + new Vector2(half),

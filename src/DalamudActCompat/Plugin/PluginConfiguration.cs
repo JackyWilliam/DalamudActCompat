@@ -12,7 +12,7 @@ namespace DalamudActCompat.Plugin;
 
 public sealed class PluginConfiguration : IPluginConfiguration
 {
-    private const int CurrentVersion = 19;
+    private static int CurrentVersion => SettingsUpgrades.Newest;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -40,6 +40,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
     public string ActPluginDirectory { get; set; } = string.Empty;
 
     public string UiLanguage { get; set; } = "zh-CN";
+
+    /// <summary>The size of DACT's own windows, in percent (see UI.InterfaceSize).</summary>
+    public int InterfaceSizePercent { get; set; } = UI.InterfaceSize.Default;
 
     public GameRegionMode GameRegionMode { get; set; } = GameRegionMode.Auto;
 
@@ -84,11 +87,11 @@ public sealed class PluginConfiguration : IPluginConfiguration
 
     public bool SimplifiedModeEnabled { get; set; }
 
-    public int LauncherButtonSize { get; set; } = 80;
+    public int LauncherButtonSize { get; set; } = UI.LauncherPlacement.DefaultSize;
 
-    public float LauncherPositionX { get; set; } = 80;
+    public float LauncherPositionX { get; set; } = UI.LauncherPlacement.Default.X;
 
-    public float LauncherPositionY { get; set; } = 160;
+    public float LauncherPositionY { get; set; } = UI.LauncherPlacement.Default.Y;
 
     public string SelectedOverlayTemplate { get; set; } = "Kagerou";
 
@@ -165,6 +168,12 @@ public sealed class PluginConfiguration : IPluginConfiguration
             EncounterResetSeconds = reset.Seconds;
             changed = true;
         }
+        // A hand-edited or damaged file must not leave the windows unusably small or large.
+        if (UI.InterfaceSize.Normalize(InterfaceSizePercent) is var interfaceSize && interfaceSize != InterfaceSizePercent)
+        {
+            InterfaceSizePercent = interfaceSize;
+            changed = true;
+        }
         if (!Enum.IsDefined(ParserScope))
         {
             ParserScope = ParserScope.Auto;
@@ -215,229 +224,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
             changed = true;
         }
         changed |= Meter.NormalizeCustomization();
-        if (Version < 2)
-        {
-            changed |= Meter.MigrateLegacyLocalPlayerColor();
-            Version = 2;
-            changed = true;
-        }
-        if (Version < 3)
-        {
-            EnableParsing = true;
-            AutoStartParser = true;
-            Version = 3;
-            changed = true;
-        }
-        if (Version < 4)
-        {
-            if (Meter.DpsMetric == DpsMetric.EncDps)
-            {
-                Meter.DpsMetric = DpsMetric.Rdps;
-            }
-            Version = 4;
-            changed = true;
-        }
-        if (Version < 5)
-        {
-            OverlayWindows ??= new Dictionary<string, HtmlOverlayWindowSettings>(
-                StringComparer.OrdinalIgnoreCase);
-            if (OverlayWindows.Remove(
-                    SelfHostedActRuntime.CactbotCombinedTemplateName,
-                    out var combinedTemplateSettings))
-            {
-                if (!OverlayWindows.TryGetValue(
-                        SelfHostedActRuntime.CactbotOverlayName,
-                        out var existingCombinedSettings) ||
-                    combinedTemplateSettings.OpenOnStartup)
-                {
-                    OverlayWindows[SelfHostedActRuntime.CactbotOverlayName] =
-                        combinedTemplateSettings;
-                }
-                else
-                {
-                    existingCombinedSettings.OpenOnStartup |=
-                        combinedTemplateSettings.OpenOnStartup;
-                }
-            }
-
-            var independentRaidbossOpen =
-                OverlayWindows.TryGetValue(
-                    SelfHostedActRuntime.CactbotAlertsOverlayName,
-                    out var alertsSettings) && alertsSettings.OpenOnStartup ||
-                OverlayWindows.TryGetValue(
-                    SelfHostedActRuntime.CactbotTimelineOverlayName,
-                    out var timelineSettings) && timelineSettings.OpenOnStartup;
-            if (!OverlayWindows.TryGetValue(
-                    SelfHostedActRuntime.CactbotOverlayName,
-                    out var combinedSettings))
-            {
-                combinedSettings = new HtmlOverlayWindowSettings();
-                OverlayWindows[SelfHostedActRuntime.CactbotOverlayName] = combinedSettings;
-            }
-
-            // The legacy built-in window always opened. Preserve that behavior unless the
-            // user had explicitly opened one of the independent Raidboss templates.
-            combinedSettings.OpenOnStartup = !independentRaidbossOpen;
-            if (SelfHostedActRuntime.IsCactbotOverlayName(SelectedOverlayTemplate))
-            {
-                SelectedCactbotOverlay =
-                    SelfHostedActRuntime.NormalizeCactbotOverlayName(SelectedOverlayTemplate);
-                SelectedOverlayTemplate = "Kagerou";
-            }
-
-            Version = 5;
-            changed = true;
-        }
-        if (Version < 6)
-        {
-            OverlayWindows ??= new Dictionary<string, HtmlOverlayWindowSettings>(
-                StringComparer.OrdinalIgnoreCase);
-            foreach (var (name, settings) in OverlayWindows)
-            {
-                if (!SelfHostedActRuntime.IsCactbotOverlayName(name))
-                {
-                    continue;
-                }
-
-                var normalizedName = SelfHostedActRuntime.NormalizeCactbotOverlayName(name);
-                var isCombined = string.Equals(
-                    normalizedName,
-                    SelfHostedActRuntime.CactbotOverlayName,
-                    StringComparison.OrdinalIgnoreCase);
-                var hasUsageEvidence = settings.HasBeenOpened ||
-                                       settings.OpenOnStartup ||
-                                       !string.IsNullOrWhiteSpace(settings.SourceUrl) ||
-                                       settings.Left is not null ||
-                                       settings.Top is not null ||
-                                       settings.Width is not null ||
-                                       settings.Height is not null ||
-                                       Math.Abs(settings.ZoomFactor - 1.0f) > 0.0001f ||
-                                       !settings.IsClickThrough ||
-                                       !settings.IsLocked;
-                if (isCombined || hasUsageEvidence)
-                {
-                    settings.HasBeenOpened = true;
-                }
-            }
-
-            Version = 6;
-            changed = true;
-        }
-        if (Version < 7)
-        {
-            DisabledActPluginIds ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            DisabledActPluginIds.Add("silverdasher");
-            Version = 7;
-            changed = true;
-        }
-        if (Version < 8)
-        {
-            // Existing unknown plugins remain disabled until their full-trust Host consent is explicit.
-            TrustedGenericActPluginIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pluginId in ActPluginPermissions.Keys.Where(
-                         pluginId => !ActPluginPackageInstaller.IsSpecializedPluginId(pluginId)))
-            {
-                DisabledActPluginIds.Add(pluginId);
-            }
-
-            Version = 8;
-            changed = true;
-        }
-        if (Version < 9)
-        {
-            // Debug mode historically implied parity capture. Make the expensive
-            // research recorder an explicit opt-in without changing other diagnostics.
-            EnableFflogsParityRecorder = false;
-            Version = 9;
-            changed = true;
-        }
-        if (Version < 10)
-        {
-            // Existing users keep the classic meter while the new visibility policy starts
-            // enabled exactly like a fresh install; simplified mode remains opt-in.
-            HideHtmlOverlaysWhenGameUnfocused = true;
-            OverlayFusion = new GameUiFusionSettings();
-            SimplifiedModeEnabled = false;
-            Version = 10;
-            changed = true;
-        }
-        if (Version < 11)
-        {
-            // Existing installations inherit detection instead of being silently pinned to
-            // the CN behavior that older builds happened to expose.
-            GameRegionMode = GameRegionMode.Auto;
-            Version = 11;
-            changed = true;
-        }
-        if (Version < 12)
-        {
-            changed |= Meter.MigrateIndependentWindows();
-            changed |= Meter.NormalizeCustomization();
-            Version = 12;
-            changed = true;
-        }
-        if (Version < 13)
-        {
-            // Job and name describe one player identity. Keeping them independently
-            // configurable created incomplete rows and duplicated editor slots.
-            changed |= Meter.MigratePlayerIdentitySlots();
-            changed |= Meter.NormalizeCustomization();
-            Version = 13;
-            changed = true;
-        }
-        if (Version < 14)
-        {
-            changed |= Meter.NormalizeCustomization();
-            changed |= Meter.MigrateMeterFeedbackLayout();
-            changed |= Meter.NormalizeCustomization();
-            Version = 14;
-            changed = true;
-        }
-        if (Version < 15)
-        {
-            changed |= Meter.MigrateIndependentRoleSplitSlots();
-            changed |= Meter.NormalizeCustomization();
-            Version = 15;
-            changed = true;
-        }
-        if (Version < 16)
-        {
-            changed |= Meter.MigrateIndependentRoleSplitWindows();
-            changed |= Meter.NormalizeCustomization();
-            Version = 16;
-            changed = true;
-        }
-
-        if (Version < 17)
-        {
-            // Horizontal previously ignored its stored opacity and always drew
-            // transparently. Preserve that appearance until the user opts in.
-            Meter.HorizontalWindow.BackgroundOpacity = 0;
-            Version = 17;
-            changed = true;
-        }
-
-        if (Version < 18)
-        {
-            // People upgrading from 0.4 get the 1.0 tour once; fresh installs start at 18.
-            ShowNewVersionTour = true;
-            Version = 18;
-            changed = true;
-        }
-
-        if (Version < 19)
-        {
-            // "Everyone" was the untouched default until 1.0.0.7, so a stored value says nothing
-            // about intent; it moves to Auto once. Only a meter set to follow the parse scope
-            // shows that the player wants everyone parsed, and keeps it.
-            if (ParserScope == ParserScope.All && Meter.DisplayScope != MeterDisplayScope.ParserScope)
-            {
-                ParserScope = ParserScope.Auto;
-            }
-            Version = 19;
-            changed = true;
-        }
-
+        // What stored settings of an older DACT still have to go through (see SettingsUpgrades).
+        changed |= SettingsUpgrades.Run(this);
         changed |= Meter.MigrateIndependentDataBarOpacity();
         return changed;
     }
@@ -457,6 +245,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         LogDirectory = defaultLogDirectory;
         ActPluginDirectory = string.Empty;
         UiLanguage = "zh-CN";
+        InterfaceSizePercent = UI.InterfaceSize.Default;
         GameRegionMode = GameRegionMode.Auto;
         ParserScope = ParserScope.Auto;
         ParserCaptureMode = ParserCaptureMode.Auto;
@@ -470,9 +259,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
         Audio = new AudioSettings();
         HuntIntel = new DalamudActCompat.HuntIntel.HuntIntelSettings();
         SimplifiedModeEnabled = false;
-        LauncherButtonSize = 80;
-        LauncherPositionX = 80;
-        LauncherPositionY = 160;
+        LauncherButtonSize = UI.LauncherPlacement.DefaultSize;
+        LauncherPositionX = UI.LauncherPlacement.Default.X;
+        LauncherPositionY = UI.LauncherPlacement.Default.Y;
         SelectedOverlayTemplate = "Kagerou";
         SelectedCactbotOverlay = SelfHostedActRuntime.CactbotOverlayName;
         OverlayWindows = CreateDefaultOverlayWindows();
@@ -511,6 +300,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         LogDirectory = snapshot.LogDirectory;
         ActPluginDirectory = snapshot.ActPluginDirectory;
         UiLanguage = snapshot.UiLanguage;
+        InterfaceSizePercent = snapshot.InterfaceSizePercent;
         GameRegionMode = snapshot.GameRegionMode;
         ParserScope = snapshot.ParserScope;
         ParserCaptureMode = Day0ParserPolicy.Normalize(snapshot.ParserCaptureMode);

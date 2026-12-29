@@ -24,12 +24,12 @@ internal sealed class InGameOverlayRenderer : IDisposable
     private readonly Action saveConfiguration;
     private readonly IPluginLog? log;
     private readonly NativeCactbotOverlayRenderer nativeCactbotRenderer;
-    private readonly Dictionary<IHtmlOverlayHost, TextureSlot> textures = [];
-    private readonly Dictionary<IHtmlOverlayHost, bool> lastShowHeaderState = [];
+    private readonly Dictionary<IOffscreenOverlayHost, TextureSlot> textures = [];
+    private readonly Dictionary<IOffscreenOverlayHost, bool> lastShowHeaderState = [];
     private readonly HashSet<HtmlOverlayWindowSettings> dirtyBounds = [];
     private readonly Queue<(IDalamudTextureWrap Wrap, long DisposeAfterFrame)> deferredDisposals = [];
-    private readonly HashSet<IHtmlOverlayHost> activeThisFrame = [];
-    private readonly Dictionary<IHtmlOverlayHost, (float X, float Y, int Buttons)> lastMouseStates = [];
+    private readonly HashSet<IOffscreenOverlayHost> activeThisFrame = [];
+    private readonly Dictionary<IOffscreenOverlayHost, (float X, float Y, int Buttons)> lastMouseStates = [];
     private long frameIndex;
     private bool disposed;
 
@@ -51,7 +51,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
     public int ActiveTextureCount => textures.Count;
 
     public void Draw(
-        IReadOnlyList<IHtmlOverlayHost> hosts,
+        IReadOnlyList<IOffscreenOverlayHost> hosts,
         GameUiFusionSettings fusionSettings,
         bool suppressOverlays)
     {
@@ -107,7 +107,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
         CleanupStaleTextures();
     }
 
-    private void DrawWebViewHost(IHtmlOverlayHost host, HtmlOverlayWindowSettings? settings)
+    private void DrawWebViewHost(IOffscreenOverlayHost host, HtmlOverlayWindowSettings? settings)
     {
         var isOverlay = host.IsOverlayMode;
         var isEditing = isOverlay && settings?.IsEditing == true;
@@ -264,7 +264,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
     }
 
     private void DrawHeader(
-        IHtmlOverlayHost host,
+        IOffscreenOverlayHost host,
         HtmlOverlayWindowSettings? settings,
         bool isOverlay,
         Vector2 start,
@@ -348,7 +348,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
 
     private void DrawStatusPlaceholder(
         ImDrawListPtr draw,
-        IHtmlOverlayHost host,
+        IOffscreenOverlayHost host,
         Vector2 min,
         Vector2 max)
     {
@@ -368,7 +368,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
     }
 
     private void DrawInteractiveInputSurface(
-        IHtmlOverlayHost host,
+        IOffscreenOverlayHost host,
         Vector2 origin,
         Vector2 size)
     {
@@ -423,7 +423,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
     }
 
     private static void ForwardButtonTransition(
-        IHtmlOverlayHost host,
+        IOffscreenOverlayHost host,
         ImGuiMouseButton imguiButton,
         int cdpButton,
         Vector2 local,
@@ -441,7 +441,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
         }
     }
 
-    private static unsafe void ForwardKeyboardAndImeInput(IHtmlOverlayHost host, ImGuiIOPtr io)
+    private static unsafe void ForwardKeyboardAndImeInput(IOffscreenOverlayHost host, ImGuiIOPtr io)
     {
         var modifiers = (io.KeyAlt ? 1 : 0) |
                         (io.KeyCtrl ? 2 : 0) |
@@ -516,7 +516,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
         }
     }
 
-    private IDalamudTextureWrap? SyncTexture(IHtmlOverlayHost host)
+    private IDalamudTextureWrap? SyncTexture(IOffscreenOverlayHost host)
     {
         if (!host.TryGetLatestFrame(out var frame))
         {
@@ -583,7 +583,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
             return;
         }
 
-        List<IHtmlOverlayHost>? stale = null;
+        List<IOffscreenOverlayHost>? stale = null;
         foreach (var host in textures.Keys)
         {
             if (!activeThisFrame.Contains(host))
@@ -604,7 +604,7 @@ internal sealed class InGameOverlayRenderer : IDisposable
             }
         }
 
-        List<IHtmlOverlayHost>? staleStates = null;
+        List<IOffscreenOverlayHost>? staleStates = null;
         foreach (var host in lastShowHeaderState.Keys)
         {
             if (!activeThisFrame.Contains(host))
