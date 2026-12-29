@@ -65,6 +65,7 @@ internal sealed class AccountClient : IDisposable
     private int stopping;
     private int unreadyStarts;
     private int programRuns;
+    private int readyRun;
 
     // prepareExecutable 返回校验过的程序，或抛出 AccountProgramException。loopbackSite 只供测试。
     public AccountClient(Func<FileStream> prepareExecutable, Func<AccountHello> describe, PluginLogger? logger = null,
@@ -92,8 +93,12 @@ internal sealed class AccountClient : IDisposable
     public string? Problem => problem;
     internal int ProcessId => program?.ProcessId ?? 0;
 
-    // 程序第几次启动成功。新进程不记得之前发给它的内容，使用者据此知道要重新发。
+    // 程序第几次启动成功。
     internal int ProgramRuns => Volatile.Read(ref programRuns);
+
+    // 现在能收请求的是第几次启动的程序；还没起来、正在重启时是 0。新进程不记得之前发给它的内容，
+    // 使用者据此知道要重新发。不能只看次数：程序不在的时候次数还是上一个进程的。
+    internal int ReadyRun => Volatile.Read(ref readyRun);
 
     public void Start() => worker = Task.Run(RunAsync);
 
@@ -328,12 +333,13 @@ internal sealed class AccountClient : IDisposable
                 }
             }
             unreadyStarts = 0;
-            Interlocked.Increment(ref programRuns);
+            Volatile.Write(ref readyRun, Interlocked.Increment(ref programRuns));
             logger?.Information($"Account program {running.ProcessId} is ready.");
             await running.WatchAsync(update => Receive(running, update), watchIdleLimit, lifetime.Token).ConfigureAwait(false);
         }
         finally
         {
+            Volatile.Write(ref readyRun, 0);
             // 收到退出请求后，它先断开这条连接，再通知服务器“已下线”。这时结束进程，好友会一直看到我们在线。
             if (Volatile.Read(ref stopping) != 0) await shutdownFinished.Task.ConfigureAwait(false);
             lock (applyLock)

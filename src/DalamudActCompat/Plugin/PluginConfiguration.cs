@@ -55,11 +55,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
     // has already been acknowledged, preventing repeated popups until a newer unverified patch.
     public string LastDay0HookNoticeGameVersion { get; set; } = string.Empty;
 
-    // The project announcement this player already confirmed.
-    // ResetToDefaults keeps it on purpose: resetting settings is no reason to repeat a message.
-    public string AcknowledgedAnnouncementId { get; set; } = string.Empty;
-
-    // The first-use guide for hunt intel was finished or declined. Kept by ResetToDefaults as well.
+    // The first-use guide for hunt intel was finished or declined.
+    // ResetToDefaults keeps it on purpose: resetting settings is no reason to ask again.
     public bool HuntGuideDone { get; set; }
 
     public EncounterResetMode EncounterResetMode { get; set; } = EncounterResetMode.DactDefault;
@@ -518,9 +515,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         ParserScope = snapshot.ParserScope;
         ParserCaptureMode = Day0ParserPolicy.Normalize(snapshot.ParserCaptureMode);
         LastDay0HookNoticeGameVersion = snapshot.LastDay0HookNoticeGameVersion ?? string.Empty;
-        // Restoring a backup made before the player confirmed it must not show the message again.
-        if (!string.IsNullOrEmpty(snapshot.AcknowledgedAnnouncementId))
-            AcknowledgedAnnouncementId = snapshot.AcknowledgedAnnouncementId;
+        // Restoring a backup made before the guide was answered must not show it again.
         HuntGuideDone |= snapshot.HuntGuideDone;
         EncounterResetMode = snapshot.EncounterResetMode;
         EncounterResetSeconds = snapshot.EncounterResetSeconds;

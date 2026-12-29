@@ -3,6 +3,7 @@ using DactAccount.Protocol;
 namespace DalamudActCompat.HuntIntel;
 
 // 把看到的内容交给账号程序，保存它返回的列表，显示它要求的提醒。判断都不在这里。
+// programRuns 是现在能收请求的那个程序的编号，0 表示它还没准备好。
 internal sealed class HuntIntelService(
     Func<HuntIntelSettings> settings,
     IHuntGame game,
@@ -126,10 +127,13 @@ internal sealed class HuntIntelService(
 
         var last = view;
         var run = programRuns();
-        if (used && run != sentRun) resumed = true;
+        if (run != 0 && used && run != sentRun) resumed = true;
         var scene = game.ReadScene(last, visit) is { } seen ? seen with { Messages = messages } : null;
         // 读条和 PvP 时读不到服务器，沿用之前的，否则页面会闪一下。
         if (scene is { World: > 0 }) (World, DataCenterWorlds) = (scene.World, scene.DataCenterWorlds);
+        // 现在交出去只会排队，等程序起来才送到，那时“是不是重启”已经变了：
+        // 刚启动的会被当成重启，重启的反而会把报过的目标再报一遍。所以等它准备好再发。
+        if (run == 0) return;
         var input = new HuntInput
         {
             Settings = current.ToMessage(),
@@ -152,12 +156,12 @@ internal sealed class HuntIntelService(
             timeout.CancelAfter(SendTimeout);
             try
             {
-                var response = await send(new() { Operation = AccountProtocol.Hunts, Hunts = input }, timeout.Token).ConfigureAwait(false);
+                var response = await Deliver(input).ConfigureAwait(false);
                 if (response.Error == AccountProtocol.ErrorHuntSheetsRequired)
                 {
                     var complete = new HuntInput
                     { Settings = input.Settings, Scene = input.Scene, ShowList = input.ShowList, KillsWorld = input.KillsWorld, Resumed = input.Resumed, Sheets = game.ReadSheets() };
-                    response = await send(new() { Operation = AccountProtocol.Hunts, Hunts = complete }, timeout.Token).ConfigureAwait(false);
+                    response = await Deliver(complete).ConfigureAwait(false);
                 }
                 return response.Ok ? null : response.Error ?? AccountProtocol.ErrorFailed;
             }
@@ -165,6 +169,11 @@ internal sealed class HuntIntelService(
             {
                 return AccountProtocol.ErrorCanceled;
             }
+
+            // 读表要一会儿，中间程序可能换了一个。这份是写给原来那个的，作废重来。
+            Task<AccountResponse> Deliver(HuntInput message) => programRuns() == run
+                ? send(new() { Operation = AccountProtocol.Hunts, Hunts = message }, timeout.Token)
+                : throw new OperationCanceledException();
         });
     }
 

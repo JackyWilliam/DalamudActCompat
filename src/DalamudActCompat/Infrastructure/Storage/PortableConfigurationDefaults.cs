@@ -56,12 +56,20 @@ internal static class PortableConfigurationDefaults
     {
         try
         {
-            var configuration = JsonConvert.DeserializeObject<PluginConfiguration>(json, new JsonSerializerSettings
+            using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
+            var saved = JObject.Load(reader);
+            // Anything after the settings is data nobody has looked at, so the file is not a plain default.
+            if (reader.Read()) return false;
+            // Versions up to 1.0.3.1 wrote this, and it stays in the file until the settings are saved
+            // again. As an unfamiliar field it would make an untouched installation look customised,
+            // and that would push out the player's real backup.
+            saved.Remove("AcknowledgedAnnouncementId");
+            var configuration = saved.ToObject<PluginConfiguration>(JsonSerializer.Create(new JsonSerializerSettings
             {
                 MissingMemberHandling = MissingMemberHandling.Error,
                 ObjectCreationHandling = ObjectCreationHandling.Replace,
                 TypeNameHandling = TypeNameHandling.None,
-            });
+            }));
             if (configuration is null) return false;
             var defaults = new PluginConfiguration();
             if (configuration.Version > defaults.Version) return false;
@@ -90,7 +98,6 @@ internal static class PortableConfigurationDefaults
         value.Remove(nameof(PluginConfiguration.ActPluginDirectory));
         // Pressing "Got it" on a notice is not a setting. Counted as one, a fresh installation
         // would push out the player's real backup right after the first notice.
-        value.Remove(nameof(PluginConfiguration.AcknowledgedAnnouncementId));
         value.Remove(nameof(PluginConfiguration.HuntGuideDone));
         value.Remove(nameof(PluginConfiguration.LastDay0HookNoticeGameVersion));
         foreach (var id in value.SelectTokens("Meter..Slots[*].Id")

@@ -107,7 +107,6 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ThirdPartyPluginNoticeWindow thirdPartyPluginNoticeWindow;
     private readonly CloudBanNoticeWindow cloudBanNoticeWindow;
     private readonly Day0HookNoticeWindow day0HookNoticeWindow;
-    private readonly ProjectAnnouncementWindow projectAnnouncementWindow;
     private volatile string? shownDay0NoticeGameVersion;
     private readonly CloudRoleNotice cloudAdministratorNotice;
     private readonly CloudRoleNotice cloudSponsorNotice;
@@ -913,7 +912,7 @@ public sealed class Plugin : IDalamudPlugin
         huntIntel = new DalamudActCompat.HuntIntel.HuntIntelFeature(configuration, text,
             new DalamudActCompat.HuntIntel.HuntGameReader(clientState, playerState, objectTable, fateTable, condition, dataManager,
                 () => CloudBackupRegions.Code(ResolveGameRegionSelection().ClientRegion), logger.Warning),
-            new DalamudActCompat.HuntIntel.HuntNames(dataManager), accountClient.SendAsync, () => accountClient.ProgramRuns,
+            new DalamudActCompat.HuntIntel.HuntNames(dataManager), accountClient.SendAsync, () => accountClient.ReadyRun,
             huntLinks.OpenMap, huntLinks.Print, (speech, speed) => nativeAudioManager.Speak(speech, speedPercent: speed), logger.Warning,
             new DalamudActCompat.HuntIntel.HuntTravelGame(services.PluginInterface, clientState, playerState, objectTable, condition, partyList, aetheryteList, dataManager, logger.Warning),
             CreateHuntOutside());
@@ -1034,15 +1033,6 @@ public sealed class Plugin : IDalamudPlugin
             text,
             logoTexture,
             AcknowledgeDay0FallbackNotice);
-        projectAnnouncementWindow = new ProjectAnnouncementWindow(
-            text,
-            configuration.AcknowledgedAnnouncementId,
-            CanShowNotice,
-            id =>
-            {
-                configuration.AcknowledgedAnnouncementId = id;
-                SaveConfiguration();
-            });
         huntGuideWindow = new HuntGuideWindow(huntIntel, text, () => huntGuideAsked || !configuration.HuntGuideDone,
             () =>
             {
@@ -1052,7 +1042,7 @@ public sealed class Plugin : IDalamudPlugin
             },
             // On its own it waits: one question at a time, and the worlds to choose from are only known
             // in the game. Whoever asks for it gets it right away.
-            () => huntGuideAsked || CanShowNotice() && !projectAnnouncementWindow.IsOpen && services.ClientState.IsLoggedIn, SaveConfiguration)
+            () => huntGuideAsked || CanShowNotice() && services.ClientState.IsLoggedIn, SaveConfiguration)
         {
             IsOpen = true,
         };
@@ -1094,7 +1084,6 @@ public sealed class Plugin : IDalamudPlugin
         windowSystem.AddWindow(coreResourceDownloadWindow);
         windowSystem.AddWindow(cloudBanNoticeWindow);
         windowSystem.AddWindow(day0HookNoticeWindow);
-        windowSystem.AddWindow(projectAnnouncementWindow);
         windowSystem.AddWindow(huntGuideWindow);
         windowSystem.AddWindow(launcherWindow);
         windowSystem.AddWindow(searchWindow);
@@ -1332,7 +1321,6 @@ public sealed class Plugin : IDalamudPlugin
                                          coreResourceDownloadWindow.IsOpen ||
                                          cloudBanNoticeWindow.IsOpen ||
                                          day0HookNoticeWindow.IsOpen ||
-                                         projectAnnouncementWindow.IsVisible ||
                                          huntGuideWindow.IsVisible ||
                                          cloudAdministratorNotice.IsOpen ||
                                          cloudSponsorNotice.IsOpen ||
@@ -5610,7 +5598,7 @@ public sealed class Plugin : IDalamudPlugin
         day0HookNoticeWindow.Show(status);
     }
 
-    // These can wait: never over a fight or a duty, and never on top of a window that has to be
+    // A notice can wait: never over a fight or a duty, and never on top of a window that has to be
     // answered before DACT works.
     private bool CanShowNotice()
         => IsDactAccessAllowed() &&
