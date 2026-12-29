@@ -5,13 +5,14 @@ using DalamudActCompat.UI.Kit;
 namespace DalamudActCompat.UI;
 
 /// <summary>
-/// A message from the project that every player sees once: after updating to the first version that
-/// has it, or when DACT starts for the first time. Later updates do not repeat it.
+/// A message from the project that, while it is published, every player sees once: after updating to
+/// the first version that has it, or when DACT starts for the first time. Later updates do not repeat it.
 /// </summary>
 internal sealed class ProjectAnnouncementWindow : CenteredNoticeWindow
 {
-    // Set to false to take the message down.
-    private static readonly bool Published = true;
+    // Taken down: nobody sees it, not even players who never confirmed it. The window stays for a later
+    // message; before turning this on again, the text needs a new CurrentId and a fresh check.
+    private static readonly bool Published = false;
     // Change this together with the text: a player who confirmed one message must still see the next.
     // A new check date alone is the same message, so it keeps this and does not show it again.
     internal const string CurrentId = "2026-12-tigeract-attribution";

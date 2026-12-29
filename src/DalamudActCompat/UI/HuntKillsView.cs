@@ -6,11 +6,10 @@ using DalamudActCompat.UI.Kit;
 
 namespace DalamudActCompat.UI;
 
-// 上次击杀: when each mark and special FATE of one world was last killed. The site owner decides on
-// the server whose times these are; the source is always named and linked here.
-internal sealed class HuntKillsView(HuntIntelFeature hunts, UiText text, Action saveConfiguration, Action<string> openUrl)
+// 上次击杀: when each mark and special FATE of one world was last killed. Only kills DACT players saw
+// are known, so the page always says where the times come from.
+internal sealed class HuntKillsView(HuntIntelFeature hunts, UiText text, Action saveConfiguration)
 {
-    private const string BearTracker = "https://tracker.beartoolkit.com/timer";
     // Much longer than any mark needs to come back, so a kill in between was probably not reported.
     private const long LikelyMissed = 30 * 24 * 3600;
 
@@ -76,12 +75,7 @@ internal sealed class HuntKillsView(HuntIntelFeature hunts, UiText text, Action 
             return;
         }
 
-        if (source == HuntKillSource.Bear)
-        {
-            if (DactUi.Button(text.Get("来源：熊站（Bear Tracker）", "Source: Bear Tracker") + "##hunts-kills-source", ButtonKind.Ghost, "external")) openUrl(BearTracker);
-            if (ImGui.IsItemHovered()) DactUi.Tooltip(BearTracker);
-        }
-        else DactUi.Hint(text.Get("来源：DACT 玩家看到后自动记下的。", "Source: recorded when DACT players see a kill."));
+        DactUi.Hint(text.Get("来源：DACT 玩家看到后自动记下的。", "Source: recorded when DACT players see a kill."));
 
         // Targets this game version does not know have no name to show.
         var known = kills.Items.Where(kill => hunts.Names.Target(kill.Kind, kill.Target) is not null).ToArray();

@@ -1067,7 +1067,7 @@ public sealed partial class HelpWindow : Window
             Entry(HelpPage.Account, "help-account-settings", "设置", "Settings", "皮肤、账号、解析器、语言和恢复出厂设置。", "Skins, account, parser, language and factory reset.", "皮肤 赞助 语言 快捷按钮 恢复出厂 skins language"),
             Entry(HelpPage.HuntIntel, "help-hunts-start", "狩猎情报怎么用", "Using hunt intel", "启用、共享、接收和提醒。", "Enable, share, receive and alerts.", "狩猎 猎怪 S 级 FATE 临危受命 紧急遭遇战 提醒 语音 试听 hunt mark fate critical engagement alert voice"),
             Entry(HelpPage.HuntIntel, "help-hunts-list", "看懂情报列表", "Reading the intel list", "地图标记、几人确认和其他场次。", "Map flag, confirmations and other instances.", "狩猎 列表 坐标 地图 确认 场次 hunt list flag map"),
-            Entry(HelpPage.HuntIntel, "help-hunts-kills", "上次击杀时间", "Last kill times", "狩猎怪和特殊 FATE 上次什么时候被打掉。", "When hunt marks and special FATEs were last killed.", "狩猎 上次 击杀 时间 刷新 熊站 hunt last kill time respawn bear tracker"),
+            Entry(HelpPage.HuntIntel, "help-hunts-kills", "上次击杀时间", "Last kill times", "狩猎怪和特殊 FATE 上次什么时候被打掉。", "When hunt marks and special FATEs were last killed.", "狩猎 上次 击杀 时间 刷新 hunt last kill time respawn"),
             Entry(HelpPage.HuntIntel, "help-hunts-privacy", "狩猎情报会上传什么", "What hunt intel uploads", "只上传目标，不上传角色名和自己的位置。", "Only the target, never your name or position.", "狩猎 隐私 上传 共享 privacy upload share"),
             Entry(HelpPage.Troubleshooting, "help-troubleshooting-status", "先看运行状态", "Check runtime status", "找到第一个不正常的组件。", "Find the first component that is not running.", "/actcompat status 初始化 运行状态"),
             Entry(HelpPage.Troubleshooting, "help-troubleshooting-restart", "重启对应的组件", "Restart the right component", "解析器、共享、抹茶和通用 Host 各管什么。", "What the parser and each Host are responsible for.", "重启 解析器 Host reload 卫月"),

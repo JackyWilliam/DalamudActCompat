@@ -148,9 +148,7 @@ internal sealed class HuntListView(HuntIntelFeature hunts, UiText text, Action s
     // Worked out from kill times, which must never be mistaken for somebody having seen the target.
     private void DrawReady(HuntCooldown[] shown, int total)
     {
-        DactUi.Hint((hunts.View?.Cooldowns?.Source == HuntKillSource.Bear
-            ? text.Get("按熊站的上次击杀时间算的，还没有人看到。", "Worked out from Bear Tracker's kill times. Nobody has seen them yet.")
-            : text.Get("按 DACT 玩家报的上次击杀时间算的，还没有人看到。", "Worked out from kill times DACT players reported. Nobody has seen them yet.")) + "\n" + WhatItTakes(shown));
+        DactUi.Hint(text.Get("按 DACT 玩家报的上次击杀时间算的，还没有人看到。", "Worked out from kill times DACT players reported. Nobody has seen them yet.") + "\n" + WhatItTakes(shown));
         DrawAbsent();
         var now = hunts.ServerTime;
         HuntRow.List(shown, mark =>

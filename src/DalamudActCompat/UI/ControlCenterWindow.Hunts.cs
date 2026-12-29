@@ -74,7 +74,7 @@ public sealed partial class ControlCenterWindow
     {
         if (Hunts is not { } hunts) return false;
         huntList ??= new HuntListView(hunts, text, saveConfiguration, () => huntSettingsPage = true, () => huntTab = 1);
-        huntKills ??= new HuntKillsView(hunts, text, saveConfiguration, OpenUrl);
+        huntKills ??= new HuntKillsView(hunts, text, saveConfiguration);
         huntEditor ??= new HuntSettingsEditor(hunts, text);
         // Also on the settings page: the maps to choose from arrive with the list.
         huntList.Update();

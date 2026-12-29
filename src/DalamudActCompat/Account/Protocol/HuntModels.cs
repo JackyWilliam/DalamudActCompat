@@ -236,13 +236,11 @@ public sealed record HuntItem
     public bool Elsewhere { get; init; }
 }
 
-// 上次击杀时间的来源。由站长在服务器上选，一次只有一个。
+// 上次击杀时间的来源。
 public static class HuntKillSource
 {
     // DACT 玩家自己报的。
     public const string Dact = "dact";
-    // 熊站，https://tracker.beartoolkit.com。
-    public const string Bear = "bear";
 }
 
 // 一个服务器里，每只怪和特殊 FATE 上次被击杀的时间。
