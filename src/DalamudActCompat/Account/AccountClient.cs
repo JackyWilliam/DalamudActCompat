@@ -62,6 +62,7 @@ internal sealed class AccountClient : IDisposable
     private int banLifts;
     private int sendingDuty;
     private int sendingClear;
+    private int sendingSkins;
     private int stopping;
     private int unreadyStarts;
     private int programRuns;
@@ -165,6 +166,11 @@ internal sealed class AccountClient : IDisposable
     public void ObserveUltimateClear(string accountId, uint instanceContentId)
         => SendOnce(ref sendingClear, new AccountRequest
         { Operation = AccountProtocol.UltimateClear, Id = accountId, InstanceContentId = instanceContentId }, value => sendingClear = value);
+
+    // 上一次还没发完时跳过，由调用方再试。
+    public void ReportSkins(string accountId, IReadOnlyList<string> skins)
+        => SendOnce(ref sendingSkins, new AccountRequest
+        { Operation = AccountProtocol.ReportSkins, Id = accountId, Skins = skins }, value => sendingSkins = value);
 
     public async Task<CloudFeedbackReceipt> SubmitFeedbackAsync(CloudFeedbackRequest feedback)
         => Require(await SendAsync(new AccountRequest { Operation = AccountProtocol.SubmitFeedback, Feedback = feedback }, CancellationToken.None)

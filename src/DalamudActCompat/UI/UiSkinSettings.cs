@@ -25,7 +25,7 @@ public sealed class UiSkinSettings
         // cloud backup. Keep them so restoring here and uploading again cannot reset that
         // device's choice; Resolve already renders the default for anything unavailable.
         changed |= UnlockedEasterEggs.RemoveWhere(id =>
-            string.IsNullOrWhiteSpace(id) || SkinCatalog.IsKnown(id) && !SkinCatalog.IsEasterEgg(id) && !SkinCatalog.IsGranted(id)) > 0;
+            string.IsNullOrWhiteSpace(id) || SkinCatalog.IsKnown(id) && !SkinCatalog.IsEarned(id)) > 0;
         if (string.IsNullOrWhiteSpace(SelectedSkin))
         {
             SelectedSkin = SkinCatalog.Default;
@@ -112,9 +112,13 @@ internal static class SkinCatalog
     public static bool IsGranted(string id) => All.Any(skin => skin.Id == id && (skin.Seasonal || skin.Almond));
     public static bool IsUltimate(string id) => All.Any(skin => skin.Id == id && skin.Ultimate);
 
+    // 要先得到才能用的皮肤：送的，和自己找到的探索配色。得到过一次就记在账号上，哪边登录都有。
+    // 绝境战和赞助的皮肤由服务器另外判断，不在这里。
+    public static bool IsEarned(string id) => IsEasterEgg(id) || IsGranted(id);
+
     public static bool IsAvailable(string id, UiSkinSettings settings, bool signedIn, int sponsorTier)
         => All.FirstOrDefault(skin => skin.Id == id) is { } skin &&
-           (!skin.EasterEgg && !IsGranted(id) || settings.UnlockedEasterEggs.Contains(id)) &&
+           (!IsEarned(id) || settings.UnlockedEasterEggs.Contains(id)) &&
            (skin.SponsorTier == 0 || signedIn && sponsorTier >= skin.SponsorTier) &&
            (!skin.Ultimate || signedIn && UltimateUnlocked());
 

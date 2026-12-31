@@ -177,6 +177,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IPlayerState playerState;
     private readonly IGameGui gameGui;
     private readonly UltimateClearState ultimateClearState;
+    private readonly AccountSkinSync accountSkinSync;
     private readonly Channel<HostCommandInvocation> hostCommandQueue =
         Channel.CreateBounded<HostCommandInvocation>(new BoundedChannelOptions(64)
         {
@@ -622,6 +623,7 @@ public sealed class Plugin : IDalamudPlugin
         DactTheme.UltimateAssets = new UltimateSkinAssets(icon =>
             textureProvider.GetFromGameIcon(new GameIconLookup(icon)).TryGetWrap(out var wrap, out _) ? wrap : null);
         ultimateClearState = new UltimateClearState(clientState, playerState);
+        accountSkinSync = new AccountSkinSync(accountClient.ReportSkins);
         SkinCatalog.UltimateUnlocked = () => accountClient.Snapshot is { IsSignedIn: true, ActiveBan: null, UltimateSkinsUnlocked: true };
         liquidGlass = new LiquidGlassRenderer(error => logger.Error(error, "Liquid glass rendering failed; using the fallback surface."));
         DactTheme.GlassRenderer = liquidGlass;
@@ -1314,6 +1316,9 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
         pluginListClicks.BeforeDraw();
+        // 先和账号对一遍，再送节日和联动的：账号上已经有的，不用再提示一次“收到”。
+        var earned = accountClient.Snapshot;
+        if (accountSkinSync.Update(earned.SkinAccountId, earned.OwnedSkins, configuration.Appearance.UnlockedEasterEggs)) SaveConfiguration();
         if (SkinCatalog.ClaimSeasonal(configuration.Appearance, DateTime.Now) is { } gift) settingsWindow.ReceiveSkin(gift);
         if (SkinCatalog.ClaimAlmond(configuration.Appearance, almondPluginRunning) is { } almondGift) settingsWindow.ReceiveSkin(almondGift);
         var fusionSettings = configuration.OverlayFusion ??= new GameUiFusionSettings();

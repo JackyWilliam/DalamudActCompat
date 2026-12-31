@@ -73,9 +73,10 @@ internal static class PortableConfigurationDefaults
             if (configuration is null) return false;
             var defaults = new PluginConfiguration();
             if (configuration.Version > defaults.Version) return false;
-            // DACT adds its gift skins by itself at sign-in, before the first automatic sync. Counted
-            // as a change, it would let an untouched installation push out the player's real backup.
-            configuration.Appearance?.UnlockedEasterEggs?.RemoveWhere(SkinCatalog.IsGranted);
+            // DACT adds gift skins and every skin the account already has by itself at sign-in, before the
+            // first automatic sync. Counted as a change, they would let an untouched installation push
+            // out the player's real backup. Nothing is lost by leaving them out: the account has them.
+            configuration.Appearance?.UnlockedEasterEggs?.RemoveWhere(SkinCatalog.IsEarned);
             var actual = Comparable(configuration);
             if (JToken.DeepEquals(actual, Comparable(defaults))) return true;
             defaults.ApplyMigrations();

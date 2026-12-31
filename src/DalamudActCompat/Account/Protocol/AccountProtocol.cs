@@ -60,6 +60,9 @@ public static class AccountProtocol
     public const string AcknowledgeSponsor = "acknowledge-sponsor";
     public const string CreateInvitation = "create-invitation";
     public const string UltimateClear = "ultimate-clear";
+
+    // Id 是插件看到的 SkinAccountId，Skins 是这台电脑上有、账号上还没有的皮肤。
+    public const string ReportSkins = "report-skins";
     public const string SubmitFeedback = "submit-feedback";
     public const string ListFeedback = "list-feedback";
 
@@ -210,6 +213,7 @@ public sealed class AccountRequest
     public CloudPresenceSettings? Presence { get; init; }
     public CloudDutyActivity? Duty { get; init; }
     public uint? InstanceContentId { get; init; }
+    public IReadOnlyList<string>? Skins { get; init; }
     public CloudFeedbackRequest? Feedback { get; init; }
     public HuntInput? Hunts { get; init; }
 }

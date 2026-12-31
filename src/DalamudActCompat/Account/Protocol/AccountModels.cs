@@ -109,7 +109,9 @@ public sealed record CloudClientSnapshot(
     // 账号 ID：从 1 开始的数字，按注册先后分配，永远不变。旧服务器不返回，为空时界面不显示 ID 和改名。
     string? AccountNumber = null,
     // 下次可以改用户名的时间；为空表示现在就能改。
-    DateTimeOffset? UsernameChangeAvailableAt = null)
+    DateTimeOffset? UsernameChangeAvailableAt = null,
+    // 账号得到过的皮肤，不含绝境战和赞助的。为空表示还没查到，或者服务器还没有这个功能。
+    IReadOnlyList<string>? OwnedSkins = null)
 {
     // A remembered login proves identity, not Discord ownership. Only a status
     // returned for this session may release the runtime and its functional UI.
