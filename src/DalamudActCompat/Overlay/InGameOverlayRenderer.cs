@@ -158,6 +158,11 @@ internal sealed class InGameOverlayRenderer : IDisposable
         {
             flags |= ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoBringToFrontOnFocus;
         }
+        else if (isOverlay && !isEditing && !TakesMouse(host, new Vector2(posX, posY), new Vector2(width, height), !isLocked))
+        {
+            // Decided anew every frame, before the window begins, so the click itself goes to the game.
+            flags |= ImGuiWindowFlags.NoMouseInputs;
+        }
 
         var headerToggled = !lastShowHeaderState.TryGetValue(host, out var prevShowHeader) || prevShowHeader != showHeader;
         lastShowHeaderState[host] = showHeader;
@@ -365,6 +370,24 @@ internal sealed class InGameOverlayRenderer : IDisposable
         draw.PushClipRect(min + new Vector2(padding, padding), max - new Vector2(padding, padding), true);
         draw.AddText(ImGui.GetFont(), ImGui.GetFontSize(), center, ImGui.GetColorU32(DactTheme.Palette.Muted), message, wrapWidth);
         draw.PopClipRect();
+    }
+
+    private bool TakesMouse(IOffscreenOverlayHost host, Vector2 origin, Vector2 size, bool resizable)
+    {
+        var point = ImGui.GetMousePos() - origin;
+        var tracked = lastMouseStates.TryGetValue(host, out var last);
+        var held = tracked && last.Buttons != 0 && BuildButtonsMask() != 0;
+        if (!host.TryGetLatestFrame(out var frame) || OverlayMouseTarget.IsPage(frame, point, size, held, resizable)) return true;
+        if (tracked)
+        {
+            // Tell the page the mouse has left what it was over, or a button there stays highlighted.
+            lastMouseStates.Remove(host);
+            host.ForwardMouseMove(
+                host.ViewportWidth > 0 ? point.X * host.ViewportWidth / size.X : point.X,
+                host.ViewportHeight > 0 ? point.Y * host.ViewportHeight / size.Y : point.Y,
+                0);
+        }
+        return false;
     }
 
     private void DrawInteractiveInputSurface(

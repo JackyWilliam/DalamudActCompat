@@ -337,6 +337,9 @@ public sealed partial class ControlCenterWindow : Window
         Flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoCollapse;
     }
 
+    // Dalamud keeps the window open until the closing fade is over; for the player it is already closed.
+    public bool IsShown => IsOpen && visibilityTransition != VisibilityTransition.Closing;
+
     public void ShowAnimated()
     {
         // Reopened during the close fade: the window never closed as far as Dalamud knows, so it
@@ -363,7 +366,7 @@ public sealed partial class ControlCenterWindow : Window
 
     public void HideAnimated()
     {
-        if (!IsOpen || visibilityTransition == VisibilityTransition.Closing)
+        if (!IsShown)
         {
             return;
         }
@@ -376,7 +379,7 @@ public sealed partial class ControlCenterWindow : Window
 
     public void ToggleAnimated()
     {
-        if (IsOpen && visibilityTransition != VisibilityTransition.Closing)
+        if (IsShown)
         {
             HideAnimated();
         }

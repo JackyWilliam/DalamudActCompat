@@ -73,8 +73,10 @@ public sealed class HuntIntelSettings
     public bool NotifyChanges { get; set; } = true;
     public bool NotifyInDuty { get; set; }
 
-    // 点一条情报后自动过去，要装了 vnavmesh 才起作用。
+    // 点一条情报后自动过去，要装了带路的插件才起作用。
     public bool Travel { get; set; } = true;
+    // 用哪个插件带路。探路者还是 Beta，要玩家自己选。
+    public HuntGuideChoice Guide { get; set; } = HuntGuides.Usual;
 
     public const int SlowestVoice = 50, FastestVoice = 200;
 
@@ -104,6 +106,7 @@ public sealed class HuntIntelSettings
         HiddenExpansions ??= [];
         HiddenTerritories ??= [];
         if (!Enum.IsDefined(Area)) Area = HuntIntelArea.DataCenter;
+        if (!Enum.IsDefined(Guide)) Guide = HuntGuides.Usual;
         VoiceSpeed = Math.Clamp(VoiceSpeed, SlowestVoice, FastestVoice);
     }
 

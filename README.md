@@ -117,7 +117,7 @@ Dalamud 先安装约 31 MiB 的核心包，插件再按缺失项获取 Host、Ca
 | --- | --- |
 | `/actcompat` | 打开或关闭控制中心 |
 | `/actcompat on` / `/actcompat off` | 明确打开 / 关闭控制中心 |
-| `/actcompat meter` | 打开并定位战斗统计 |
+| `/actcompat meter on` / `/actcompat meter off` | 打开 / 关闭战斗统计；`meter toggle` 开着就关、关着就开，只写 `meter` 会打开并移到屏幕中间 |
 | `/actcompat simple on` / `/actcompat simple off` | 进入 / 退出精简模式；精简主页只保留统计窗开关与退出入口 |
 | `/actcompat history` | 打开近期战斗 |
 | `/actcompat logs` | 打开已保存的日志文件列表 |

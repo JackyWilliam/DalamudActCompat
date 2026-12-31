@@ -3,6 +3,7 @@ using Dalamud.Bindings.ImGui;
 using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Compatibility.Cactbot;
 using DalamudActCompat.Core.Models;
+using DalamudActCompat.Overlay;
 using DalamudActCompat.Parser;
 using DalamudActCompat.UI.Kit;
 
@@ -471,6 +472,10 @@ public sealed partial class ControlCenterWindow
             { deleteHtmlOverlay(name); SelectManagedOverlay(null); ImGui.PopID(); return changed; }
             DactUi.Divider();
         }
+        if (name == SelfHostedActRuntime.CactbotTimelineOverlayName && CactbotVoice.IsTimelineAlone(configuration.OverlayWindows))
+            DactUi.Hint(text.Format(
+                $"这个窗口不播报。要听播报，再打开「{OverlayDisplayName(SelfHostedActRuntime.CactbotAlertsOverlayName)}」。",
+                $"This window never speaks. To hear calls, also open {OverlayDisplayName(SelfHostedActRuntime.CactbotAlertsOverlayName)}."));
         switch (overlayDetailsPage)
         {
             case OverlayDetailsPage.General: changed |= DrawManagedOverlayGeneral(name, settings, available); break;

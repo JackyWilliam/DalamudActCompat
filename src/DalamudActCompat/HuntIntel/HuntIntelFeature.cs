@@ -15,6 +15,7 @@ internal sealed class HuntIntelFeature : IDisposable
     // 说什么，以及相对平时的语速。
     private readonly Action<string, int> speak;
     private readonly HuntTravel travel;
+    private readonly HuntGuides guides;
     private readonly HuntOutside outside;
     private readonly UiText words;
     private readonly HuntLateLink lateLink;
@@ -24,7 +25,7 @@ internal sealed class HuntIntelFeature : IDisposable
     public HuntIntelFeature(PluginConfiguration configuration, UiText text, IHuntGame game, IHuntNames names,
         Func<AccountRequest, CancellationToken, Task<AccountResponse>> send, Func<int> programRuns,
         Action<HuntItem> openMap, Action<HuntChatLine> print, Action<string, int> speak, Action<string> warn,
-        IHuntTravelGame travelGame, HuntOutside outside)
+        HuntTravelParts travelParts, HuntOutside outside)
     {
         this.configuration = configuration;
         this.openMap = openMap;
@@ -34,7 +35,8 @@ internal sealed class HuntIntelFeature : IDisposable
         words = text;
         Names = names;
         Text = new HuntText(text, names);
-        travel = new HuntTravel(() => Settings, travelGame, Text, text, Say);
+        guides = new HuntGuides(() => Settings, travelParts.Guides);
+        travel = new HuntTravel(() => Settings, travelParts.Player, guides.Choose, Text, text, Say);
         overlay = new HuntAlertOverlay(text, Open, () => OpenList?.Invoke(), StopTravel);
         service = new HuntIntelService(() => Settings, game, send, programRuns, Show, warn);
         lateLink = new HuntLateLink(() => View, KeepListOpen, world => Settings.Covers(world, World, DataCenterWorlds), () => ServerTime);
@@ -55,10 +57,11 @@ internal sealed class HuntIntelFeature : IDisposable
     public Action? OpenList { get; set; }
     // 正要去哪里；没有在路上时是空的。
     public HuntItem? TravelTarget => travel.Target;
-    public HelperPlugin Navigation => travel.Navigation;
-    public HelperPlugin WorldTravel => travel.WorldTravel;
+    public HelperPlugin Navigation => guides[HuntGuides.Usual].Navigator.State;
+    public HelperPlugin WorldTravel => guides[HuntGuides.Usual].Worlds.State;
+    public HelperPlugin Pathfinder => guides[HuntGuideChoice.Pathfinder].Navigator.State;
     // 点一条情报是不是真的会过去。
-    public bool Travels => Settings.Travel && Navigation == HelperPlugin.On;
+    public bool Travels => Settings.Travel && guides.Choose().Navigator.State == HelperPlugin.On;
     public long ServerTime => outside.ServerTime();
     public HuntVoice Voice => outside.Voice();
     // 国服和国际服的卫月把插件仓库放在不同的地方。

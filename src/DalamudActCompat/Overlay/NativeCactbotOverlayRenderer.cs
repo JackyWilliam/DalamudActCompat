@@ -111,6 +111,12 @@ internal sealed class NativeCactbotOverlayRenderer
         {
             flags |= ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoBringToFrontOnFocus;
         }
+        else if (!isInteractiveLayout)
+        {
+            // The timeline and alerts are only read. Locked in place, nothing here answers a click,
+            // so the mouse stays with the game (反馈 037c7f73, 2026-12-30).
+            flags |= ImGuiWindowFlags.NoMouseInputs;
+        }
 
         ImGui.SetNextWindowPos(new Vector2(posX, posY), isInteractiveLayout ? ImGuiCond.Appearing : ImGuiCond.Always);
         ImGui.SetNextWindowSize(new Vector2(width, height), isInteractiveLayout ? ImGuiCond.Appearing : ImGuiCond.Always);

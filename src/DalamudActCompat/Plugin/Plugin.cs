@@ -107,6 +107,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly StatusWindow statusWindow;
     private readonly HostMemoryProtectionNotices memoryProtectionNotices = new();
     private readonly LauncherWindow launcherWindow;
+    private readonly StandingWindows meterWindows;
+    private readonly StandingWindows launcherButton;
+    private readonly PluginListClicks pluginListClicks;
     private readonly InterfaceFrame interfaceFrame;
     private readonly CoreResourceDownloadWindow coreResourceDownloadWindow;
     private readonly ThirdPartyPluginNoticeWindow thirdPartyPluginNoticeWindow;
@@ -681,7 +684,6 @@ public sealed class Plugin : IDalamudPlugin
             (combatantId, tab) => combatDetailWindow.OpenForCombatant(combatantId, tab),
             SendEncounterSummaryToChat,
             () => settingsWindow?.OpenHistory(0));
-        meterWindow.IsOpen = configuration.Meter.IsVisible;
         horizontalMeterWindow = new HorizontalMeterWindow(
             meterService,
             configuration,
@@ -926,7 +928,7 @@ public sealed class Plugin : IDalamudPlugin
                 () => CloudBackupRegions.Code(ResolveGameRegionSelection().ClientRegion), logger.Warning),
             new DalamudActCompat.HuntIntel.HuntNames(dataManager), accountClient.SendAsync, () => accountClient.ReadyRun,
             huntLinks.OpenMap, huntLinks.Print, (speech, speed) => nativeAudioManager.Speak(speech, speedPercent: speed), logger.Warning,
-            new DalamudActCompat.HuntIntel.HuntTravelGame(services.PluginInterface, clientState, playerState, objectTable, condition, partyList, aetheryteList, dataManager, logger.Warning),
+            DalamudActCompat.HuntIntel.HuntTravelParts.Create(services.PluginInterface, clientState, playerState, objectTable, condition, partyList, aetheryteList, dataManager, text, logger.Warning),
             CreateHuntOutside());
         huntMessages = new DalamudActCompat.HuntIntel.HuntGameMessages(chatGui, huntIntel.Hear, logger.Warning);
         settingsWindow.Hunts = huntIntel;
@@ -1066,9 +1068,11 @@ public sealed class Plugin : IDalamudPlugin
             text,
             settingsWindow.ToggleAnimated,
             ToggleMeter,
-            SaveConfiguration)
+            SaveConfiguration);
+        launcherButton = new StandingWindows(launcherWindow) { IsOpen = true };
+        meterWindows = new StandingWindows(meterWindow, horizontalMeterWindow, roleSplitDamageWindow, roleSplitHealerWindow)
         {
-            IsOpen = true,
+            IsOpen = configuration.Meter.IsVisible,
         };
         simplifiedHomeWindow = new SimplifiedHomeWindow(
             configuration,
@@ -1076,6 +1080,11 @@ public sealed class Plugin : IDalamudPlugin
             text,
             SetMeterVisible,
             () => SetSimplifiedMode(false));
+        pluginListClicks = new PluginListClicks(
+            [meterWindows, launcherButton],
+            () => settingsWindow.IsShown || simplifiedHomeWindow.IsOpen,
+            OpenConfigUi,
+            CloseMainWindow);
         meterWindowSystem.AddWindow(meterWindow);
         meterWindowSystem.AddWindow(horizontalMeterWindow);
         meterWindowSystem.AddWindow(roleSplitDamageWindow);
@@ -1114,7 +1123,7 @@ public sealed class Plugin : IDalamudPlugin
         pluginInterface.UiBuilder.OpenMainUi += OpenMainUi;
         commandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Control Center. Args: on, off, meter, detail, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
+            HelpMessage = "Open Control Center. Args: on, off, meter [on|off|toggle], detail, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
         });
         searchIpc = new SearchIpc(pluginInterface, settingsWindow, IsDactAccessAllowed);
         calloutIpc = new CalloutIpc(pluginInterface, nativeAudioManager, IsDactAccessAllowed, logger);
@@ -1299,6 +1308,7 @@ public sealed class Plugin : IDalamudPlugin
             DrawHuntAlerts();
             return;
         }
+        pluginListClicks.BeforeDraw();
         if (SkinCatalog.ClaimSeasonal(configuration.Appearance, DateTime.Now) is { } gift) settingsWindow.ReceiveSkin(gift);
         if (SkinCatalog.ClaimAlmond(configuration.Appearance, almondPluginRunning) is { } almondGift) settingsWindow.ReceiveSkin(almondGift);
         var fusionSettings = configuration.OverlayFusion ??= new GameUiFusionSettings();
@@ -1623,14 +1633,11 @@ public sealed class Plugin : IDalamudPlugin
         friendsUi.Hide();
         triggernometryNativeBridge.Clear();
         pictoActOverlay.Clear();
-        meterWindow.IsOpen = false;
-        horizontalMeterWindow.IsOpen = false;
-        roleSplitDamageWindow.IsOpen = false;
-        roleSplitHealerWindow.IsOpen = false;
+        meterWindows.IsOpen = false;
         statusWindow.IsOpen = false;
         // Help stays open: it is static guidance, and the sign-in page's help button opens it
         // before the account is ready.
-        launcherWindow.IsOpen = false;
+        launcherButton.IsOpen = false;
         thirdPartyPluginNoticeWindow.IsOpen = false;
         day0HookNoticeWindow.CloseWithoutAcknowledging();
         meterStyleEditorWindow.IsOpen = false;
@@ -1646,11 +1653,8 @@ public sealed class Plugin : IDalamudPlugin
         fflogsEstimateService.NotifyTerritoryChanged(
             services.ClientState.TerritoryType,
             zoneNameLocalizer.Localize(services.ClientState.TerritoryType, string.Empty));
-        meterWindow.IsOpen = configuration.Meter.IsVisible;
-        horizontalMeterWindow.IsOpen = configuration.Meter.IsVisible;
-        roleSplitDamageWindow.IsOpen = configuration.Meter.IsVisible;
-        roleSplitHealerWindow.IsOpen = configuration.Meter.IsVisible;
-        launcherWindow.IsOpen = true;
+        meterWindows.IsOpen = configuration.Meter.IsVisible;
+        launcherButton.IsOpen = true;
         thirdPartyPluginNoticeWindow.OpenRequiredAfterPluginUpdateWhenPending();
         TryStartAutomaticBundledPluginUpdateCheck();
         if (configuration.SimplifiedModeEnabled)
@@ -1702,14 +1706,11 @@ public sealed class Plugin : IDalamudPlugin
         {
             triggernometryNativeBridge.Clear();
             pictoActOverlay.Clear();
-            meterWindow.IsOpen = false;
-            horizontalMeterWindow.IsOpen = false;
-            roleSplitDamageWindow.IsOpen = false;
-            roleSplitHealerWindow.IsOpen = false;
+            meterWindows.IsOpen = false;
             settingsWindow.IsOpen = false;
             statusWindow.IsOpen = false;
             helpWindow.IsOpen = false;
-            launcherWindow.IsOpen = false;
+            launcherButton.IsOpen = false;
             thirdPartyPluginNoticeWindow.IsOpen = false;
             meterStyleEditorWindow.IsOpen = false;
             simplifiedHomeWindow.IsOpen = false;
@@ -1914,7 +1915,13 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     private void OpenMainUi()
-        => OpenConfigUi();
+        => pluginListClicks.OnOpenRequested();
+
+    private void CloseMainWindow()
+    {
+        settingsWindow.HideAnimated();
+        simplifiedHomeWindow.IsOpen = false;
+    }
 
     private void OpenMeter()
     {
@@ -1957,10 +1964,7 @@ public sealed class Plugin : IDalamudPlugin
     private void SetMeterVisible(bool visible)
     {
         configuration.Meter.IsVisible = visible;
-        meterWindow.IsOpen = visible;
-        horizontalMeterWindow.IsOpen = visible;
-        roleSplitDamageWindow.IsOpen = visible;
-        roleSplitHealerWindow.IsOpen = visible;
+        meterWindows.IsOpen = visible;
         SaveConfiguration();
     }
 
@@ -2010,7 +2014,7 @@ public sealed class Plugin : IDalamudPlugin
         settingsWindow.IsOpen = false;
         statusWindow.IsOpen = false;
         helpWindow.IsOpen = false;
-        launcherWindow.IsOpen = false;
+        launcherButton.IsOpen = false;
         thirdPartyPluginNoticeWindow.IsOpen = false;
         day0HookNoticeWindow.CloseWithoutAcknowledging();
         meterStyleEditorWindow.IsOpen = false;
@@ -2018,10 +2022,7 @@ public sealed class Plugin : IDalamudPlugin
         // Restoring account access should not open the simplified home either.
         // Explicitly entering simplified mode still opens it via the default above.
         simplifiedHomeWindow.IsOpen = openHome;
-        meterWindow.IsOpen = configuration.Meter.IsVisible;
-        horizontalMeterWindow.IsOpen = configuration.Meter.IsVisible;
-        roleSplitDamageWindow.IsOpen = configuration.Meter.IsVisible;
-        roleSplitHealerWindow.IsOpen = configuration.Meter.IsVisible;
+        meterWindows.IsOpen = configuration.Meter.IsVisible;
     }
 
     private void RestoreWindowsAfterSimplifiedMode()
@@ -2029,7 +2030,7 @@ public sealed class Plugin : IDalamudPlugin
         simplifiedHomeWindow.IsOpen = false;
         if (simplifiedWindowSnapshot is not { } snapshot)
         {
-            launcherWindow.IsOpen = true;
+            launcherButton.IsOpen = true;
             return;
         }
 
@@ -2037,7 +2038,7 @@ public sealed class Plugin : IDalamudPlugin
         if (snapshot.Status) OpenStatusWindow("leaving simplified mode");
         else statusWindow.IsOpen = false;
         helpWindow.IsOpen = snapshot.Help;
-        launcherWindow.IsOpen = snapshot.Launcher;
+        launcherButton.IsOpen = snapshot.Launcher;
         thirdPartyPluginNoticeWindow.IsOpen = snapshot.ThirdPartyNotice;
         meterStyleEditorWindow.IsOpen = snapshot.MeterStyleEditor;
         simplifiedWindowSnapshot = null;
@@ -2200,6 +2201,9 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "install":
                 InstallActPlugin(remainder);
+                break;
+            case "meter" when MeterCommand.Parse(remainder) is { } action:
+                SetMeterVisible(action == MeterCommandAction.Toggle ? !configuration.Meter.IsVisible : action == MeterCommandAction.Show);
                 break;
             case "meter":
                 OpenMeter();

@@ -136,25 +136,7 @@ internal static class SoftWrapText
     {
         var shown = before.Display;
         cursor = Math.Clamp(cursor, 0, edited.Length);
-        // Typing, pasting and deleting leave the caret at the end of the change, so everything
-        // after the caret is the unchanged tail when it matches. That settles ties in favour of
-        // the caret, e.g. Enter typed just before a wrap break shows the same text as Enter
-        // typed just after it.
-        var suffix = 0;
-        var afterCaret = edited.Length - cursor;
-        if (afterCaret <= shown.Length && edited.AsSpan(cursor).SequenceEqual(shown.AsSpan(shown.Length - afterCaret)))
-        {
-            suffix = afterCaret;
-        }
-        else
-        {
-            while (suffix < shown.Length && suffix < edited.Length &&
-                   shown[shown.Length - 1 - suffix] == edited[edited.Length - 1 - suffix])
-                suffix++;
-        }
-        var prefix = 0;
-        var shortest = Math.Min(shown.Length, edited.Length) - suffix;
-        while (prefix < shortest && shown[prefix] == edited[prefix]) prefix++;
+        var (prefix, suffix) = Unchanged(shown, edited, cursor);
 
         var oldText = Strip(shown, before.SoftBreaks);
         var removedStart = ToText(prefix, before.SoftBreaks);
@@ -185,6 +167,44 @@ internal static class SoftWrapText
         else textCursor = removedStart + kept.Length + ToText(cursor - inserted.Length + (shown.Length - suffix - prefix), before.SoftBreaks) - removedEnd;
         var text = head + kept + tail;
         return (text, Math.Clamp(textCursor, 0, text.Length));
+    }
+
+    // How much of the shown text is untouched before and after an edit.
+    private static (int Prefix, int Suffix) Unchanged(string shown, string edited, int cursor)
+    {
+        // Typing, pasting and deleting leave the caret at the end of the change, so everything
+        // after the caret is the unchanged tail when it matches. That settles ties in favour of
+        // the caret, e.g. Enter typed just before a wrap break shows the same text as Enter
+        // typed just after it.
+        var suffix = 0;
+        var afterCaret = edited.Length - cursor;
+        if (afterCaret <= shown.Length && edited.AsSpan(cursor).SequenceEqual(shown.AsSpan(shown.Length - afterCaret)))
+        {
+            suffix = afterCaret;
+        }
+        else
+        {
+            while (suffix < shown.Length && suffix < edited.Length &&
+                   shown[shown.Length - 1 - suffix] == edited[edited.Length - 1 - suffix])
+                suffix++;
+        }
+        var prefix = 0;
+        var shortest = Math.Min(shown.Length, edited.Length) - suffix;
+        while (prefix < shortest && shown[prefix] == edited[prefix]) prefix++;
+        return (prefix, suffix);
+    }
+
+    // The layout of the box content after an edit, without wrapping it again: the wrap breaks that
+    // survived the edit, at their new places. For content that must be left as it is for now.
+    internal static Layout Follow(Layout before, string edited, int cursor)
+    {
+        var (prefix, suffix) = Unchanged(before.Display, edited, Math.Clamp(cursor, 0, edited.Length));
+        var tail = before.Display.Length - suffix;
+        var moved = edited.Length - before.Display.Length;
+        return new Layout(edited, before.SoftBreaks
+            .Where(at => at < prefix || at >= tail)
+            .Select(at => at < prefix ? at : at + moved)
+            .ToArray());
     }
 
     // Characters are measured and removed whole: a surrogate pair is one unit.

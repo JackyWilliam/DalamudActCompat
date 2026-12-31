@@ -179,6 +179,7 @@ internal sealed class LegacyPluginRuntime : IDisposable
         {
             Console.WriteLine(recoveryMessage);
         }
+        HostPluginBridge.KeepTriggernometryPartyOrderIn(Path.Combine(configRoot, "Config", "Triggernometry.party-order.json"));
 
         if (!matchaOnly && !genericOnly && FoxTtsConfigurationDefaults.Ensure(configRoot))
         {

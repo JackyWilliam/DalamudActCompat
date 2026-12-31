@@ -2063,6 +2063,7 @@ public static partial class LegacyAssemblyRewriter
         UseFallbackDnsForTriggernometry(module);
         KeepTriggernometryStartupUnattended(module);
         SkipRepeatedTriggernometryScriptFailures(module);
+        KeepTriggernometryPartyOrder(module);
         ObserveTriggernometryDrawingPipeline(module);
 
         var repositoryUpdate = module.Types

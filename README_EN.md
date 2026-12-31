@@ -115,7 +115,7 @@ Game region defaults to the native client-region value exposed by the game's Fra
 | --- | --- |
 | `/actcompat` | Open or close the Control Center |
 | `/actcompat on` / `/actcompat off` | Explicitly open / close the Control Center |
-| `/actcompat meter` | Open and locate the Combat Meter |
+| `/actcompat meter on` / `/actcompat meter off` | Open / close the Combat Meter; `meter toggle` switches between the two, `meter` alone opens it in the middle of the screen |
 | `/actcompat simple on` / `/actcompat simple off` | Enter / leave Simplified mode; its home page only toggles the meter or exits the mode |
 | `/actcompat history` | Open recent encounters |
 | `/actcompat logs` | Open the saved log-file list |

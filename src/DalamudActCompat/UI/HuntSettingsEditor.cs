@@ -26,15 +26,11 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text, bo
     // The heights of the kit's checkboxes and segments, so that the name beside them lines up.
     private const float CheckHeight = 24;
     private const float SegmentHeight = 32;
-    private const float ButtonHeight = 30;
-    private const float PillHeight = 22;
     private readonly HuntTargetTrees trees = new(hunts, text, treesOpen);
+    private readonly HuntTravelSettings travel = new(hunts, text);
     private IReadOnlyList<(string DataCenter, IReadOnlyList<int> Worlds)> worlds = [];
     private bool eachMapOpen;
     private bool eachWorldOpen;
-    // Which installation steps the player unfolded or folded, by plugin.
-    private readonly Dictionary<string, bool> helperSteps = [];
-    private string? copiedRepository;
     private readonly FateSearch favouriteSearch = new();
     private readonly FateSearch hiddenSearch = new();
 
@@ -57,7 +53,7 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text, bo
     {
         HuntSettingsGroup.Targets => Targets(),
         HuntSettingsGroup.Alerts => Alerts(),
-        HuntSettingsGroup.Travel => Travel(),
+        HuntSettingsGroup.Travel => travel.Draw(),
         _ => Sharing(),
     };
 
@@ -255,109 +251,6 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text, bo
             _ => string.Empty,
         });
         return changed;
-    }
-
-    private bool Travel()
-    {
-        var settings = Settings;
-        var way = settings.Travel ? 0 : 1;
-        var changed = DactUi.Segmented("##hunts-travel", [text.Get("自动过去", "Travel there"), text.Get("只在地图上标出", "Only flag it on the map")], ref way);
-        if (changed) settings.Travel = way == 0;
-        if (!settings.Travel) return changed;
-        DactUi.Hint(text.Get("在别的地图会先传送，照常花金币。想停下，点屏幕边上的「正在前往」。",
-            "For another map it teleports first, at the usual cost. To stop, click On the way at the screen edge."));
-        Helpers();
-        return changed;
-    }
-
-    // The two plugins travelling relies on, always listed by name: with both of them running, nothing
-    // used to say that they are there or where their own settings are.
-    internal void Helpers()
-    {
-        // Without the first one nothing travels, so how to install it is not hidden behind a click.
-        Helper(HuntTravelGame.NavigationName, HuntTravelGame.NavigationRepository, hunts.Navigation, true,
-            text.Format($"自动寻路（{HuntTravelGame.NavigationName}）", $"Travelling there ({HuntTravelGame.NavigationName})"),
-            hunts.Navigation == HelperPlugin.On
-                ? text.Get("点一条情报，角色就会自己骑上坐骑过去。", "Click a report and your character mounts up and goes there by itself.")
-                : text.Get("有了它，点一条情报，角色就会自己过去。现在点了只会标在地图上。", "With it, your character goes to a report you click by itself. For now a click only flags it on the map."));
-        Helper(HuntTravelGame.WorldTravelName, HuntTravelGame.WorldTravelRepository, hunts.WorldTravel, false,
-            text.Format($"自动换服务器（{HuntTravelGame.WorldTravelName}）", $"Changing worlds ({HuntTravelGame.WorldTravelName})"),
-            hunts.WorldTravel == HelperPlugin.On
-                ? text.Get("目标在别的服务器，会先换过去。在小队里或正在招募时不会换。",
-                    "For a target on another world it changes worlds first, but never while you are in a party or recruiting.")
-                : text.Get("有了它，目标在别的服务器时会自动换过去。现在要你自己先换。", "With it, worlds are changed for you when the target is on another one. For now, change there yourself first."));
-    }
-
-    // One plugin: what it does comes first, as its name alone tells most players nothing. Then its
-    // state, and on the right the one thing to do about it.
-    private void Helper(string plugin, string repository, HelperPlugin state, bool showMissing, string name, string purpose)
-    {
-        var open = helperSteps.GetValueOrDefault(plugin, showMissing);
-        var (pill, tone, action) = state switch
-        {
-            HelperPlugin.On => (text.Get("已打开", "On"), PillTone.Ok, text.Get("打开它的设置", "Open its settings")),
-            HelperPlugin.Off => (text.Get("没打开", "Switched off"), PillTone.Warn, text.Get("去打开", "Switch it on")),
-            _ => (text.Get("没装", "Not installed"), PillTone.Warn, open ? text.Get("收起", "Hide") : text.Get("怎么装", "How to install")),
-        };
-        ImGui.BeginGroup();
-        using (DactUi.Gap(4))
-        {
-            var start = ImGui.GetCursorScreenPos();
-            var width = ImGui.GetContentRegionAvail().X;
-            var height = ButtonHeight * DactUi.S;
-            var nameWidth = DactUi.TextWidth(name);
-            var button = DactUi.ButtonWidth(action);
-            // In a narrow card with a long translation the button goes below instead of over the state.
-            var beside = nameWidth + DactUi.PillWidth(pill) + button + 20 * DactUi.S <= width;
-            if (beside)
-            {
-                ImGui.SetCursorScreenPos(start + new Vector2(width - button, 0));
-                Act();
-            }
-            ImGui.SetCursorScreenPos(start + new Vector2(0, MathF.Round((height - ImGui.GetTextLineHeight()) * .5f)));
-            DactUi.Text(name);
-            ImGui.SetCursorScreenPos(start + new Vector2(nameWidth + 8 * DactUi.S, (height - PillHeight * DactUi.S) * .5f));
-            DactUi.Pill(pill, tone);
-            // Claimed last, like in the kit's own rows: moving back past it would add a gap.
-            ImGui.SetCursorScreenPos(start);
-            ImGui.Dummy(new Vector2(width, height));
-            DactUi.Hint(purpose);
-            if (!beside) Act();
-        }
-        ImGui.EndGroup();
-        if (state == HelperPlugin.Missing && open)
-            InstallSteps(plugin, repository, text.Format($"在插件安装器里搜索 {plugin}，安装并打开。", $"Search for {plugin} in the plugin installer, install it and switch it on."));
-
-        void Act()
-        {
-            if (!DactUi.Button(action + "##hunts-helper-" + plugin)) return;
-            if (state == HelperPlugin.On) hunts.OpenPlugin(plugin);
-            else if (state == HelperPlugin.Off) hunts.OpenInstaller(plugin, true);
-            else helperSteps[plugin] = !open;
-        }
-    }
-
-    private void InstallSteps(string plugin, string repository, string last)
-    {
-        DactUi.StepsPanel([
-            text.Format($"复制库链：{repository}", $"Copy the repository link: {repository}"),
-            hunts.RepositoriesUnderPlugins
-                ? text.Get("打开卫月设置的「插件 → 插件仓库」，粘贴进去，点加号，再保存。", "In the Dalamud settings under Plugins, Repositories, paste it, click the plus and save.")
-                : text.Get("打开卫月设置的「Experimental」，粘贴到自定义插件仓库里，点加号，再保存。", "In the Dalamud settings under Experimental, paste it into Custom Plugin Repositories, click the plus and save."),
-            last,
-        ]);
-        var copy = copiedRepository == repository ? text.Get("已复制", "Copied") : text.Get("复制库链", "Copy the link");
-        if (DactUi.Button($"{copy}##hunts-copy-{plugin}", ButtonKind.Primary))
-        {
-            ImGui.SetClipboardText(repository);
-            copiedRepository = repository;
-        }
-        var repositories = text.Get("打开卫月设置", "Open Dalamud settings");
-        DactUi.SameLineIfFits(DactUi.ButtonWidth(repositories));
-        if (DactUi.Button(repositories + "##hunts-settings-" + plugin)) hunts.OpenRepositories();
-        var installer = text.Get("打开插件安装器", "Open the installer");
-        DactUi.SameLineIfFits(DactUi.ButtonWidth(installer));
-        if (DactUi.Button(installer + "##hunts-install-" + plugin)) hunts.OpenInstaller(plugin, false);
     }
 
     private bool Sharing()

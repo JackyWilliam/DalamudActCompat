@@ -6,8 +6,8 @@ namespace DalamudActCompat.UI.Kit;
 
 // A multi-line text box that wraps long lines (see SoftWrapText). ImGui owns a private copy of
 // the text while the box is being typed in, so the wrapped copy is rebuilt from outside only while
-// the box is idle; during typing every edit is re-wrapped inside ImGui's edit callback, which is
-// the one place the box's own buffer and caret can be replaced.
+// the box is idle; during typing every edit is re-wrapped inside ImGui's callback, which is the
+// one place the box's own buffer and caret can be replaced.
 internal static class SoftWrapTextBox
 {
     private sealed class State
@@ -69,30 +69,44 @@ internal static class SoftWrapTextBox
     {
         var bytes = data.BufTextSpan;
         var shown = Encoding.UTF8.GetString(bytes);
+        var start = CharIndex(bytes, Math.Min(data.SelectionStart, data.SelectionEnd));
+        var end = CharIndex(bytes, Math.Max(data.SelectionStart, data.SelectionEnd));
 
-        if (data.EventFlag == ImGuiInputTextFlags.CallbackAlways)
-        {
-            var start = CharIndex(bytes, Math.Min(data.SelectionStart, data.SelectionEnd));
-            var end = CharIndex(bytes, Math.Max(data.SelectionStart, data.SelectionEnd));
+        // Compared instead of waiting for the edit event: Dalamud's input method writes Chinese
+        // straight into ImGui's buffer, and ImGui raises no edit event for that. Those characters
+        // showed in the box but never reached the text, and were gone once the box lost focus.
+        if (!string.Equals(shown, state.Layout.Display, StringComparison.Ordinal))
+            TakeEdit(data, state, maxBytes, shown, CharIndex(bytes, data.CursorPos), selecting: start != end);
+        else if (data.EventFlag == ImGuiInputTextFlags.CallbackAlways)
             state.Selection = start == end ? null : SoftWrapText.Strip(shown, state.Layout.SoftBreaks, start, end);
-            return 0;
+        return 0;
+    }
+
+    private static unsafe void TakeEdit(ImGuiInputTextCallbackDataPtr data, State state, int maxBytes, string shown, int cursor, bool selecting)
+    {
+        var (text, caret) = SoftWrapText.ApplyEdit(state.Layout, shown, cursor, ImGui.IsKeyDown(ImGuiKey.Delete), maxBytes);
+        state.Text = text;
+        // Only an unfinished input-method composition leaves text selected after a change. Dalamud
+        // replaces it by undoing its last write, and would undo a new wrap instead: take the text
+        // as it is and wrap once the word is chosen. Text over the limit still has to go at once.
+        var composing = SoftWrapText.Follow(state.Layout, shown, cursor);
+        if (selecting && string.Equals(SoftWrapText.Strip(composing.Display, composing.SoftBreaks), text, StringComparison.Ordinal))
+        {
+            state.Layout = composing;
+            return;
         }
 
-        var (text, cursor) = SoftWrapText.ApplyEdit(state.Layout, shown, CharIndex(bytes, data.CursorPos),
-            ImGui.IsKeyDown(ImGuiKey.Delete), maxBytes);
         var layout = WrapToFit(text, state.Width, Capacity(maxBytes));
-        state.Text = text;
         state.Layout = layout;
         if (!string.Equals(layout.Display, shown, StringComparison.Ordinal))
         {
             data.DeleteChars(0, data.BufTextLen);
             data.InsertChars(0, layout.Display);
         }
-        var caret = Encoding.UTF8.GetByteCount(layout.Display.AsSpan(0, SoftWrapText.ToDisplay(cursor, layout)));
-        data.CursorPos = caret;
-        data.SelectionStart = caret;
-        data.SelectionEnd = caret;
-        return 0;
+        var position = Encoding.UTF8.GetByteCount(layout.Display.AsSpan(0, SoftWrapText.ToDisplay(caret, layout)));
+        data.CursorPos = position;
+        data.SelectionStart = position;
+        data.SelectionEnd = position;
     }
 
     // ImGui reports caret and selection as UTF-8 byte offsets.

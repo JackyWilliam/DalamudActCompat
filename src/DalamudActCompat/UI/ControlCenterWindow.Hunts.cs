@@ -43,6 +43,7 @@ public sealed partial class ControlCenterWindow
         Option("游戏不在前台时的 Windows 通知和语音", "Windows notification and voice while the game is in the background", HuntSettingsGroup.Alerts);
         Option("关掉不想看的 FATE", "Hide FATEs you do not want", HuntSettingsGroup.Targets, true);
         Option("点狩猎情报后自动寻路过去、换服务器（vnavmesh、Lifestream）", "Travel to a hunt report by clicking it, also on another world (vnavmesh, Lifestream)", HuntSettingsGroup.Travel);
+        Option("用探路者带路（Beta）", "Let Pathfinder lead the way (Beta)", HuntSettingsGroup.Travel);
         Option("收藏的 FATE", "Favourite FATEs", HuntSettingsGroup.Targets, true);
         Option("接收哪些大区和服务器的狩猎情报", "Data centers and worlds to receive hunt intel from", HuntSettingsGroup.Targets);
         help("狩猎情报", "Hunt intel", "HuntIntel");

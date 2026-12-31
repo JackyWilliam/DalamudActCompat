@@ -50,6 +50,8 @@ public sealed partial class HelpWindow
                 "To stop, click On the way at the screen edge, also in combat, or type /vnav stop in chat. To stop as soon as you move yourself, switch on that option in vnavmesh's own settings. If the game has already queued you for another world, it still takes you there."),
             text.Get("第一次去一张地图，vnavmesh 要先准备路线，可能要等半分钟到几分钟，屏幕边上会写着准备到几成；以后再去就快了。只知道在哪张地图、不知道具体位置的，到了地图就停下，并写明原因。",
                 "On your first visit to a map, vnavmesh has to prepare the route, which can take from half a minute to several minutes; the screen edge shows how far it is. Later visits are quick. When only the map is known and not the exact spot, it stops at the map and says why."),
+            text.Get("在「设置 → 点一条情报后」里可以换成探路者带路（Beta）。它自己会换服务器，也会走进没有以太之光的地图；想停下，点「正在前往」或输入 /pathfinder stop。Beta 就是还在测试，可能走错、卡住或停在半路，不好用就换回 vnavmesh。",
+                "Under Settings, When you click a report, you can let Pathfinder lead the way instead (Beta). It changes worlds by itself and also walks into maps without an aetheryte. To stop, click On the way or type /pathfinder stop. Beta means it is still being tested: it may take a wrong turn, get stuck or stop on the way. If it does, switch back to vnavmesh."),
             text.Get("狩猎怪会停在 20 米外，不会替你开怪。不想自动移动，就在同一个地方关掉。",
                 "It stops 20 yalms from a mark and never attacks for you. If you do not want to be moved, switch it off in the same place.")));
         DrawCard("help-hunts-kills", text.Get("上次击杀", "Last kills"), () => Bullets(

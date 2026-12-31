@@ -44,6 +44,8 @@ internal static class DactUi
 
     // ---- Tooltip
 
+    private static readonly Vector2 TooltipPadding = new(10, 7);
+
     // DACT's hover help. 艾欧泽亚 draws it as a piece of the game's own window (paper and metal
     // rim) behind the text, like its windows. A rim laid over ImGui's tooltip afterwards sat inside
     // the tooltip's own fill and border and squeezed the window sprite (user: 位置不对). Other
@@ -52,7 +54,7 @@ internal static class DactUi
     {
         if (P.Vapor)
         {
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10, 7) * S);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, TooltipPadding * S);
             ImGui.PushStyleVar(ImGuiStyleVar.PopupBorderSize, 0);
             ImGui.PushStyleColor(ImGuiCol.PopupBg, Vector4.Zero);
             ImGuiP.BeginTooltipEx(ImGuiTooltipFlags.OverridePreviousTooltip, ImGuiWindowFlags.None);
@@ -69,7 +71,12 @@ internal static class DactUi
         }
         if (!P.Light || DactTheme.GameAssets is not { HasWindowTextures: true } game)
         {
+            // ImGui's tooltip takes the padding pushed for the window it is called from. The quick
+            // button, the control center and most other windows push none, which left the text on
+            // the very edge.
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, TooltipPadding * S);
             ImGui.SetTooltip(text);
+            ImGui.PopStyleVar();
             return;
         }
         var scale = GameSkinAssets.Scale;
