@@ -2979,9 +2979,9 @@
   "Travelling and changing worlds (Pathfinder)": "自動移動とワールド移動（Pathfinder）",
   "Click a report and it changes worlds, mounts up and goes there. It also walks into maps without an aetheryte.": "情報をクリックすると、ワールドを移動し、マウントに乗って向かいます。エーテライトのないマップにも自分で歩いて入ります。",
   "Used once it is switched on. For now vnavmesh leads the way.": "オンにすると使われます。それまでは vnavmesh が案内します。",
-  "Pathfinder has not been released yet. Without it, vnavmesh leads the way.": "Pathfinder はまだ公開されていません。入っていないときは vnavmesh が案内します。",
+  "Used once it is installed. For now vnavmesh leads the way.": "入れると使われます。それまでは vnavmesh が案内します。",
   "Beta means it is still being tested: it may take a wrong turn, get stuck or stop on the way. You can switch back to vnavmesh above at any time. It does not work in duties, the Occult Crescent, Bozja or Eureka, where vnavmesh is used instead. Changing instances still takes Lifestream.": "ベータはまだテスト中という意味です。道を間違えたり、引っかかったり、途中で止まったりすることがあります。上でいつでも vnavmesh に戻せます。コンテンツ内、三日月島、ボズヤ、エウレカでは動かないため、自動で vnavmesh を使います。インスタンスの切り替えには引き続き Lifestream が必要です。",
   "Let Pathfinder lead the way (Beta)": "Pathfinder に案内させる（ベータ）",
-  "Under Settings, When you click a report, you can let Pathfinder lead the way instead (Beta). It changes worlds by itself and also walks into maps without an aetheryte. To stop, click On the way or type /pathfinder stop. Beta means it is still being tested: it may take a wrong turn, get stuck or stop on the way. If it does, switch back to vnavmesh.": "「設定」の「情報をクリックしたとき」で、案内を Pathfinder（ベータ）に変えられます。ワールドも自分で移動し、エーテライトのないマップにも歩いて入ります。止めるには「移動中」をクリックするか、/pathfinder stop と入力します。ベータはまだテスト中という意味で、道を間違えたり、引っかかったり、途中で止まったりすることがあります。うまくいかないときは vnavmesh に戻してください。",
+  "Under Settings, When you click a report, you can let Pathfinder lead the way instead (Beta). It changes worlds by itself and also walks into maps without an aetheryte. To stop, click On the way or type /findaway stop. Beta means it is still being tested: it may take a wrong turn, get stuck or stop on the way. If it does, switch back to vnavmesh.": "「設定」の「情報をクリックしたとき」で、案内を Pathfinder（ベータ）に変えられます。ワールドも自分で移動し、エーテライトのないマップにも歩いて入ります。止めるには「移動中」をクリックするか、/findaway stop と入力します。ベータはまだテスト中という意味で、道を間違えたり、引っかかったり、途中で止まったりすることがあります。うまくいかないときは vnavmesh に戻してください。",
   "Pathfinder": "Pathfinder"
 }

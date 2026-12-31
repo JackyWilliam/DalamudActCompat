@@ -1386,30 +1386,13 @@ public sealed class Plugin : IDalamudPlugin
             () => services.PluginInterface.OpenDalamudSettingsTo(repositories),
             (plugin, installed) => services.PluginInterface.OpenPluginInstallerTo(
                 installed ? PluginInstallerOpenKind.InstalledPlugins : PluginInstallerOpenKind.AllPlugins, plugin),
-            OpenOtherPlugin,
+            new OtherPlugins(services.PluginInterface, logger.Warning).Open,
             () => nativeAudioManager.EffectiveBackend switch
             {
                 ResolvedTtsBackend.ExternalFoxTts => DalamudActCompat.HuntIntel.HuntVoice.FoxTts,
                 ResolvedTtsBackend.EdgeTtsDalamud when !configuration.Audio.EdgeTtsOverrideOptions => DalamudActCompat.HuntIntel.HuntVoice.EdgePlugin,
                 _ => DalamudActCompat.HuntIntel.HuntVoice.Other,
             });
-    }
-
-    private void OpenOtherPlugin(string name)
-    {
-        try
-        {
-            var plugin = services.PluginInterface.InstalledPlugins.FirstOrDefault(plugin => plugin.InternalName == name && plugin.IsLoaded);
-            if (plugin is { HasConfigUi: true }) plugin.OpenConfigUi();
-            else if (plugin is { HasMainUi: true }) plugin.OpenMainUi();
-            // A fork that works the same goes by another name, but the installer still leads to it.
-            else services.PluginInterface.OpenPluginInstallerTo(PluginInstallerOpenKind.InstalledPlugins, name);
-        }
-        catch (Exception exception)
-        {
-            // This runs the other plugin's own code, whose failure must not break our window.
-            logger.Warning($"The window of {name} could not be opened: {exception.Message}");
-        }
     }
 
     // Countdowns are shown to the second, and the player's own clock may be minutes off.

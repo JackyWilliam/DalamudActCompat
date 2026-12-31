@@ -14,7 +14,10 @@ internal sealed class PathfinderTravel(
     SafeCalls calls,
     Func<string> name) : IHuntNavigator, IHuntCrossing, IHuntWorldChanger
 {
-    public const string PluginName = "Pathfinder";
+    // 显示名。它的内部名和别人撞过，改了又改；接口的名字没有跟着变。
+    public const string PluginName = "探路者";
+    // 和 DACT 在同一个库里。
+    public const string Repository = "https://raw.githubusercontent.com/JackyWilliam/DalamudActCompatRepo/main/pluginmaster.json";
 
     private readonly ICallGateSubscriber<uint, Vector2, string> goToPoint = pluginInterface.GetIpcSubscriber<uint, Vector2, string>("Pathfinder.GoToPoint");
     private readonly ICallGateSubscriber<uint, string> goToWorld = pluginInterface.GetIpcSubscriber<uint, string>("Pathfinder.GoToWorld");

@@ -1,5 +1,6 @@
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
+using DalamudActCompat.Infrastructure;
 
 namespace DalamudActCompat.HuntIntel;
 
@@ -41,7 +42,7 @@ internal sealed class HelperLink(IDalamudPluginInterface pluginInterface, SafeCa
             if (time - known.CheckedAt < CheckInterval) return known.State;
             // 能调用就算打开了，不看名字：有几个改版用同样的接口。
             known = (entry.HasFunction ? HelperPlugin.On
-                : calls.Ask(() => pluginInterface.InstalledPlugins.Any(installed => installed.InternalName == plugin)) ? HelperPlugin.Off : HelperPlugin.Missing, time);
+                : calls.Ask(() => pluginInterface.InstalledPlugins.Any(installed => OtherPlugins.Is(installed, plugin))) ? HelperPlugin.Off : HelperPlugin.Missing, time);
             return known.State;
         }
     }

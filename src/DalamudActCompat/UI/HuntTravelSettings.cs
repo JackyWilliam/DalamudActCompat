@@ -65,23 +65,22 @@ internal sealed class HuntTravelSettings(HuntIntelFeature hunts, UiText text)
     // What Beta means and where it does not work is written out, not left to the word alone.
     private void Pathfinder()
     {
-        Helper(PathfinderTravel.PluginName, null, hunts.Pathfinder, false,
+        Helper(PathfinderTravel.PluginName, PathfinderTravel.Repository, hunts.Pathfinder, false,
             text.Get("自动寻路和换服务器（探路者）", "Travelling and changing worlds (Pathfinder)"),
             hunts.Pathfinder switch
             {
                 HelperPlugin.On => text.Get("点一条情报，它会换服务器、骑上坐骑过去。那张地图没有以太之光，也会自己走进去。",
                     "Click a report and it changes worlds, mounts up and goes there. It also walks into maps without an aetheryte."),
                 HelperPlugin.Off => text.Get("打开以后才会用它，现在还是用 vnavmesh。", "Used once it is switched on. For now vnavmesh leads the way."),
-                _ => text.Get("探路者还没有公开发布。没装它的时候，还是用 vnavmesh。", "Pathfinder has not been released yet. Without it, vnavmesh leads the way."),
+                _ => text.Get("装上以后才会用它，现在还是用 vnavmesh。", "Used once it is installed. For now vnavmesh leads the way."),
             }, "Beta");
         DactUi.Hint(text.Get("Beta 就是还在测试：可能走错、卡住或停在半路，随时可以在上面换回 vnavmesh。副本、新月岛、博兹雅和优雷卡里它不走，会自动用 vnavmesh。换副本区还是靠 Lifestream。",
             "Beta means it is still being tested: it may take a wrong turn, get stuck or stop on the way. You can switch back to vnavmesh above at any time. It does not work in duties, the Occult Crescent, Bozja or Eureka, where vnavmesh is used instead. Changing instances still takes Lifestream."));
     }
 
     // One plugin: what it does comes first, as its name alone tells most players nothing. Then its
-    // state, and on the right the one thing to do about it. Without a repository there is nothing
-    // to do about a missing one.
-    private void Helper(string plugin, string? repository, HelperPlugin state, bool showMissing, string name, string purpose, string? badge = null)
+    // state, and on the right the one thing to do about it.
+    private void Helper(string plugin, string repository, HelperPlugin state, bool showMissing, string name, string purpose, string? badge = null)
     {
         var open = helperSteps.GetValueOrDefault(plugin, showMissing);
         var (pill, tone, action) = state switch
@@ -90,7 +89,6 @@ internal sealed class HuntTravelSettings(HuntIntelFeature hunts, UiText text)
             HelperPlugin.Off => (text.Get("没打开", "Switched off"), PillTone.Warn, text.Get("去打开", "Switch it on")),
             _ => (text.Get("没装", "Not installed"), PillTone.Warn, open ? text.Get("收起", "Hide") : text.Get("怎么装", "How to install")),
         };
-        var helpless = state == HelperPlugin.Missing && repository is null;
         ImGui.BeginGroup();
         using (DactUi.Gap(4))
         {
@@ -98,7 +96,7 @@ internal sealed class HuntTravelSettings(HuntIntelFeature hunts, UiText text)
             var width = ImGui.GetContentRegionAvail().X;
             var height = ButtonHeight * DactUi.S;
             var nameWidth = DactUi.TextWidth(name);
-            var button = helpless ? 0 : DactUi.ButtonWidth(action);
+            var button = DactUi.ButtonWidth(action);
             var badgeWidth = badge is null ? 0 : DactUi.PillWidth(badge, dot: false) + 6 * DactUi.S;
             // In a narrow card with a long translation the button goes below instead of over the state.
             var beside = nameWidth + badgeWidth + DactUi.PillWidth(pill) + button + 20 * DactUi.S <= width;
@@ -124,12 +122,12 @@ internal sealed class HuntTravelSettings(HuntIntelFeature hunts, UiText text)
             if (!beside) Act();
         }
         ImGui.EndGroup();
-        if (state == HelperPlugin.Missing && open && repository is not null)
+        if (state == HelperPlugin.Missing && open)
             InstallSteps(plugin, repository, text.Format($"在插件安装器里搜索 {plugin}，安装并打开。", $"Search for {plugin} in the plugin installer, install it and switch it on."));
 
         void Act()
         {
-            if (helpless || !DactUi.Button(action + "##hunts-helper-" + plugin)) return;
+            if (!DactUi.Button(action + "##hunts-helper-" + plugin)) return;
             if (state == HelperPlugin.On) hunts.OpenPlugin(plugin);
             else if (state == HelperPlugin.Off) hunts.OpenInstaller(plugin, true);
             else helperSteps[plugin] = !open;

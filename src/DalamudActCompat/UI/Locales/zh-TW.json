@@ -2979,9 +2979,9 @@
   "Travelling and changing worlds (Pathfinder)": "自動尋路和換伺服器（探路者）",
   "Click a report and it changes worlds, mounts up and goes there. It also walks into maps without an aetheryte.": "點一條情報，它會換伺服器、騎上坐騎過去。那張地圖沒有乙太之光，也會自己走進去。",
   "Used once it is switched on. For now vnavmesh leads the way.": "打開以後才會用它，現在還是用 vnavmesh。",
-  "Pathfinder has not been released yet. Without it, vnavmesh leads the way.": "探路者還沒有公開發布。沒裝它的時候，還是用 vnavmesh。",
+  "Used once it is installed. For now vnavmesh leads the way.": "裝上以後才會用它，現在還是用 vnavmesh。",
   "Beta means it is still being tested: it may take a wrong turn, get stuck or stop on the way. You can switch back to vnavmesh above at any time. It does not work in duties, the Occult Crescent, Bozja or Eureka, where vnavmesh is used instead. Changing instances still takes Lifestream.": "Beta 就是還在測試：可能走錯、卡住或停在半路，隨時可以在上面換回 vnavmesh。副本、新月島、博茲雅和優雷卡裡它不走，會自動用 vnavmesh。換副本區還是靠 Lifestream。",
   "Let Pathfinder lead the way (Beta)": "用探路者帶路（Beta）",
-  "Under Settings, When you click a report, you can let Pathfinder lead the way instead (Beta). It changes worlds by itself and also walks into maps without an aetheryte. To stop, click On the way or type /pathfinder stop. Beta means it is still being tested: it may take a wrong turn, get stuck or stop on the way. If it does, switch back to vnavmesh.": "在「設定 → 點一條情報後」裡可以換成探路者帶路（Beta）。它自己會換伺服器，也會走進沒有乙太之光的地圖；想停下，點「正在前往」或輸入 /pathfinder stop。Beta 就是還在測試，可能走錯、卡住或停在半路，不好用就換回 vnavmesh。",
+  "Under Settings, When you click a report, you can let Pathfinder lead the way instead (Beta). It changes worlds by itself and also walks into maps without an aetheryte. To stop, click On the way or type /findaway stop. Beta means it is still being tested: it may take a wrong turn, get stuck or stop on the way. If it does, switch back to vnavmesh.": "在「設定 → 點一條情報後」裡可以換成探路者帶路（Beta）。它自己會換伺服器，也會走進沒有乙太之光的地圖；想停下，點「正在前往」或輸入 /findaway stop。Beta 就是還在測試，可能走錯、卡住或停在半路，不好用就換回 vnavmesh。",
   "Pathfinder": "探路者"
 }
