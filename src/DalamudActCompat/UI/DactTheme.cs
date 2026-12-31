@@ -1,12 +1,17 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Style;
+using DalamudActCompat.UI.Fireworks;
 
 namespace DalamudActCompat.UI;
 
 internal sealed record SkinPalette(Vector4 Surface, Vector4 Raised, Vector4 Hover,
     Vector4 Gold, Vector4 Accent, Vector4 Text, Vector4 Muted, Vector4 Border, bool Light = false, bool Glass = false, bool Rain = false,
-    UltimateStyle? Ultimate = null, bool Knit = false, bool Vapor = false);
+    UltimateStyle? Ultimate = null, bool Knit = false, bool Vapor = false, SkinDecor? Decor = null, SkinFieldColors? Fields = null)
+{
+    // 这类皮肤自己画窗口底，里面的容器必须透明，不然会把背景盖住。
+    public bool PaintsWindow => Glass || Rain || Knit || Vapor || Decor?.Scene is not null;
+}
 
 internal static partial class DactTheme
 {
@@ -81,6 +86,7 @@ internal static partial class DactTheme
             Rgb(0x9CCAD9), Rgb(0xEDF4F7), Rgb(0xB0C4CE), Rgb(0x58717F), Rain: true),
         SkinCatalog.StarlightKnit => KnitSkin.Palette,
         SkinCatalog.VaporMac => VaporMacSkin.Palette,
+        SkinCatalog.MidnightFireworks => FireworksSkin.Palette,
         _ when UltimateSkins.Palette(id) is { } ultimate => ultimate,
         _ => DefaultPalette,
     };
@@ -118,7 +124,7 @@ internal static partial class DactTheme
             return;
         }
         // Page containers must not stack opaque sheets over the glass/dreamcore window.
-        ImGui.PushStyleColor(slot, (Palette.Glass || Palette.Rain || Palette.Knit || Palette.Vapor) && slot == ImGuiCol.ChildBg && SameRgb(original, Palette.Surface)
+        ImGui.PushStyleColor(slot, Palette.PaintsWindow && slot == ImGuiCol.ChildBg && SameRgb(original, Palette.Surface)
             ? Vector4.Zero
             : CurrentSkin == SkinCatalog.Default || original.W == 0 || IsPaletteColor(original) ? original : Color(slot, original));
     }
@@ -139,10 +145,12 @@ internal static partial class DactTheme
             // The knitted cloth is painted on the window itself and shows through its containers.
             ImGuiCol.FrameBg when Palette.Knit => KnitSkin.Well,
             ImGuiCol.FrameBgHovered or ImGuiCol.FrameBgActive when Palette.Knit => Vector4.Lerp(KnitSkin.Well, Palette.Hover, .4f),
+            ImGuiCol.FrameBg when Palette.Fields is { } fields => fields.Well,
+            ImGuiCol.FrameBgHovered or ImGuiCol.FrameBgActive when Palette.Fields is { } fields => Vector4.Lerp(fields.Well, Palette.Hover, .4f),
             ImGuiCol.FrameBg when Palette.Vapor => VaporMacSkin.SurfaceSunken,
             ImGuiCol.FrameBgHovered or ImGuiCol.FrameBgActive when Palette.Vapor => VaporMacSkin.ButtonHoverTop,
             ImGuiCol.PopupBg when Palette.Vapor => VaporMacSkin.SurfaceSunken,
-            ImGuiCol.ChildBg when Palette.Glass || Palette.Rain || Palette.Knit || Palette.Vapor => Vector4.Zero,
+            ImGuiCol.ChildBg when Palette.PaintsWindow => Vector4.Zero,
             // Menus need their own contrast scrim above a busy game scene.
             ImGuiCol.PopupBg when Palette.Glass => Palette.Surface with { W = .96f },
             ImGuiCol.WindowBg or ImGuiCol.ChildBg or ImGuiCol.PopupBg => Palette.Surface,
@@ -213,7 +221,7 @@ internal static partial class DactTheme
         if (Palette.Glass) ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 14 * Math.Max(.75f, ImGui.GetFontSize() / 17f));
         if (Palette.Vapor) ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 2 * Math.Max(.75f, ImGui.GetFontSize() / 17f));
         var extraColors = 0;
-        if (Palette.Glass || Palette.Rain || Palette.Knit || Palette.Vapor || CurrentSkin == SkinCatalog.Obsidian)
+        if (Palette.PaintsWindow || CurrentSkin == SkinCatalog.Obsidian)
         {
             foreach (var slot in new[] { ImGuiCol.TitleBg, ImGuiCol.TitleBgActive, ImGuiCol.ScrollbarBg })
                 ImGui.PushStyleColor(slot, Palette.Vapor ? VaporMacSkin.SidebarBg : Palette.Surface);

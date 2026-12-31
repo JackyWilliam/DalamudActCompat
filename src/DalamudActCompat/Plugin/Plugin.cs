@@ -34,6 +34,7 @@ using DalamudActCompat.Parser;
 using DalamudActCompat.Quality;
 using DalamudActCompat.Protocol;
 using DalamudActCompat.UI;
+using DalamudActCompat.UI.Fireworks;
 using System.Threading.Channels;
 using System.Numerics;
 using NativeGameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
@@ -641,6 +642,8 @@ public sealed class Plugin : IDalamudPlugin
         KnitSkin.Source = () => knitTexture.GetWrapOrDefault();
         var vaporLogoTexture = textureProvider.GetFromFile(Path.Combine(assetDirectory, "vapor-logo.png"));
         VaporMacSkin.LogoSource = () => vaporLogoTexture.GetWrapOrDefault();
+        var fireworksTexture = textureProvider.GetFromFile(Path.Combine(assetDirectory, "fireworks-skin.png"));
+        FireworksSkin.Source = () => fireworksTexture.GetWrapOrDefault();
         var jobIcons = new JobIconTextureSet(
             textureProvider,
             Path.Combine(assetDirectory, "JobIcons"));
@@ -1199,6 +1202,7 @@ public sealed class Plugin : IDalamudPlugin
         DactTheme.UltimateAssets = null;
         KnitSkin.Source = null;
         VaporMacSkin.LogoSource = null;
+        FireworksSkin.Source = null;
         SkinCatalog.UltimateUnlocked = () => false;
         services.CommandManager.RemoveHandler(CommandName);
         searchIpc.Dispose();
@@ -1283,6 +1287,7 @@ public sealed class Plugin : IDalamudPlugin
         KnitSkin.Paused = services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat];
         if (DactTheme.Palette.Vapor) VaporMacSkin.KeepAlive();
         VaporMacSkin.Paused = services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat];
+        DactTheme.Palette.Decor?.Heartbeat?.Frame(services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat]);
         var noticeAccount = appearanceAccount.CanUseDact ? appearanceAccount : CloudClientSnapshot.SignedOut();
         cloudAdministratorNotice.Update(noticeAccount);
         // Serialize the two celebrations so their windows and confirmation buttons

@@ -1,0 +1,61 @@
+<!doctype html><meta charset="utf-8"><body><script src="art.js"></script><script>
+// 2 倍像素：1080p 的默认字号正好缩一半，4K 大字号也不会糊。
+const SCALE = 2, WIDTH = 2048, PAD = 4;
+
+function load(markup, w, h) {
+  // 先把 SVG 放大再栅格化，避免浏览器按 1 倍画好再放大。
+  const big = markup.replace(/^<svg width="[\d.]+" height="[\d.]+"/, `<svg width="${w * SCALE}" height="${h * SCALE}"`);
+  return new Promise((ok, no) => {
+    const image = new Image();
+    image.onload = () => ok(image);
+    image.onerror = no;
+    image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(big);
+  });
+}
+
+(async () => {
+  const parts = Object.entries(BURSTS).flatMap(([name, o]) => burstParts(name, o));
+  const add = (name, markup, w, h) => parts.push({ name, markup, w, h, px: 0, py: 0 });
+  const town = harbour(8);
+  add("City", svg(STRIP, CITY, `<path d="${town.city}" fill="#0A0E1E"/>`), STRIP, CITY);
+  town.lights.forEach((d, i) => add(`Lights${i + 1}`, svg(STRIP, CITY, `<path d="${d}" fill="#FFD590"/>`), STRIP, CITY));
+  town.gleams.forEach((d, i) => add(`Gleams${i + 1}`, svg(STRIP, WATER, `<path d="${d}" stroke="#FFC872" stroke-opacity=".65" stroke-width=".9" stroke-linecap="round"/>`), STRIP, WATER));
+  add("WaterGoldMirror", reflection(600, 190, 90, 5, "#FFC765", .62), 600, WATER);
+  add("WaterIceMirror", reflection(360, 110, 46, 6, "#8CCBFF", .52), 360, WATER);
+  add("Band", band(), STRIP, 6);
+  add("Rocket", rocket(), 4, 76);
+  add("Tail", tail(), 112, 10);
+  add("TailSparks", tailSparks(), 112, 10);
+  add("Mark", cardMark(), 18, 18);
+  add("Dot", softDot(), 8, 8);
+  add("Glow", glow(), 64, 64);
+  add("Halo", halo(), 128, 128);
+  add("Sheen", sheen(), 44, 8);
+  add("GlowBox", glowBox(), 64, 64);
+  add("ThumbLarge", thumb(283, 164, true), 283, 164);
+  add("ThumbSmall", thumb(98, 58, false), 98, 58);
+
+  // 按高度从大到小一行行摆。
+  let x = PAD, y = PAD, row = 0;
+  for (const p of [...parts].sort((a, b) => b.h - a.h || b.w - a.w)) {
+    const w = Math.ceil(p.w * SCALE), h = Math.ceil(p.h * SCALE);
+    if (x + w + PAD > WIDTH && x > PAD) {
+      x = PAD;
+      y += row + PAD * 2;
+      row = 0;
+    }
+    p.ax = x;
+    p.ay = y;
+    x += w + PAD * 2;
+    row = Math.max(row, h);
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = WIDTH;
+  canvas.height = Math.ceil((y + row + PAD) / 4) * 4;
+  const g = canvas.getContext("2d");
+  for (const p of parts) g.drawImage(await load(p.markup, p.w, p.h), p.ax, p.ay, p.w * SCALE, p.h * SCALE);
+  const out = { width: canvas.width, height: canvas.height, png: canvas.toDataURL("image/png"), parts: parts.map(p => [p.name, p.ax, p.ay, p.w, p.h, p.px, p.py]) };
+  document.body.innerHTML = `<pre id="out"></pre>`;
+  document.getElementById("out").textContent = JSON.stringify(out);
+})().catch(e => { document.body.innerHTML = `<pre id="out">${e}</pre>`; });
+</script>

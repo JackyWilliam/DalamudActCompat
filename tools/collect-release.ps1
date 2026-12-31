@@ -6,7 +6,7 @@ param(
     [string] $OutputDirectory = "artifacts/release",
 
     [Parameter(Mandatory = $false)]
-    [string] $ExpectedAssemblyVersion = "1.0.4.2",
+    [string] $ExpectedAssemblyVersion = "1.0.4.3",
 
     [Parameter(Mandatory = $false)]
     [int] $ExpectedDalamudApiLevel = 15,
@@ -244,6 +244,7 @@ $requiredUiAssets = @(
     "Assets/dact-logo.png",
     "Assets/dact-logo-layers.png",
     "Assets/knit-skin.png",
+    "Assets/fireworks-skin.png",
     "images/icon.png",
     "Assets/JobIcons/LimitBreak.png",
     "Assets/StatusIcons/CombatRunning.png",

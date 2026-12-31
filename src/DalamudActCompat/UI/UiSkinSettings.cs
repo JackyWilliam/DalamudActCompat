@@ -36,7 +36,22 @@ public sealed class UiSkinSettings
 }
 
 internal sealed record SkinDefinition(string Id, string ChineseName, string EnglishName, int SponsorTier = 0, bool EasterEgg = false, bool Ultimate = false,
-    bool Seasonal = false, bool Almond = false);
+    SeasonDays? Season = null, bool Almond = false)
+{
+    public bool Seasonal => Season is not null;
+}
+
+// 节日皮肤每年送的日子，两头都算，可以跨年。
+internal readonly record struct SeasonDays(int FromMonth, int FromDay, int ToMonth, int ToDay)
+{
+    public bool Contains(DateTime date)
+    {
+        var day = date.Month * 100 + date.Day;
+        var from = FromMonth * 100 + FromDay;
+        var to = ToMonth * 100 + ToDay;
+        return from <= to ? day >= from && day <= to : day >= from || day <= to;
+    }
+}
 
 internal static class SkinCatalog
 {
@@ -61,6 +76,7 @@ internal static class SkinCatalog
 
     public const string StarlightKnit = "starlight-knit";
     public const string VaporMac = "vapor-mac";
+    public const string MidnightFireworks = "midnight-fireworks";
 
     // The active account owns a permanent reward. The account program merges server
     // grants and its account-bound outbox; restoring ordinary preferences grants nothing.
@@ -70,7 +86,8 @@ internal static class SkinCatalog
     [
         new(Default, "深海原色", "Deep Ocean"),
         new(Eorzea, "艾欧泽亚", "Eorzea", SponsorTier: EorzeaSponsorTier),
-        new(StarlightKnit, "星芒暖织", "Starlight Knit", Seasonal: true),
+        new(StarlightKnit, "星芒暖织", "Starlight Knit", Season: new SeasonDays(12, 25, 12, 31)),
+        new(MidnightFireworks, "零点烟花", "Midnight Fireworks", Season: new SeasonDays(12, 31, 1, 7)),
         new(Jade, "森之青玉", "Forest Jade", EasterEgg: true),
         new(Amethyst, "月下紫晶", "Moonlit Amethyst", EasterEgg: true),
         new(Amber, "暮光琥珀", "Twilight Amber", EasterEgg: true),
@@ -105,10 +122,19 @@ internal static class SkinCatalog
     public static bool IsListed(SkinDefinition skin, UiSkinSettings settings)
         => !skin.Seasonal || settings.UnlockedEasterEggs.Contains(skin.Id);
 
-    // 星芒节's gift: signing in between 25 and 31 December, by the player's own calendar, keeps it
-    // for good. Returns the skin the first time only.
+    // 节日皮肤：在它的日子里（按玩家电脑的日期）登录过一次就永久保留。
+    // 每次最多给一款，而且只在第一次返回；同一天有两款时，下一帧再给另一款。
     public static string? ClaimSeasonal(UiSkinSettings settings, DateTime today)
-        => today is { Month: 12, Day: >= 25 } && settings.UnlockedEasterEggs.Add(StarlightKnit) ? StarlightKnit : null;
+    {
+        foreach (var skin in All)
+        {
+            if (skin.Season is not { } season || !season.Contains(today)) continue;
+
+            // 已经有了的 Add 会返回 false，不会重复提示。
+            if (settings.UnlockedEasterEggs.Add(skin.Id)) return skin.Id;
+        }
+        return null;
+    }
 
     // Running any AlmondPlugins plugin once keeps 千禧粉梦 for good, also after that plugin is
     // removed. Returns the skin the first time only.

@@ -369,6 +369,8 @@ public sealed partial class ControlCenterWindow
         }
         else if (!knit && !vapor) draw.AddRectFilled(origin + new Vector2(0, highlight), origin + new Vector2(width, highlight + itemHeight),
             DactUi.U32(DactTheme.Palette.Hover), 7 * s);
+        // 画在文字下面，跟着底色一起滑到新标签。
+        DactTheme.Palette.Decor?.Tab?.Draw(draw, origin + new Vector2(0, highlight), itemHeight, s);
 
         for (var i = 0; i < entries.Length; i++)
         {
@@ -469,7 +471,12 @@ public sealed partial class ControlCenterWindow
             VaporMacSkin.DrawSidebarMotif(draw, origin.X, width, navigationAreaSpot.Max.Y, top, running, s);
             labelX = VaporMacSkin.DrawParserEqualizer(draw, statusMin, running, s);
         }
-        else draw.AddCircleFilled(statusMin + new Vector2(3 * s, 8 * s), 3 * s, DactUi.U32(stateColor), 12);
+        else
+        {
+            var lamp = statusMin + new Vector2(3 * s, 8 * s);
+            DactTheme.Palette.Decor?.Lamp?.Draw(draw, lamp, running, s);
+            draw.AddCircleFilled(lamp, 3 * s, DactUi.U32(stateColor), 12);
+        }
         DactUi.DrawText(draw, statusMin + new Vector2(labelX, 0), 16 * s, parserLabel, stateColor, DactFonts.Small);
 
         var rowTop = statusMin.Y + 22 * s;
@@ -524,9 +531,8 @@ public sealed partial class ControlCenterWindow
     private void DrawDiscoveryToast(Vector2 windowMin, Vector2 windowSize)
     {
         DiscoverSkin(skinDiscoveries.VisitPage(configuration.Appearance, (int)selectedPage));
-        if (receivedSkin is { } gift && !SplashActive)
+        if (!SplashActive && Environment.TickCount64 >= discoveryNoticeUntil && receivedSkins.TryDequeue(out var gift))
         {
-            receivedSkin = null;
             discoveredSkin = gift;
             discoveryNoticeUntil = Environment.TickCount64 + 8000;
         }
@@ -535,7 +541,7 @@ public sealed partial class ControlCenterWindow
         var s = DactUi.S;
         var skin = SkinCatalog.All.First(item => item.Id == id);
         var message = skin.Seasonal
-            ? text.Format($"收到星芒节皮肤「{skin.ChineseName}」！可在设置中使用。", $"Starlight gift: the {text.Get(skin.ChineseName, skin.EnglishName)} skin! Apply it in Settings.")
+            ? SeasonalSkinTexts.Received(skin, text)
             : skin.Almond
             ? text.Format($"检测到杏仁系插件，已解锁皮肤「{skin.ChineseName}」！可在设置中使用。", $"Almond plugin found: the {text.Get(skin.ChineseName, skin.EnglishName)} skin is yours! Apply it in Settings.")
             : text.Format($"发现隐藏配色「{skin.ChineseName}」！可在设置中使用。", $"Discovered {text.Get(skin.ChineseName, skin.EnglishName)}! Apply it in Settings.");

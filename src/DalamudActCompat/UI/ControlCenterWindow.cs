@@ -482,9 +482,14 @@ public sealed partial class ControlCenterWindow : Window
             var windowMax = windowMin + ImGui.GetWindowSize();
             var knitScale = Math.Max(.75f, ImGui.GetFontSize() / 17f);
             if (DactTheme.Palette.Knit) KnitSkin.DrawHangings(ImGui.GetWindowDrawList(), windowMin, windowMax, knitScale);
+            // 会动的背景只给主窗口，次级窗口只换配色。
+            var scene = DactTheme.Palette.Decor?.Scene;
+            var sceneFrame = new WindowFrame(windowMin, windowMax, ImGuiP.GetCurrentWindow().WindowRounding, knitScale);
+            scene?.DrawBehind(ImGui.GetWindowDrawList(), sceneFrame);
             Friends?.SetAnchor(ImGui.GetWindowPos(), ImGui.GetWindowSize(), ImGui.GetStyle().Alpha, ImGuiP.GetCurrentWindow().ID);
             if (DactTheme.Palette.Vapor) VaporMacSkin.DrawWindow(withExteriorCharms: true);
             else DactTheme.DrawGameWindow();
+            scene?.DrawInside(ImGui.GetWindowDrawList(), sceneFrame);
             if (DactTheme.Palette.Knit)
                 KnitSkin.DrawSnow(ImGui.GetWindowDrawList(), windowMin + new Vector2(0, 54 * knitScale), windowMax, 176 * knitScale, knitScale);
             if (!cloudSnapshot.IsSignedIn || cloudSnapshot.CanUseDact) cloudDiscordCodeRequestedFor = null;
@@ -706,12 +711,13 @@ public sealed partial class ControlCenterWindow : Window
         saveConfiguration();
     }
 
-    private string? receivedSkin;
+    // 同一天可能收到两款节日皮肤，排队一个个提示。
+    private readonly Queue<string> receivedSkins = new();
 
     // A gift arrives at sign-in, usually with this window closed; its notice waits for the window.
     internal void ReceiveSkin(string id)
     {
-        receivedSkin = id;
+        receivedSkins.Enqueue(id);
         saveConfiguration();
     }
 

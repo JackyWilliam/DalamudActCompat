@@ -327,6 +327,7 @@ internal sealed class SkinSettingsPanel
         // Nameplate skins mark a titled card on its left rim, as DactUi.EndCard does.
         if (!compact && DactTheme.Palette.Ultimate is { } plate)
             UltimateSkins.DrawCardMark(ImGui.GetWindowDrawList(), ImGui.GetItemRectMin() + new Vector2(0, (padding + 11) * s), s, plate);
+        if (!compact) DactTheme.Palette.Decor?.CardMark?.Draw(ImGui.GetWindowDrawList(), ImGui.GetItemRectMin() + new Vector2(0, (padding + 11) * s), s);
         return applied;
     }
 
@@ -357,7 +358,7 @@ internal sealed class SkinSettingsPanel
                 : text.Format($"需要赞助 {skin.SponsorTier} 级。赞助后联系管理员核对账号并开通等级。", $"Requires sponsor tier {skin.SponsorTier}. Contact the administrator after sponsoring to activate your account benefit."));
             if (DactUi.Button(text.Get("刷新权益", "Refresh benefits") + "##skin-refresh", icon: "refresh", disabled: account.IsBusy || !SignedIn(account))) refresh();
         }
-        if (skin.Seasonal) Unlock(true, text.Get("星芒节限定外观，已永久解锁。", "A Starlight Celebration gift, yours to keep."));
+        if (skin.Seasonal) Unlock(true, SeasonalSkinTexts.Owned(skin, text));
         if (skin.Almond)
             Unlock(available, available
                 ? text.Get("已永久解锁。", "Permanently unlocked.")
@@ -385,6 +386,8 @@ internal sealed class SkinSettingsPanel
         { Id: SkinCatalog.Obsidian } => text.Get("纯黑底色与灰白细节，让内容安静而清晰。", "Pure black surfaces with quiet, clear grayscale details."),
         { Id: SkinCatalog.StarlightKnit } => text.Get("一件还挂在棒针上的毛衣。侧栏一针一针织满，窗外垂着线团，雪慢慢往下落。灯串亮着，解析器就在运行。",
             "A sweater still on its needle. The sidebar knits itself stitch by stitch, a ball of yarn hangs outside and snow drifts down. While the lights glow, the parser is running."),
+        { Id: SkinCatalog.MidnightFireworks } => text.Get("零点的烟花跨着窗口顶边炸开，再落进底下的水面。侧栏的流光一直在走，灯亮着，解析器就在运行。",
+            "Midnight fireworks burst across the top of the window and fall into the water below. A light keeps running along the sidebar, and while the lamp glows the parser is running."),
         { Id: SkinCatalog.VaporMac } => text.Get("千禧年 Mac OS 9 铂金浅紫 × 蒸汽波粉青梦核。重绘全套 40 枚复古像素图标与像素徽标，附带落日透视网格、星芒粒子、斜向流光与点击波纹特效。",
             "Y2K Mac OS 9 Platinum lavender meets vaporwave pink & cyan. Redrawn 40 pixel-art icons and pixel logo with pastel horizon grid, starlight sparkles, prism shimmers and click ripples."),
         { Ultimate: true } => text.Get("取自这一绝境战的冒险者铭牌：配色、徽记与按钮，控制中心背后显示铭牌背景。",

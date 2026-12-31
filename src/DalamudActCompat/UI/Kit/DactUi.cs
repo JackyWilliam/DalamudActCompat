@@ -27,8 +27,8 @@ internal static class DactUi
     public static Vector4 DividerColor => P.Knit ? KnitSkin.Rim : P.Vapor ? VaporMacSkin.BevelShadow : P.Border with { W = P.Border.W * .55f };
     public static Vector4 CardBorder => P.Knit ? KnitSkin.PatchEdge : P.Vapor ? VaporMacSkin.BorderDark : P.Border with { W = P.Border.W * .75f };
     // Ultimate nameplates set fields into a groove with the metal frame as their rim.
-    public static Vector4 Field => P.Ultimate is { } u ? u.Groove : P.Knit ? KnitSkin.Well : P.Vapor ? VaporMacSkin.SurfaceSunken : P.Surface;
-    public static Vector4 FieldBorder => P.Ultimate is { } u ? u.Frame with { W = .55f } : P.Knit ? P.Border with { W = .75f } : P.Vapor ? VaporMacSkin.BorderDark : P.Muted with { W = .16f };
+    public static Vector4 Field => P.Ultimate is { } u ? u.Groove : P.Knit ? KnitSkin.Well : P.Vapor ? VaporMacSkin.SurfaceSunken : P.Fields?.Well ?? P.Surface;
+    public static Vector4 FieldBorder => P.Ultimate is { } u ? u.Frame with { W = .55f } : P.Knit ? P.Border with { W = .75f } : P.Vapor ? VaporMacSkin.BorderDark : P.Fields?.Rim ?? P.Muted with { W = .16f };
     public static Vector4 Primary => Vector4.Lerp(P.Hover, P.Accent, .35f) with { W = 1 };
     public static Vector4 AccentSoft => P.Accent with { W = .14f };
     public static Vector4 GoldSoft => P.Gold with { W = .16f };
@@ -38,7 +38,7 @@ internal static class DactUi
     public static Vector4 DangerSoft => Danger with { W = .14f };
     public static readonly Vector4 DangerFill = new(.290f, .122f, .137f, 1);
     public static readonly Vector4 DangerText = new(.953f, .714f, .714f, 1);
-    public static Vector4 BadgeRed => P.Knit ? KnitSkin.Badge : P.Vapor ? VaporMacSkin.DangerRed : new(.851f, .325f, .310f, 1);
+    public static Vector4 BadgeRed => P.Knit ? KnitSkin.Badge : P.Vapor ? VaporMacSkin.DangerRed : P.Fields?.Badge ?? new(.851f, .325f, .310f, 1);
 
     public static uint U32(Vector4 color) => ImGui.GetColorU32(color);
 
@@ -268,6 +268,8 @@ internal static class DactUi
                 ButtonKind.Ghost => VaporMacSkin.ButtonLook.Ghost,
                 _ => VaporMacSkin.ButtonLook.Secondary,
             }, hovered, held, disabled, clicked, S);
+        else if (P.Decor?.Buttons is { } art)
+            ink = art.Draw(draw, new ButtonFace(ImGuiP.GetItemID(), kind, min, min + size, hovered, held, disabled, S));
         else
         {
             var target = kind == ButtonKind.Ghost
@@ -368,6 +370,11 @@ internal static class DactUi
         if (P.Vapor)
         {
             VaporMacSkin.DrawToggle(draw, min, on, hover, disabled, S);
+            return;
+        }
+        if (P.Decor?.Toggles is { } art)
+        {
+            art.Draw(draw, min, on, hover, disabled, S);
             return;
         }
         var size = new Vector2(34, 20) * S;
@@ -751,6 +758,8 @@ internal static class DactUi
         // Nameplate skins mark each titled card on its left rim at the title line.
         if (titled && P.Ultimate is { } plate)
             UltimateSkins.DrawCardMark(ImGui.GetWindowDrawList(), new Vector2(ImGui.GetItemRectMin().X, ImGui.GetItemRectMin().Y + padding * S + 11 * S), S, plate);
+        if (titled && visible)
+            P.Decor?.CardMark?.Draw(ImGui.GetWindowDrawList(), ImGui.GetItemRectMin() + new Vector2(0, (padding + 9) * S), S);
         if (!highlighted) return;
         // Two soft pulses that fade out over HighlightSeconds.
         var t = (float)((ImGui.GetTime() - highlightedAt) / HighlightSeconds);
@@ -1243,6 +1252,10 @@ internal static class DactUi
         else if (P.Vapor)
         {
             VaporMacSkin.DrawSlider(draw, origin, track.X, track.Y, knobX, hovered, active, S);
+        }
+        else if (P.Decor?.Sliders is { } art)
+        {
+            art.Draw(draw, new SliderFace(origin.X, origin.X + track.X, knobX, railY, active, S));
         }
         else
         {
