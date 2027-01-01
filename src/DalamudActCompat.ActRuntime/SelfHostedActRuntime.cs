@@ -86,8 +86,6 @@ public sealed class SelfHostedActRuntime : IDisposable
     private IReadOnlyList<ActPlayerIdentity> observedPlayerSnapshot = [];
     private IReadOnlyList<ActPlayerIdentity>? lastObservedIdentitiesSource;
     private ObservedPlayerCache? observedPlayerCache;
-    private IReadOnlyList<ActPlayerIdentity>? lastDeathTrackedIdentities;
-    private ParserScope lastDeathTrackedScope;
     private static MethodInfo? cachedResolveOverlayDispatcher;
     private static MethodInfo? cachedCallOverlayHandler;
     // A live snapshot walks every combatant of the encounter, and a 48-player duty produces
@@ -150,8 +148,7 @@ public sealed class SelfHostedActRuntime : IDisposable
     private int activeEncounterPartyCapacity;
     private readonly Dictionary<string, ActPlayerIdentity> activeEncounterIdentities =
         new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, bool> lastKnownDead = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, int> observedDeaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ObservedDeathCounter observedDeaths = new();
     private readonly Dictionary<string, long> chatDamageTotals = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> chatDamageHitTotals = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> chatCriticalHitTotals = new(StringComparer.OrdinalIgnoreCase);
@@ -2394,9 +2391,7 @@ public sealed class SelfHostedActRuntime : IDisposable
             activeEncounterRelevantStart = default;
             lastRelevantCombatAction = default;
             transitionStateDirty = false;
-            lastKnownDead.Clear();
-            lastDeathTrackedIdentities = null;
-            observedDeaths.Clear();
+            observedDeaths.Reset();
             ResetChatEncounterUnsafe();
         }
         parityDiagnosticRecorder.ResetEncounter();
@@ -2658,9 +2653,7 @@ public sealed class SelfHostedActRuntime : IDisposable
             ResetChatEncounterUnsafe();
             if (activeEncounter is null)
             {
-                lastKnownDead.Clear();
-                lastDeathTrackedIdentities = null;
-                observedDeaths.Clear();
+                observedDeaths.BeginEncounter();
             }
             chatEncounterId = Guid.NewGuid();
             var gameState = encounterModeSnapshot();
@@ -2771,7 +2764,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         // Every check looks at the current state again, so nothing is lost by leaving one out.
         // Replays supply a frame time and do wait: their result must not depend on timing.
         var lockWait = frameTime is null ? 0 : Timeout.Infinite;
-        TrackPlayerDeaths(identities, lockWait);
+        TrackPlayerDeaths(identities, gameState.TerritoryId, lockWait);
 
         ActEncounterSnapshot? activeChatEncounter = null;
         ActEncounterSnapshot? completedChatEncounter = null;
@@ -2820,9 +2813,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         finished: true,
                         identities);
                     ResetChatEncounterUnsafe();
-                    lastKnownDead.Clear();
-                    lastDeathTrackedIdentities = null;
-                    observedDeaths.Clear();
+                    observedDeaths.BeginEncounter();
                 }
             }
 
@@ -2962,7 +2953,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                     !isLimitBreak && identity!.IsLocalPlayer,
                     pair.Value,
                     0,
-                    isLimitBreak ? 0 : observedDeaths.GetValueOrDefault(displayName),
+                    isLimitBreak ? 0 : observedDeaths.Of(displayName),
                     pair.Value / elapsedSeconds,
                     pair.Value / elapsedSeconds,
                     pair.Value / elapsedSeconds,
@@ -3499,9 +3490,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         }
                         if (!continuesChatEncounter)
                         {
-                            lastKnownDead.Clear();
-                            lastDeathTrackedIdentities = null;
-                            observedDeaths.Clear();
+                            observedDeaths.BeginEncounter();
                         }
                     }
 
@@ -3604,8 +3593,8 @@ public sealed class SelfHostedActRuntime : IDisposable
                             Math.Max(
                                 item.Combatant.Deaths,
                                 Math.Max(
-                                    observedDeaths.GetValueOrDefault(displayName),
-                                    observedDeaths.GetValueOrDefault(item.Combatant.Name))),
+                                    observedDeaths.Of(displayName),
+                                    observedDeaths.Of(item.Combatant.Name))),
                             totalDamage / effectiveEncounterSeconds,
                             totalDamage / effectiveEncounterSeconds,
                             item.Combatant.ExtDPS,
@@ -3735,9 +3724,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         transitionStateDirty = false;
                         livePublishPending = false;
                         nextLivePublishAt = default;
-                        lastKnownDead.Clear();
-                        lastDeathTrackedIdentities = null;
-                        observedDeaths.Clear();
+                        observedDeaths.BeginEncounter();
                         ResetChatEncounterUnsafe();
                     }
                 }
@@ -4359,54 +4346,20 @@ public sealed class SelfHostedActRuntime : IDisposable
         int DirectHits,
         int CriticalDirectHits);
 
-    private void TrackPlayerDeaths(IReadOnlyList<ActPlayerIdentity> identities, int lockWait)
+    private void TrackPlayerDeaths(IReadOnlyList<ActPlayerIdentity> identities, uint territoryId, int lockWait)
     {
         EncounterData? encounterToPublish = null;
         if (!Monitor.TryEnter(encounterSync, lockWait)) return;
         try
         {
-            if (activeEncounter is null && chatEncounterId == Guid.Empty)
+            var counting = activeEncounter is not null || chatEncounterId != Guid.Empty;
+            var died = observedDeaths.Observe(identities, getParserScope(), territoryId, counting);
+            foreach (var identity in died)
             {
-                return;
+                encounterDetailTracker.ObserveObservedDeath(eventClock.Now, identity);
             }
 
-            var scope = getParserScope();
-            if (ReferenceEquals(identities, lastDeathTrackedIdentities) &&
-                scope == lastDeathTrackedScope)
-            {
-                return;
-            }
-
-            lastDeathTrackedIdentities = identities;
-            lastDeathTrackedScope = scope;
-
-            var changed = false;
-            foreach (var identity in identities)
-            {
-                if (!ParserScopePolicy.Includes(scope, identity, identities)) continue;
-                var name = identity.DisplayName;
-                if (!lastKnownDead.TryGetValue(name, out var wasDead))
-                {
-                    if (identity.IsDead)
-                    {
-                        observedDeaths[name] = Math.Max(
-                            1,
-                            observedDeaths.GetValueOrDefault(name));
-                        encounterDetailTracker.ObserveObservedDeath(eventClock.Now, identity);
-                        changed = true;
-                    }
-                }
-                else if (!wasDead && identity.IsDead)
-                {
-                    observedDeaths[name] = observedDeaths.GetValueOrDefault(name) + 1;
-                    encounterDetailTracker.ObserveObservedDeath(eventClock.Now, identity);
-                    changed = true;
-                }
-
-                lastKnownDead[name] = identity.IsDead;
-            }
-
-            if (changed)
+            if (died.Count > 0)
             {
                 if (activeEncounterPublished && activeEncounter is not null)
                 {
