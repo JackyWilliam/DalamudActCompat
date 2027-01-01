@@ -23,11 +23,14 @@ internal readonly record struct WindowFrame(Vector2 Min, Vector2 Max, float Roun
     public Vector2 Size => Max - Min;
 }
 
-// 侧栏当前标签上的光。min 是选中底色的左上角，它换标签时会滑动，光跟着一起走。
+// 侧栏标签上的光。每个标签每帧都叫一次，画在它的文字下面；没选中时画不画、怎么进场退场，由皮肤自己定。
 internal interface ITabLight
 {
-    void Draw(ImDrawListPtr draw, Vector2 min, float height, float scale);
+    void Draw(ImDrawListPtr draw, in TabFace face);
 }
+
+// Id 在各个标签之间不重复，皮肤用它记住每个标签各自的动画。
+internal readonly record struct TabFace(uint Id, Vector2 Min, float Height, bool Active, bool Hovered, float Scale);
 
 // 侧栏底部的运行灯，画在圆点下面。
 internal interface ILampLight

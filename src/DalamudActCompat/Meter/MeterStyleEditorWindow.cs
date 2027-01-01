@@ -224,6 +224,8 @@ public sealed partial class MeterStyleEditorWindow : Window
             CardOpacity = profile.CardOpacity,
             TextColor = profile.TextColor,
             TextOutline = profile.TextOutline,
+            TextOutlineColor = profile.TextOutlineColor,
+            TextOutlineWidth = profile.TextOutlineWidth,
         }, cards: profile == configuration.Meter.HorizontalWindow);
         if (ImGui.BeginChild(id, new Vector2(-1, height), true))
         {

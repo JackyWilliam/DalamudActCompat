@@ -598,6 +598,8 @@ public sealed class MeterSettings
         destination.BackgroundColor = source.BackgroundColor;
         destination.TextColor = source.TextColor;
         destination.TextOutline = source.TextOutline;
+        destination.TextOutlineColor = source.TextOutlineColor;
+        destination.TextOutlineWidth = source.TextOutlineWidth;
         destination.ItemWidth = source.ItemWidth;
         destination.SortMode = source.SortMode;
         destination.DpsSortMetric = source.DpsSortMetric;

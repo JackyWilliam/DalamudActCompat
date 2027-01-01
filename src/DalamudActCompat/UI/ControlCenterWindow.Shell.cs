@@ -369,8 +369,6 @@ public sealed partial class ControlCenterWindow
         }
         else if (!knit && !vapor) draw.AddRectFilled(origin + new Vector2(0, highlight), origin + new Vector2(width, highlight + itemHeight),
             DactUi.U32(DactTheme.Palette.Hover), 7 * s);
-        // 画在文字下面，跟着底色一起滑到新标签。
-        DactTheme.Palette.Decor?.Tab?.Draw(draw, origin + new Vector2(0, highlight), itemHeight, s);
 
         for (var i = 0; i < entries.Length; i++)
         {
@@ -400,6 +398,7 @@ public sealed partial class ControlCenterWindow
             var covered = knit ? knitNavigation.Draw(draw, i, min, s, active, hovered, clickedItem) : 0;
             if (vapor) VaporMacSkin.DrawNavItem(draw, id, min, new Vector2(width, itemHeight), active, hovered, clickedItem, s);
             else if (hover > 0 && !knit) draw.AddRectFilled(min, min + new Vector2(width, itemHeight), DactUi.U32(DactTheme.Palette.Hover with { W = .55f * hover }), 7 * s);
+            DactTheme.Palette.Decor?.Tab?.Draw(draw, new TabFace(id, min, itemHeight, active, hovered, s));
             var iconColor = DactMotion.Color(id + 1, active ? DactTheme.Palette.Accent : hovered ? DactTheme.Palette.Text : DactTheme.Palette.Muted, DactMotion.Fast);
             var labelColor = DactMotion.Color(id + 2, active || hovered ? DactTheme.Palette.Text : DactTheme.Palette.Muted, DactMotion.Fast);
             var iconMin = min + new Vector2(10 * s, (itemHeight - 16 * s) * .5f);

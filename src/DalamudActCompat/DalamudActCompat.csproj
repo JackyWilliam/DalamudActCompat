@@ -3,8 +3,8 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>DalamudActCompat</AssemblyName>
     <RootNamespace>DalamudActCompat</RootNamespace>
-    <Version>1.0.4.4</Version>
-    <AssemblyVersion>1.0.4.4</AssemblyVersion>
+    <Version>1.0.5.0</Version>
+    <AssemblyVersion>1.0.5.0</AssemblyVersion>
     <Name>DACT</Name>
     <Author>肥肥皇帝</Author>
     <Punchline>游戏内的全功能ACT</Punchline>

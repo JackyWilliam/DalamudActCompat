@@ -115,24 +115,79 @@ internal sealed class FireworksSliders(LoopClock clock, ControlGlow glow) : ISli
     }
 }
 
-// 当前标签下的一道流光：尾巴一直在，亮点沿着它往前走，头上的光呼吸。
+// 标签下的一道流光：从左往右划出来，火星从头上迸出来往后飘，亮点沿着它往前走，头上的光呼吸。
 internal sealed class FireworksTabLight(SpriteSheet sheet, LoopClock clock, ControlGlow glow) : ITabLight
 {
-    public void Draw(ImDrawListPtr draw, Vector2 min, float height, float scale)
-    {
-        var start = new Vector2(min.X + 25 * scale, min.Y + height - 7 * scale);
-        var top = start - new Vector2(0, FireworksSprites.Tail.Height * .5f * scale);
-        var head = start + new Vector2(FireworksSprites.Tail.Width * scale, 0);
+    // 静止图的亮度，和设计稿的静态画面一致。
+    private const float RestingSparks = .725f;
 
-        sheet.Place(draw, FireworksSprites.Tail, top, scale, Vector4.One);
-        sheet.Place(draw, FireworksSprites.TailSparks, top, scale, Vector4.One with { W = clock.Breathe(.45f, 1, 3) });
+    private readonly Dictionary<uint, (TabLine Line, int Frame)> lines = [];
+
+    public void Draw(ImDrawListPtr draw, in TabFace face)
+    {
+        var line = Advance(face);
+        if (line.Reach <= 0) return;
+
+        var scale = face.Scale;
+        var start = new Vector2(face.Min.X + 25 * scale, face.Min.Y + face.Height - 7 * scale);
+        var half = new Vector2(0, FireworksSprites.Tail.Height * .5f * scale);
+        var length = FireworksSprites.Tail.Width * line.Reach;
+        var head = start + new Vector2(length * scale, 0);
+
+        // 刚冒头时淡入，悬停的一小段比划满的暗一些。
+        var full = line.Fullness;
+        var light = Math.Min(1, line.Reach / .1f) * (.7f + .3f * full);
+
+        // 整条尾巴跟着亮头一起拉长。只露出左边一截的话，那一截本来就是透明的，看不见。
+        sheet.Stretch(draw, FireworksSprites.Tail, start - half, head + half, Vector4.One with { W = light });
+
+        // 战斗中停下来时，飞着的火星淡出，换成画好的静止图，不会定在半空。
+        sheet.Place(draw, FireworksSprites.TailSparks, start - half, scale, Vector4.One with { W = RestingSparks * clock.Rest * full });
+        DrawSparks(draw, head, length, full, scale);
+
         if (clock.Sweep(4, .2f, 2) is { } at)
         {
-            var half = new Vector2(0, scale);
-            glow.Sweep(draw, start - half, head + half, 34 * scale, at, FireworksColors.Spark);
+            var thin = new Vector2(0, scale);
+            glow.Sweep(draw, start - thin, head + thin, 34 * scale, at, FireworksColors.Spark with { W = full });
         }
-        glow.Dot(draw, head, 13 * scale, FireworksColors.Ember with { W = clock.Breathe(.4f, 1, 4, .55f) });
-        draw.AddCircleFilled(head, 1.7f * scale, DactUi.U32(Vector4.One), 10);
+        glow.Dot(draw, head, (8 + 5 * full) * scale, FireworksColors.Ember with { W = light * clock.Breathe(.4f, 1, 4, .55f) });
+        draw.AddCircleFilled(head, (1.3f + .4f * full) * scale, DactUi.U32(Vector4.One with { W = light }), 10);
+    }
+
+    private TabLine Advance(in TabFace face)
+    {
+        var frame = ImGui.GetFrameCount();
+
+        // 窗口关过再打开、或换过皮肤，都从头开始，不接着很久以前的动画。
+        var line = lines.TryGetValue(face.Id, out var known) && frame - known.Frame <= 1 ? known.Line : new TabLine(face.Active);
+        if (DactMotion.Disabled) line.Settle(face.Active, face.Hovered);
+        else line.Advance(face.Active, face.Hovered, ImGui.GetIO().DeltaTime);
+
+        lines[face.Id] = (line, frame);
+        return line;
+    }
+
+    // length 是线现在有多长，飘出线外的火星不画。
+    private void DrawSparks(ImDrawListPtr draw, Vector2 head, float length, float strength, float scale)
+    {
+        var playing = (1 - clock.Rest) * strength;
+        if (playing <= 0) return;
+
+        for (var i = 0; i < TabSparks.Count; i++)
+        {
+            var spark = TabSparks.At(i, clock.Seconds);
+            if (spark.Alpha <= 0 || spark.Back > length) continue;
+
+            // 刚迸出来接近白色，飘远了变成金色。
+            var center = head + new Vector2(-spark.Back, spark.Drop) * scale;
+            var color = Vector4.Lerp(FireworksColors.Spark, FireworksColors.Cinder, spark.Age);
+            var alpha = spark.Alpha * playing;
+
+            // 光晕和亮点都取自皮肤的图集，整簇火星只占一次绘制。
+            glow.Dot(draw, center, spark.Radius * 4.5f * scale, FireworksColors.Ember with { W = .45f * alpha });
+            var radius = new Vector2(spark.Radius * 1.5f * scale);
+            sheet.Stretch(draw, FireworksSprites.Dot, center - radius, center + radius, color with { W = alpha });
+        }
     }
 }
 

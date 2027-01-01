@@ -16,6 +16,7 @@ internal static class FireworksColors
     public static readonly Vector4 DangerInk = Rgb(0xFFF0F0);
     public static readonly Vector4 Spark = Rgb(0xFFF4D2);
     public static readonly Vector4 Ember = Rgb(0xFFC765);
+    public static readonly Vector4 Cinder = Rgb(0xFFD98F);
 
     public static Vector4 Rgb(uint rgb, float alpha = 1)
         => new(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, alpha);

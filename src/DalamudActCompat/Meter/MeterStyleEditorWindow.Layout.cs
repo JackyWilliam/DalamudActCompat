@@ -447,7 +447,12 @@ public sealed partial class MeterStyleEditorWindow
     private bool DrawWindowAppearance(MeterWindowProfile profile)
     {
         var s = DactUi.S;
-        var changed = false;
+        // The slider multiplies its width by the scale itself; given screen pixels it grew past the
+        // panel on an enlarged interface and pushed its number out of sight.
+        var trackWidth = ImGui.GetContentRegionAvail().X / s - 64;
+        // First on the page: dark bars are what players most often want to change, and further
+        // down they did not find this setting.
+        var changed = DrawBarBrightness(profile, trackWidth);
         if (selectedKind != MeterWindowKind.Horizontal)
         {
             var showHeader = profile.ShowHeader;
@@ -457,9 +462,6 @@ public sealed partial class MeterStyleEditorWindow
                 changed = true;
             }
         }
-        // The slider multiplies its width by the scale itself; given screen pixels it grew past the
-        // panel on an enlarged interface and pushed its number out of sight.
-        var trackWidth = ImGui.GetContentRegionAvail().X / s - 64;
         var fontScale = profile.FontScale;
         if (Field(text.Get("字号", "Text scale"), text.Get("只调整当前模板；表头、内容和行高会一起缩放。", "Scales this template's headers, values, and row height together."),
                 () => DactUi.SliderFloat("##profile-font-scale", ref fontScale, .65f, 2, "0.00", trackWidth)))
@@ -533,18 +535,6 @@ public sealed partial class MeterStyleEditorWindow
             profile.BackgroundOpacity = opacity / 100f;
             changed = true;
         }
-        if (selectedKind != MeterWindowKind.Horizontal)
-        {
-            var bars = (int)MathF.Round(MeterBackground.DataBarOpacity(profile) * 100);
-            if (Field(text.Get("彩色数据条不透明度", "Data bar opacity"),
-                    text.Get("独立调整彩条浓度，不影响底板和文字；0% 隐藏彩条。自己的强调色仍可单独调整。",
-                        "Adjusts data bar strength independently of the panel and text; 0% hides the bars. The local player accent remains adjustable."),
-                    () => DactUi.SliderInt("##profile-data-bar-opacity", ref bars, 0, 100, $"{bars}%", trackWidth)))
-            {
-                profile.DataBarOpacity = bars / 100f;
-                changed = true;
-            }
-        }
         var accent = configuration.Meter.LocalPlayerColor;
         var accentRgb = new Vector3(accent.X, accent.Y, accent.Z);
         var accentAlpha = accent.W;
@@ -582,15 +572,77 @@ public sealed partial class MeterStyleEditorWindow
             profile.TextColor = null;
             changed = true;
         }
+        changed |= DrawTextOutline(profile, trackWidth);
+        return changed;
+    }
+
+    private bool DrawTextOutline(MeterWindowProfile profile, float trackWidth)
+    {
+        var changed = false;
         var outline = profile.TextOutline;
         if (DactUi.ToggleRow(text.Get("文字描边", "Text outline"), ref outline,
-                text.Get("给文字加一圈反色的边。底板透明时，文字在雪地、天空这类亮背景上也看得清。各统计模板分别保存。",
-                    "Draws an edge of the opposite brightness around the text, so it stays readable over bright scenery when the panel is transparent. Saved per meter template.")))
+                text.Get("给文字加一圈边。底板透明时，文字在雪地、天空这类亮背景上也看得清。各统计模板分别保存。",
+                    "Draws an edge around the text, so it stays readable over bright scenery when the panel is transparent. Saved per meter template.")))
         {
             profile.TextOutline = outline;
             changed = true;
         }
+
+        // Without an outline its colour and thickness change nothing on screen, so they are not offered.
+        if (!profile.TextOutline) return changed;
+
+        // Until a colour is picked the swatch shows the edge that plain text gets now.
+        var plainText = MeterBackground.Text(profile, cards: selectedKind == MeterWindowKind.Horizontal);
+        var color = profile.TextOutlineColor ?? MeterBackground.AutomaticOutline(plainText);
+        if (Field(text.Get("描边颜色", "Outline color"),
+                text.Get("自动时，亮字描黑边，深色字描白边。自己选了以后，所有文字都用这个颜色。各统计模板分别保存。", "On automatic, bright text gets a black edge and dark text a white one. A picked color is used for all text. Saved per meter template."),
+                () => ColorField("outline", ref color)))
+        {
+            profile.TextOutlineColor = color;
+            changed = true;
+        }
+        if (DactUi.Button(text.Get("恢复自动描边颜色", "Automatic outline color") + "##reset-outline-color") && profile.TextOutlineColor is not null)
+        {
+            profile.TextOutlineColor = null;
+            changed = true;
+        }
+
+        var width = profile.TextOutlineWidth;
+        if (Field(text.Get("描边粗细", "Outline thickness"),
+                text.Get("1.0 是平常的粗细，字号放大时会一起变粗。各统计模板分别保存。", "1.0 is the usual thickness; it grows with the text scale. Saved per meter template."),
+                () => DactUi.SliderFloat("##profile-outline-width", ref width,
+                    MeterBackground.MinimumOutlineWidth, MeterBackground.MaximumOutlineWidth, "0.0", trackWidth)))
+        {
+            // Only one decimal is shown, so only one is kept.
+            profile.TextOutlineWidth = MathF.Round(width, 1);
+            changed = true;
+        }
         return changed;
+    }
+
+    private bool DrawBarBrightness(MeterWindowProfile profile, float trackWidth)
+    {
+        // The horizontal cards store their bars separately; see MeterWindowProfile.CardBarOpacity.
+        var onCards = selectedKind == MeterWindowKind.Horizontal;
+        var opacity = onCards ? MeterBackground.CardBarOpacity(profile) : MeterBackground.DataBarOpacity(profile);
+        var percent = (int)MathF.Round(opacity * 100);
+
+        var edited = Field(
+            text.Get("柱状图亮度", "Bar brightness"),
+            text.Get("调彩色柱状图的深浅：越大越亮，0% 不显示。不影响底板和文字。各统计模板分别保存。",
+                "How strong the colored bars are: higher is brighter, 0% hides them. The panel and text stay as they are. Saved per meter template."),
+            () => DactUi.SliderInt("##profile-bar-brightness", ref percent, 0, 100, $"{percent}%", trackWidth));
+        if (!edited) return false;
+
+        if (onCards)
+        {
+            profile.CardBarOpacity = percent / 100f;
+        }
+        else
+        {
+            profile.DataBarOpacity = percent / 100f;
+        }
+        return true;
     }
 
     // Label above its control; the explanation shows when hovering the label.
@@ -674,6 +726,11 @@ public sealed partial class MeterStyleEditorWindow
             DactUi.Hint(text.Get(
                 "固定显示职业 / 名字和当前 DPS/HPS；没有可调整槽位。预览标题栏的 8/24 切回 8 人本后可继续编辑经典表格。",
                 "Shows only job/name and the current DPS/HPS value. Switch the preview's 8/24 menu back to 8-player mode to edit classic table slots."));
+            // That menu is part of the header, which the preview leaves out while it is turned off.
+            if (!profile.ShowHeader)
+            {
+                DactUi.Hint(text.Get("标题区现在是隐藏的，要切换 8/24，请先打开「显示标题区」。", "The header is hidden now. Turn on Show header to switch between 8 and 24 players."));
+            }
             return false;
         }
         var slot = slots.FirstOrDefault(candidate => string.Equals(candidate.Id, selectedSlotId, StringComparison.OrdinalIgnoreCase));

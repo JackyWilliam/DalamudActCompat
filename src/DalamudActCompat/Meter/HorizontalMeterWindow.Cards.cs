@@ -275,7 +275,7 @@ public sealed partial class HorizontalMeterWindow
         var height = end.Y - start.Y;
         draw.AddRectFilled(start, end, ImGui.GetColorU32(Track), 4);
         // As long as the player's share of the leader's number, like the rows of the classic table.
-        if (share > 0) draw.AddRectFilled(start, end with { X = start.X + ((end.X - start.X) * share) }, ImGui.GetColorU32(accent with { W = 0.5f }), 4);
+        if (share > 0) draw.AddRectFilled(start, end with { X = start.X + ((end.X - start.X) * share) }, ImGui.GetColorU32(MeterBackground.CardBar(Profile, accent)), 4);
         var padding = MathF.Round(height * 0.18f);
         var left = start.X + padding;
         if (slots.Icon is not null && !placeholder)

@@ -303,14 +303,7 @@ public sealed class MeterWindow : Window
         }
 
         var allRows = meterService.GetRows(encounter);
-        if (settings.ShowHeader)
-        {
-            DrawEncounterHeader(encounter, settings);
-        }
-        else
-        {
-            DrawCompactDragHandle(settings);
-        }
+        DrawTopSection(encounter, settings, settings.ShowHeader);
 
         var rows = SelectClassicRowsCached(allRows, settings);
         ApplyCompactWindowHeight(settings);
@@ -337,6 +330,24 @@ public sealed class MeterWindow : Window
                 text,
                 MeterBackground.Muted(new Vector4(0.70f, 0.74f, 0.80f, 1)),
                 Gold);
+        }
+    }
+
+    // The window and the editor's preview both go through here. The preview used to draw the
+    // full header always, so turning it off seemed to do nothing.
+    private void DrawTopSection(
+        Encounter encounter,
+        MeterSettings settings,
+        bool showHeader,
+        bool embeddedPreview = false)
+    {
+        if (showHeader)
+        {
+            DrawEncounterHeader(encounter, settings, embeddedPreview);
+        }
+        else
+        {
+            DrawCompactDragHandle(settings, embeddedPreview);
         }
     }
 
@@ -631,7 +642,7 @@ public sealed class MeterWindow : Window
     {
         var settings = configuration.Meter;
         using var fontScale = new FontScaleScope(settings.ClassicWindow.FontScale);
-        DrawEncounterHeader(encounter, settings, embeddedPreview: true);
+        DrawTopSection(encounter, settings, settings.ClassicWindow.ShowHeader, embeddedPreview: true);
         var rows = SelectClassicRows(allRows, settings, editorPreview: true);
         if (settings.ClassicAllianceView)
         {
@@ -811,7 +822,7 @@ public sealed class MeterWindow : Window
                 : text.Get("战斗中", "Running")
             : text.Get("已结束", "Ended");
 
-    private void DrawCompactDragHandle(MeterSettings settings)
+    private void DrawCompactDragHandle(MeterSettings settings, bool embeddedPreview = false)
     {
         var width = ImGui.GetContentRegionAvail().X;
         var start = ImGui.GetCursorScreenPos();
@@ -827,16 +838,21 @@ public sealed class MeterWindow : Window
                 ImGui.CalcTextSize(text.Get("DPS 榜", "DPS")).X) + 14);
         var rankingStart = toggleStart - new Vector2(rankingWidth + 5, 0);
         var rankingEnd = rankingStart + new Vector2(rankingWidth, handleHeight);
-        var toggleHovered = CanInteractWithCompactToggle(settings) &&
+        var toggleHovered = !embeddedPreview && CanInteractWithCompactToggle(settings) &&
                             ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
         var rankingHovered = CanInteractWithCompactToggle(settings) &&
                              ImGui.IsMouseHoveringRect(rankingStart, rankingEnd);
         ImGui.InvisibleButton("meter-compact-drag", new Vector2(width, handleHeight));
-        HandleHeaderDrag(settings, allowStart: !toggleHovered && !rankingHovered);
-        HandleCompactModeToggle(settings, toggleHovered);
-        HandleRankingModeToggle(settings, rankingHovered);
+        // As in the full header: the preview has no window of its own to move or collapse,
+        // and what is clicked there is saved with the editor, not at once.
+        if (!embeddedPreview)
+        {
+            HandleHeaderDrag(settings, allowStart: !toggleHovered && !rankingHovered);
+            HandleCompactModeToggle(settings, toggleHovered);
+        }
+        HandleRankingModeToggle(settings, rankingHovered, persistChanges: !embeddedPreview);
         var drawList = ImGui.GetWindowDrawList();
-        if (!settings.IsLocked && ImGui.IsItemHovered() && !toggleHovered)
+        if (!embeddedPreview && !settings.IsLocked && ImGui.IsItemHovered() && !toggleHovered)
         {
             var centerY = start.Y + (handleHeight * 0.5f);
             drawList.AddLine(
@@ -845,7 +861,7 @@ public sealed class MeterWindow : Window
                 ImGui.GetColorU32(new Vector4(Gold.X, Gold.Y, Gold.Z, 0.65f)),
                 2);
         }
-        DrawCompactModeToggle(drawList, settings, toggleStart, toggleEnd, toggleHovered);
+        DrawCompactModeToggle(drawList, settings, toggleStart, toggleEnd, toggleHovered, editorPreview: embeddedPreview);
         DrawRankingModeIcon(drawList, settings, rankingStart, rankingEnd, rankingHovered);
     }
 

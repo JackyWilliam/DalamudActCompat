@@ -89,6 +89,11 @@ public sealed class MeterWindowProfile
 
     public float? CardOpacity { get; set; }
 
+    // The job bars on those cards; null is the strength they always had. DataBarOpacity cannot
+    // serve here: the horizontal meter never read it, and migration left 0 in most saved
+    // layouts, so reading it now would make the bars vanish on update.
+    public float? CardBarOpacity { get; set; }
+
     // Null keeps the automatic colour (white, or dark on a bright opaque panel), which is
     // what every layout saved before this option shows.
     public Vector3? TextColor { get; set; }
@@ -96,6 +101,13 @@ public sealed class MeterWindowProfile
     // Off unless the player turns it on: an edge around every label changes how a layout
     // looks, so existing meters must not gain one on update.
     public bool TextOutline { get; set; }
+
+    // Null picks black or white for each text by its brightness, as the outline always did.
+    // Kept while the outline is off, so turning it on again brings the picked colour back.
+    public Vector3? TextOutlineColor { get; set; }
+
+    // A multiple of the usual edge, which itself grows with the text scale.
+    public float TextOutlineWidth { get; set; } = MeterBackground.DefaultOutlineWidth;
 
     public float ItemWidth { get; set; } = 210;
 
@@ -137,9 +149,29 @@ public sealed class MeterWindowProfile
             var normalized = ClampFinite(cardOpacity, 0, 1, MeterBackground.DefaultCardOpacity);
             if (CardOpacity != normalized) { CardOpacity = normalized; changed = true; }
         }
+        if (CardBarOpacity is { } cardBarOpacity)
+        {
+            var normalized = ClampFinite(cardBarOpacity, 0, 1, MeterBackground.DefaultCardBarOpacity);
+            if (CardBarOpacity != normalized)
+            {
+                CardBarOpacity = normalized;
+                changed = true;
+            }
+        }
         if (TextColor is { } textColor && MeterBackground.NormalizeText(textColor) != textColor)
         {
             TextColor = MeterBackground.NormalizeText(textColor);
+            changed = true;
+        }
+        if (TextOutlineColor is { } outlineColor && MeterBackground.NormalizeOutline(outlineColor) != outlineColor)
+        {
+            TextOutlineColor = MeterBackground.NormalizeOutline(outlineColor);
+            changed = true;
+        }
+        var normalizedOutlineWidth = MeterBackground.NormalizeOutlineWidth(TextOutlineWidth);
+        if (TextOutlineWidth != normalizedOutlineWidth)
+        {
+            TextOutlineWidth = normalizedOutlineWidth;
             changed = true;
         }
         var normalizedFontScale = ClampFinite(FontScale, 0.65f, 2, 1);

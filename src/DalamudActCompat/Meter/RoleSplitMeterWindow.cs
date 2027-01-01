@@ -615,6 +615,8 @@ public sealed class RoleSplitMeterWindow : Window
                 BackgroundColor = Profile.BackgroundColor,
                 TextColor = Profile.TextColor,
                 TextOutline = Profile.TextOutline,
+                TextOutlineColor = Profile.TextOutlineColor,
+                TextOutlineWidth = Profile.TextOutlineWidth,
                 FontScale = Profile.FontScale,
                 SortMode = useHealing ? MeterSortMode.Hps : MeterSortMode.Dps,
                 DpsSortMetric = Profile.DpsSortMetric,

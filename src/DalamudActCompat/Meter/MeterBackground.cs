@@ -10,10 +10,19 @@ internal static class MeterBackground
     internal const float DefaultDataBarOpacity = LegacyDataBarOpacity * .85f;
     // As solid as the other meters' panels by default.
     internal const float DefaultCardOpacity = .85f;
+    // How strong the job bars on the horizontal cards were before players could change it.
+    internal const float DefaultCardBarOpacity = .5f;
+    // Outline thickness as a multiple of the edge DACT always drew.
+    internal const float DefaultOutlineWidth = 1;
+    internal const float MinimumOutlineWidth = .5f;
+    // Thicker edges of neighbouring letters run into each other.
+    internal const float MaximumOutlineWidth = 3;
 
     // Text settings of the meter window being drawn, set by PushText and cleared by PopText.
     // Every meter label goes through AddText or DrawText below, which have no profile to ask.
     private static bool outlineText;
+    private static Vector3? outlineColor;
+    private static float outlineWidth = DefaultOutlineWidth;
     private static bool customText;
 
     public static float DataBarOpacity(MeterWindowProfile profile)
@@ -27,12 +36,31 @@ internal static class MeterBackground
         return color;
     }
 
+    public static float CardBarOpacity(MeterWindowProfile profile)
+        => Channel(profile.CardBarOpacity ?? DefaultCardBarOpacity, DefaultCardBarOpacity);
+
+    // The job bar inside a horizontal card. Every bar there has the same strength, so unlike
+    // Bar above there is no shading between rows to preserve.
+    public static Vector4 CardBar(MeterWindowProfile profile, Vector4 color)
+        => color with { W = CardBarOpacity(profile) };
+
     public static Vector3 Normalize(Vector3 color)
         => new(Channel(color.X, DefaultColor.X), Channel(color.Y, DefaultColor.Y), Channel(color.Z, DefaultColor.Z));
 
     // A broken channel falls back to white, the automatic colour on the default panel.
     public static Vector3 NormalizeText(Vector3 color)
         => new(Channel(color.X, 1), Channel(color.Y, 1), Channel(color.Z, 1));
+
+    // A broken channel falls back to black, the automatic edge of bright text.
+    public static Vector3 NormalizeOutline(Vector3 color)
+        => new(Channel(color.X, 0), Channel(color.Y, 0), Channel(color.Z, 0));
+
+    public static float NormalizeOutlineWidth(float width)
+        => float.IsFinite(width) ? Math.Clamp(width, MinimumOutlineWidth, MaximumOutlineWidth) : DefaultOutlineWidth;
+
+    // The edge a text gets while the player has not picked one: the opposite brightness.
+    public static Vector3 AutomaticOutline(Vector4 text)
+        => IsDark(text) ? Vector3.One : Vector3.Zero;
 
     private static float Channel(float value, float fallback)
         => float.IsFinite(value) ? Math.Clamp(value, 0, 1) : fallback;
@@ -73,6 +101,8 @@ internal static class MeterBackground
         var text = Text(profile, cards);
         customText = profile.TextColor is not null;
         outlineText = profile.TextOutline;
+        outlineColor = profile.TextOutlineColor is { } edge ? NormalizeOutline(edge) : null;
+        outlineWidth = NormalizeOutlineWidth(profile.TextOutlineWidth);
         ImGui.PushStyleColor(ImGuiCol.Text, text);
         ImGui.PushStyleColor(ImGuiCol.TextDisabled, customText
             ? MutedFrom(text)
@@ -86,6 +116,8 @@ internal static class MeterBackground
         ImGui.PopStyleColor(2);
         customText = false;
         outlineText = false;
+        outlineColor = null;
+        outlineWidth = DefaultOutlineWidth;
     }
 
     public static Vector4 CurrentText => ImGui.GetStyle().Colors[(int)ImGuiCol.Text];
@@ -171,15 +203,31 @@ internal static class MeterBackground
     {
         if (foreground.W <= 0 || text.Length == 0) return;
         // The edge fades with its text, so a row that is fading in or dimmed leaves no hard
-        // shape behind.
-        var edge = ImGui.ColorConvertFloat4ToU32(IsDark(foreground)
-            ? new Vector4(1, 1, 1, .8f * foreground.W)
-            : new Vector4(0, 0, 0, .85f * foreground.W));
-        // One pixel at the default size, thicker as the meter's text scale grows.
-        var offset = MathF.Max(1, MathF.Round(ImGui.GetFontSize() / 18f));
-        draw.AddText(position + new Vector2(-offset, 0), edge, text);
-        draw.AddText(position + new Vector2(offset, 0), edge, text);
-        draw.AddText(position + new Vector2(0, -offset), edge, text);
-        draw.AddText(position + new Vector2(0, offset), edge, text);
+        // shape behind. A white edge glows more than any other and is drawn slightly weaker.
+        var color = outlineColor ?? AutomaticOutline(foreground);
+        var strength = color == Vector3.One ? .8f : .85f;
+        var edge = ImGui.ColorConvertFloat4ToU32(new Vector4(color, strength * foreground.W));
+        // One pixel at the default size, thicker as the meter's text scale grows, times the
+        // thickness the player picked.
+        var reach = MathF.Max(1, MathF.Round(ImGui.GetFontSize() / 18f)) * outlineWidth;
+        // Copies further out than a stroke is wide leave a gap around the letter, so a thick
+        // edge is filled from the inside by rings about one default edge apart.
+        var rings = (int)MathF.Ceiling(outlineWidth);
+        for (var ring = 1; ring <= rings; ring++)
+        {
+            var offset = reach * ring / rings;
+            draw.AddText(position + new Vector2(-offset, 0), edge, text);
+            draw.AddText(position + new Vector2(offset, 0), edge, text);
+            draw.AddText(position + new Vector2(0, -offset), edge, text);
+            draw.AddText(position + new Vector2(0, offset), edge, text);
+
+            // Four sides are enough close to the letter; further out the corners stay open.
+            if (ring == 1) continue;
+            var corner = offset * MathF.Sqrt(.5f);
+            draw.AddText(position + new Vector2(-corner, -corner), edge, text);
+            draw.AddText(position + new Vector2(corner, -corner), edge, text);
+            draw.AddText(position + new Vector2(-corner, corner), edge, text);
+            draw.AddText(position + new Vector2(corner, corner), edge, text);
+        }
     }
 }
