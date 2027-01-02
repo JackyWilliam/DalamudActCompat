@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DalamudActCompat.ActRuntime;
+using DalamudActCompat.Infrastructure.Diagnostics;
 using DalamudActCompat.Infrastructure.Storage;
 using DalamudActCompat.Protocol;
 
@@ -14,8 +15,8 @@ namespace DalamudActCompat.Compatibility.PluginHost;
 
 public sealed partial class ActPluginPackageInstaller
 {
-    private const int MaximumEntryCount = 2048;
-    private const long MaximumExpandedBytes = 256L * 1024 * 1024;
+    internal const int MaximumEntryCount = 2048;
+    internal const long MaximumExpandedBytes = 256L * 1024 * 1024;
     private readonly PluginPaths paths;
     private readonly SemaphoreSlim installLock = new(1, 1);
     private int packageChanges;
@@ -74,28 +75,28 @@ public sealed partial class ActPluginPackageInstaller
                 Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stagingDirectory);
             var sourcePackageSha256 = string.Empty;
+            var isSingleDll = false;
             switch (Path.GetExtension(fullPackagePath).ToLowerInvariant())
             {
                 case ".zip":
-                    // Keep the same read-only handle for extraction and identity so the
-                    // archive cannot be replaced between those operations.
-                    using (var source = File.OpenRead(fullPackagePath))
+                    sourcePackageSha256 = await UnpackAsync(fullPackagePath, source =>
                     {
-                        using (var archive = new ZipArchive(source, ZipArchiveMode.Read, leaveOpen: true))
-                        {
-                            ExtractSafely(archive, stagingDirectory);
-                        }
-                        source.Position = 0;
-                        sourcePackageSha256 = Convert.ToHexString(
-                            await SHA256.HashDataAsync(source, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
-                    }
-
+                        using var archive = new ZipArchive(source, ZipArchiveMode.Read, leaveOpen: true);
+                        ExtractSafely(archive, stagingDirectory);
+                        UnpackSetupProgramInside(stagingDirectory);
+                    }, cancellationToken).ConfigureAwait(false);
+                    break;
+                case ".exe":
+                    sourcePackageSha256 = await UnpackAsync(fullPackagePath,
+                        source => SetupProgramPackage.Unpack(source, stagingDirectory),
+                        cancellationToken).ConfigureAwait(false);
                     break;
                 case ".dll":
                     StageLooseDll(fullPackagePath, stagingDirectory);
+                    isSingleDll = true;
                     break;
                 default:
-                    throw new InvalidDataException("Select an ACT plugin .dll or .zip file.");
+                    throw new InvalidDataException(FailureText.PluginFileNotSupported);
             }
 
             CreateManifestWhenMissing(stagingDirectory);
@@ -139,6 +140,11 @@ public sealed partial class ActPluginPackageInstaller
                 .ConfigureAwait(false);
 
             installDirectory = Path.Combine(paths.ActPluginDirectory, manifest.Id);
+            if (isSingleDll && !IsSpecializedPluginId(manifest.Id))
+            {
+                CarryOverInstalledFiles(installDirectory, stagingDirectory);
+            }
+
             if (Directory.Exists(installDirectory))
             {
                 backupDirectory = Path.Combine(
@@ -339,6 +345,53 @@ public sealed partial class ActPluginPackageInstaller
             _ => 0,
         };
 
+    // A plugin's update is often its new DLL alone. Everything else it needs is in the installed
+    // copy, which this import is about to replace. Files that came with the DLL win.
+    private static void CarryOverInstalledFiles(string installDirectory, string stagingDirectory)
+    {
+        if (!Directory.Exists(installDirectory)) return;
+
+        foreach (var file in Directory.EnumerateFiles(installDirectory, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(stagingDirectory, Path.GetRelativePath(installDirectory, file));
+            if (File.Exists(target)) continue;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+    }
+
+    private static async Task<string> UnpackAsync(
+        string packagePath,
+        Action<Stream> unpack,
+        CancellationToken cancellationToken)
+    {
+        // Keep the same read-only handle for extraction and identity so the
+        // package cannot be replaced between those operations.
+        using var source = File.OpenRead(packagePath);
+        unpack(source);
+        source.Position = 0;
+        return Convert.ToHexString(
+            await SHA256.HashDataAsync(source, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
+    }
+
+    // Authors often put nothing but their setup program into the ZIP. One that also holds DLLs is a
+    // complete package already, and a program in it is a tool of the plugin's own.
+    private static void UnpackSetupProgramInside(string stagingDirectory)
+    {
+        if (Directory.EnumerateFiles(stagingDirectory, "*.dll", SearchOption.AllDirectories).Any()) return;
+
+        var programs = Directory.GetFiles(stagingDirectory, "*.exe", SearchOption.AllDirectories);
+        if (programs.Length != 1) return;
+
+        using (var program = File.OpenRead(programs[0]))
+        {
+            SetupProgramPackage.Unpack(program, stagingDirectory);
+        }
+
+        File.Delete(programs[0]);
+    }
+
     private static void ExtractSafely(ZipArchive archive, string stagingDirectory)
     {
         if (archive.Entries.Count > MaximumEntryCount)
@@ -423,7 +476,7 @@ public sealed partial class ActPluginPackageInstaller
         {
             throw new InvalidDataException(
                 candidates.Count == 0
-                    ? $"Package has no {ActPluginManifest.FileName} and no managed type implementing Advanced_Combat_Tracker.IActPluginV1 was found."
+                    ? FailureText.PluginNotFoundInPackage
                     : $"Package contains {candidates.Count} ACT plugin entry points. Add {ActPluginManifest.FileName} to select one explicitly.");
         }
 

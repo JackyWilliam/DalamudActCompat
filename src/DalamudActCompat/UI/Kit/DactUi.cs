@@ -685,6 +685,7 @@ internal static class DactUi
     // This ImGui has no auto-sizing child windows, so a card is sized from the content height
     // measured last frame. Easing toward it also animates cards that grow or shrink.
     private static readonly Dictionary<uint, float> CardHeights = new();
+    private static readonly Dictionary<uint, float> UnfoldHeights = new();
     private static readonly Stack<(uint Key, float Padding, bool Visible, bool Highlighted, bool Titled)> OpenCards = new();
 
     // 全局搜索 jumps to a card and pulses its border (Enter 跳到该位置并高亮). The page scrolls it
@@ -719,6 +720,31 @@ internal static class DactUi
         var left = ImGui.GetContentRegionAvail();
         var max = min + new Vector2(size.X > 0 ? size.X : left.X + size.X, size.Y > 0 ? size.Y : left.Y + size.Y);
         CardSpots[id] = (Vector2.Max(min, page.Min), Vector2.Min(max, page.Max), ImGui.GetFrameCount());
+    }
+
+    // Content that comes and goes on its own: it fades and opens downwards, and on leaving closes
+    // the same way, so what stands below slides instead of jumping. Nothing is drawn once it is gone.
+    public static void Unfold(string id, bool shown, Action content)
+    {
+        var presence = DactMotion.Float(id, shown ? 1 : 0, DactMotion.Gentle, from: 0);
+        if (presence <= 0) return;
+
+        var top = ImGui.GetCursorPosY();
+        var corner = ImGui.GetCursorScreenPos();
+        var width = ImGui.GetContentRegionAvail().X;
+        var height = UnfoldHeights.GetValueOrDefault(ImGui.GetID(id));
+
+        // A card draws its border a little outside its own rectangle.
+        var margin = new Vector2(4 * S);
+        ImGui.PushClipRect(corner - margin, corner + new Vector2(width, height * presence) + margin, true);
+        ImGui.PushStyleVar(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * Math.Max(.01f, presence));
+        content();
+        ImGui.PopStyleVar();
+        ImGui.PopClipRect();
+
+        height = ImGui.GetCursorPosY() - top;
+        UnfoldHeights[ImGui.GetID(id)] = height;
+        ImGui.SetCursorPosY(top + height * presence);
     }
 
     public static bool BeginCard(string id, string? title, float width = 0, float padding = 14, float gap = 12)

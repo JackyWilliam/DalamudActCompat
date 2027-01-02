@@ -156,6 +156,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ActHostSupervisor hostSupervisor;
     private readonly ActHostSupervisor matchaHostSupervisor;
     private readonly ActHostSupervisor genericHostSupervisor;
+    private readonly HostLogContext hostLogContext = new();
+    private readonly HostLogFeed hostLogFeed;
     private readonly ISharedImmediateTexture matchaWorldChangedIcon;
     private readonly ISharedImmediateTexture matchaDutyEnteredIcon;
     private readonly HostLifecycleCoordinator hostLifecycle;
@@ -448,7 +450,8 @@ public sealed class Plugin : IDalamudPlugin
             packagedHostDirectory: hasPackagedHostResources ? packagedHostDirectory : null,
             pluginDirectoryProvider: () => paths.ActPluginDirectory,
             entityEpochClock: hostEntityEpochClock,
-            sharedAssemblyDirectory: pluginAssemblyDirectory);
+            sharedAssemblyDirectory: pluginAssemblyDirectory,
+            logContext: hostLogContext);
         // AI 助手 requests leave from a separate Host process so accelerators that capture the
         // game process (NetEase UU) do not tunnel them into an unsupported region.
         AiClient.Relay = new AiRelay(hostSupervisor.PrepareExecutable, logger);
@@ -488,8 +491,10 @@ public sealed class Plugin : IDalamudPlugin
             logger,
             packagedHostDirectory: hasPackagedHostResources ? packagedHostDirectory : null,
             pluginDirectoryProvider: () => paths.ActPluginDirectory,
-            sharedAssemblyDirectory: pluginAssemblyDirectory);
+            sharedAssemblyDirectory: pluginAssemblyDirectory,
+            logContext: hostLogContext);
         genericHostSupervisor.MatchaTtsRequested += OnGenericTtsRequested;
+        hostLogFeed = new HostLogFeed(hostSupervisor, genericHostSupervisor, hostLogContext);
         hostLifecycle = new HostLifecycleCoordinator(
             hostSupervisor,
             matchaHostSupervisor,
@@ -976,6 +981,7 @@ public sealed class Plugin : IDalamudPlugin
         dutyLevelWatcher = new Fflogs.DutyLevelWatcher(framework, playerState, dataManager, fflogsEstimateService.NotifyRankedRunChanged);
         settingsWindow.SubmitFeedback = accountClient.SubmitFeedbackAsync;
         settingsWindow.ListFeedback = accountClient.ListFeedbackAsync;
+        settingsWindow.WithdrawFeedback = accountClient.WithdrawFeedbackAsync;
         // Always answered (empty when cancelled): the feedback dialog waits for it to come back.
         settingsWindow.PickScreenshots = done => filePicker.OpenFile("screenshots",
             text.Get("选择截图", "Choose screenshots"), [".png", ".jpg", ".jpeg"],
@@ -4115,8 +4121,8 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         filePicker.OpenFile("act-plugin",
-            text.Get("选择 ACT 扩展 DLL 或 ZIP", "Select ACT plugin DLL or ZIP"),
-            [".dll", ".zip"],
+            text.Get("选择 ACT 扩展（DLL、ZIP 或安装包）", "Select an ACT plugin (DLL, ZIP or setup program)"),
+            [".dll", ".zip", ".exe"],
             (success, selectedPaths) =>
             {
                 if (success && selectedPaths.FirstOrDefault() is { } selectedPath && !string.IsNullOrWhiteSpace(selectedPath))
@@ -5029,8 +5035,7 @@ public sealed class Plugin : IDalamudPlugin
         // Triggers fire on these lines with their delays, so the broker keeps refusing actions
         // others can see for a while after the last replayed line (see HandleHostCommandAsync).
         Volatile.Write(ref replayHostGuardUntil, Environment.TickCount64 + 30_000);
-        hostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport: false);
-        genericHostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport: false);
+        hostLogFeed.PublishReplay(timestamp, rawLine, actLine);
     }
 
     // Host commands that reach other players or press keys in the game. While a replay feeds
@@ -5131,8 +5136,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             fflogsEstimateService.ObserveLogLine(actLine);
         }
-        hostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport);
-        genericHostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport);
+        hostLogFeed.PublishLive(timestamp, rawLine, actLine, isImport);
     }
 
     private void OnZoneChangedForHost(uint territoryId, string zoneName)
@@ -5886,7 +5890,7 @@ public sealed class Plugin : IDalamudPlugin
                     else if (invocation.Request.Command == "postnamazu.place")
                     {
                         await NativePostNamazuBridge
-                            .SendWaymarksAsync(payload, timeout.Token)
+                            .SendWaymarksAsync(payload, configuration.AnswerTriggerUserQueries, timeout.Token)
                             .ConfigureAwait(false);
                     }
                     else if (invocation.Request.Command == "postnamazu.pictoact")

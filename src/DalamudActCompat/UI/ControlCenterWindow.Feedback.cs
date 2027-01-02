@@ -281,12 +281,15 @@ public sealed partial class ControlCenterWindow
         {
             myFeedbackRequested = false;
             DactUi.OpenDialog(MyFeedbackDialog);
+            ResetFeedbackWithdrawal();
         }
         if (!DactUi.BeginDialog(MyFeedbackDialog, 520)) return;
         var s = DactUi.S;
         var palette = DactTheme.Palette;
         DactUi.Text(text.Get("我的反馈", "My feedback"), size: DactFonts.H2);
         DactUi.Hint(text.Get("开发者的回复会出现在 好友 ·「官方通知」里。", "Replies appear in Friends · DACT announcements."));
+        FinishFeedbackWithdrawal();
+        if (feedbackWithdrawError is { } failed) DactUi.Wrapped(failed, palette.Gold, DactFonts.Small);
         var width = ImGui.GetContentRegionAvail().X;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
         if (ImGui.BeginChild("##my-feedback-list", new Vector2(-1, 300 * s), false))
@@ -301,29 +304,7 @@ public sealed partial class ControlCenterWindow
                 DactUi.Wrapped(text.Get("还没有发过反馈。", "You have not sent any feedback yet."), palette.Muted, DactFonts.Small);
             else
                 foreach (var item in myFeedbackLoading.Result.OrderByDescending(item => item.CreatedAt))
-                {
-                    ImGui.PushID(item.Id);
-                    var start = ImGui.GetCursorScreenPos();
-                    var height = 64 * s;
-                    var draw = ImGui.GetWindowDrawList();
-                    draw.AddRectFilled(start, start + new Vector2(width, height), DactUi.U32(DactUi.Field), 8 * s);
-                    var kind = item.Kind switch { CloudFeedbackKind.Idea => text.Get("建议", "Idea"), CloudFeedbackKind.Other => text.Get("其他", "Other"), _ => text.Get("问题", "Problem") };
-                    DactUi.DrawPill(draw, start + new Vector2(10 * s, 8 * s), kind, PillTone.Off, false);
-                    var kindWidth = DactUi.PillWidth(kind, false);
-                    DactUi.DrawText(draw, start + new Vector2(18 * s + kindWidth, 8 * s), 22 * s, item.CreatedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm"), palette.Muted, DactFonts.Small);
-                    var (status, tone) = item.Status switch
-                    {
-                        "replied" => (text.Get("已回复", "Replied"), PillTone.Ok),
-                        "closed" => (text.Get("已关闭", "Closed"), PillTone.Off),
-                        _ => (text.Get("已收到", "Received"), PillTone.Warn),
-                    };
-                    DactUi.DrawPill(draw, start + new Vector2(width - 10 * s - DactUi.PillWidth(status), 8 * s), status, tone);
-                    string excerpt;
-                    using (DactFonts.Push(DactFonts.Small)) excerpt = DactUi.Fit(item.Text.ReplaceLineEndings(" "), width - 20 * s);
-                    DactUi.DrawText(draw, start + new Vector2(10 * s, 36 * s), 20 * s, excerpt, palette.Text, DactFonts.Small);
-                    ImGui.Dummy(new Vector2(width, height));
-                    ImGui.PopID();
-                }
+                    DrawFeedbackItem(item, width);
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();

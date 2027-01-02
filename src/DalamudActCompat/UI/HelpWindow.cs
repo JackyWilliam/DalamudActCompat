@@ -689,8 +689,8 @@ public sealed partial class HelpWindow : Window
         DrawCard("help-extension-install", text.Get("安装其他 ACT 插件", "Installing other ACT plugins"), () =>
         {
             Paragraph(text.Get(
-                "点「扩展」页右上角「安装 DLL / ZIP」，或输入 /actcompat install \"路径\"。DACT 会先检查文件并列出它需要的权限，你同意后它才会运行。",
-                "Click Install DLL / ZIP at the top right of Extensions or type /actcompat install \"path\". DACT inspects the file first and lists the permissions it needs; the plugin only runs after you agree."));
+                "点「扩展」页右上角「安装 ACT 插件」，选作者发的 DLL、ZIP 或安装包（.exe），也可以输入 /actcompat install \"路径\"。DACT 不会运行安装包，只取出里面的插件。装好后会列出它需要的权限，你同意后它才会运行。",
+                "Click Install ACT plugin at the top right of Extensions and pick the DLL, ZIP or setup program (.exe) its author published, or type /actcompat install \"path\". DACT never runs a setup program; it only takes the plugin out of it. You then see the permissions the plugin needs, and it only runs after you agree."));
             Paragraph(text.Get(
                 "银山雀儿不随 DACT 提供。需要的话，到作者的 QQ 群（582145824）取完整 ZIP，再用同样的方法导入。DACT 目前支持 0.7.0.1；以前装好的 0.7.0.1 可以继续用。",
                 "SilverDasher is not included. Ask its author's QQ group (582145824) for the complete ZIP, then import it with the same button. DACT currently supports version 0.7.0.1. A 0.7.0.1 copy you already have keeps working."));
@@ -819,7 +819,7 @@ public sealed partial class HelpWindow : Window
             ("/actcompat overlay", text.Get("打开当前选择的 HTML 悬浮窗；可在后面追加模板名。", "Open the selected HTML overlay; optionally append a template name."))));
         DrawCard("help-commands-maintenance", text.Get("维护与诊断", "Maintenance and diagnostics"), () => Commands(
             ("/actcompat clear", text.Get("立即清空当前战斗显示，不删除历史或原始日志。", "Immediately clear the current encounter display without deleting history or raw logs.")),
-            (text.Get("/actcompat install \"<DLL 或 ZIP 路径>\"", "/actcompat install \"<DLL or ZIP path>\""),
+            (text.Get("/actcompat install \"<DLL、ZIP 或 EXE 路径>\"", "/actcompat install \"<DLL, ZIP or EXE path>\""),
                 text.Get("静态预检并导入第三方 ACT 扩展；路径含空格时保留引号。", "Preflight and import a third-party ACT extension; keep quotes around paths containing spaces.")),
             ("/actcompat factory-reset", text.Get("打开控制中心；恢复出厂设置仍需在界面中确认。", "Open the control center; factory reset still requires confirmation in the UI.")),
             ("/actcompat host", text.Get("启动兼容 Host 并重启解析器，主要用于诊断。", "Start the compatibility Host and restart the parser, primarily for diagnostics.")),
@@ -1079,7 +1079,7 @@ public sealed partial class HelpWindow : Window
             Entry(HelpPage.Extensions, "help-extension-bundled", "自带的扩展", "Bundled extensions", "Triggernometry、邮差、FoxTTS 和抹茶。", "Triggernometry, PostNamazu, FoxTTS and Matcha.", "触发器 鲶鱼精 邮差 TTS 语音 抹茶 triggers"),
             Entry(HelpPage.Extensions, "help-extension-enable", "启用和打开配置", "Enable and configure", "勾选扩展并打开它自己的配置窗口。", "Check an extension and open its configuration.", "打开配置 导入触发器 音色 configuration"),
             Entry(HelpPage.Extensions, "help-extension-permissions", "扩展权限", "Extension permissions", "按需开放网络、指令、内存、脚本和文件权限。", "Grant network, command, memory, script and file capabilities as needed.", "权限 授权 网络 指令 内存 脚本 文件 permission"),
-            Entry(HelpPage.Extensions, "help-extension-install", "安装其他 ACT 插件", "Install other ACT plugins", "导入 DLL 或 ZIP，确认权限后运行。", "Import a DLL or ZIP and approve its permissions.", "安装 导入 DLL ZIP 银山雀儿 SilverDasher 狩猎 install"),
+            Entry(HelpPage.Extensions, "help-extension-install", "安装其他 ACT 插件", "Install other ACT plugins", "导入 DLL、ZIP 或安装包，确认权限后运行。", "Import a DLL, ZIP or setup program and approve its permissions.", "安装 导入 DLL ZIP EXE 安装包 银山雀儿 SilverDasher 狩猎 install"),
             Entry(HelpPage.Extensions, "help-extension-update", "更新后还是旧版本", "Old version after update", "重启共享、抹茶或通用 Host。", "Restart the shared, Matcha or generic Host.", "重启 ACT 工具箱 更新 restart host"),
             Entry(HelpPage.Account, "help-account-cloud", "云同步", "Cloud sync", "自动备份、预览恢复和回滚。", "Automatic backup, restore preview and rollback.", "云备份 恢复 回滚 同步 backup restore"),
             Entry(HelpPage.Account, "help-account-recovery", "找回账号", "Recover your account", "通过 Discord 找回账号和云备份。", "Recover your account and backups through Discord.", "忘记密码 找回 换电脑 Discord recovery"),

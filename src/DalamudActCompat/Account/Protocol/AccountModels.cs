@@ -149,8 +149,10 @@ public sealed record CloudFeedbackRequest(
 
 public sealed record CloudFeedbackReceipt(string Id, string Status, DateTimeOffset CreatedAt);
 
-// status: open (已收到), replied (已回复) or closed (已关闭).
-public sealed record CloudFeedbackItem(string Id, string Kind, string Text, string Status, DateTimeOffset CreatedAt, DateTimeOffset? RepliedAt);
+// status: open (已收到), replied (已回复) or closed (已关闭). WithdrawnAt is set when the player took it
+// back themselves; the status is then closed.
+public sealed record CloudFeedbackItem(string Id, string Kind, string Text, string Status, DateTimeOffset CreatedAt, DateTimeOffset? RepliedAt,
+    DateTimeOffset? WithdrawnAt = null);
 
 // Generation changes on every sign-in, sign-out and account switch. It is not a credential.
 public readonly record struct CloudFriendsSession(long Generation, bool IsSignedIn, string? Username);

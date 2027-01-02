@@ -21,13 +21,14 @@ public sealed class ActHostSupervisor : IManagedHost
     private readonly CompatibilityHostProcess process;
     private readonly HostIpcClient ipc;
     private readonly PluginLogger logger;
+    private readonly HostLogContext? logContext;
     private readonly Func<bool> silverDasherEventsEnabled;
     private readonly Func<bool> matchaEventsEnabled;
     private readonly string hostExecutable;
     private readonly Func<string> pluginDirectory;
     private readonly string configDirectory;
     private readonly SemaphoreSlim lifecycleLock = new(1, 1);
-    private readonly ConcurrentQueue<HostLogEvent> pendingLogs = new();
+    private readonly ConcurrentQueue<PendingLog> pendingLogs = new();
     private readonly Channel<HostSilverDasherNetworkEvent> silverDasherNetworkEvents;
     private readonly Task silverDasherNetworkWorker;
     private readonly Channel<MatchaNetworkDispatch> matchaNetworkEvents;
@@ -69,9 +70,11 @@ public sealed class ActHostSupervisor : IManagedHost
         string? packagedHostDirectory = null,
         Func<string>? pluginDirectoryProvider = null,
         HostEntityEpochClock? entityEpochClock = null,
-        string? sharedAssemblyDirectory = null)
+        string? sharedAssemblyDirectory = null,
+        HostLogContext? logContext = null)
     {
         this.entityEpochClock = entityEpochClock;
+        this.logContext = logContext;
         assets = new CompatibilityHostAssets(hostDirectory, logger, packagedHostDirectory, sharedAssemblyDirectory);
         process = new CompatibilityHostProcess(logger);
         this.ipc = ipc;
@@ -327,7 +330,22 @@ public sealed class ActHostSupervisor : IManagedHost
         string actLine,
         bool isImport)
     {
-        if (state != HostSupervisorState.Running || isImport)
+        if (!isImport)
+        {
+            EnqueueLog(timestamp, rawLine, actLine, isReplay: false);
+        }
+    }
+
+    /// <summary>
+    /// A line of an old fight that the player is replaying. The Host handles it like a live one,
+    /// because triggers would otherwise ignore it.
+    /// </summary>
+    public void PublishReplayLog(DateTimeOffset timestamp, string rawLine, string actLine)
+        => EnqueueLog(timestamp, rawLine, actLine, isReplay: true);
+
+    private void EnqueueLog(DateTimeOffset timestamp, string rawLine, string actLine, bool isReplay)
+    {
+        if (state != HostSupervisorState.Running)
         {
             return;
         }
@@ -341,8 +359,9 @@ public sealed class ActHostSupervisor : IManagedHost
 
         // Stamped when the line is produced, not when its batch leaves: a capture taken while
         // the line waits for the flush timer already satisfies it.
-        pendingLogs.Enqueue(new HostLogEvent(
-            timestamp, rawLine, isImport, actLine, entityEpochClock?.RequireNextCapture() ?? 0));
+        var line = new HostLogEvent(
+            timestamp, rawLine, IsImport: false, actLine, entityEpochClock?.RequireNextCapture() ?? 0);
+        pendingLogs.Enqueue(new PendingLog(line, isReplay));
         Interlocked.Increment(ref pendingLogCount);
     }
 
@@ -730,16 +749,21 @@ public sealed class ActHostSupervisor : IManagedHost
     private bool FlushLogBatchLocked()
     {
         var batch = new List<HostLogEvent>(MaximumLogBatchItems);
+        var liveLines = new List<HostLogEvent>(MaximumLogBatchItems);
         var characters = 0;
         while (batch.Count < MaximumLogBatchItems &&
                pendingLogs.TryPeek(out var next) &&
-               (batch.Count == 0 ||
-                characters + next.Line.Length + (next.ActLine?.Length ?? 0) <= MaximumLogBatchCharacters) &&
+               (batch.Count == 0 || characters + next.Characters <= MaximumLogBatchCharacters) &&
                pendingLogs.TryDequeue(out next))
         {
             Interlocked.Decrement(ref pendingLogCount);
-            batch.Add(next);
-            characters += next.Line.Length + (next.ActLine?.Length ?? 0);
+            batch.Add(next.Line);
+            characters += next.Characters;
+
+            if (!next.IsReplay)
+            {
+                liveLines.Add(next.Line);
+            }
         }
 
         if (batch.Count == 0)
@@ -756,12 +780,14 @@ public sealed class ActHostSupervisor : IManagedHost
             Interlocked.Add(ref droppedPendingLogs, batch.Count);
         }
 
-        if (silverDasherEventsEnabled())
+        // SilverDasher shares what it sees with other players through its author's server, so an
+        // old fight must never look like something happening now.
+        if (liveLines.Count > 0 && silverDasherEventsEnabled())
         {
             _ = ipc.TryEnqueue(
                 HostMessageTypes.SilverDasherLogBatch,
                 HostMessagePriority.SilverDasherData,
-                batch);
+                liveLines);
         }
 
         return true;
@@ -1131,6 +1157,12 @@ public sealed class ActHostSupervisor : IManagedHost
         }
     }
 
+    // IsReplay stays on this side of the pipe: it only decides who gets the line.
+    private readonly record struct PendingLog(HostLogEvent Line, bool IsReplay)
+    {
+        public int Characters => Line.Line.Length + (Line.ActLine?.Length ?? 0);
+    }
+
     private void ClearPendingLogs()
     {
         while (pendingLogs.TryDequeue(out _))
@@ -1140,6 +1172,15 @@ public sealed class ActHostSupervisor : IManagedHost
         Interlocked.Exchange(ref pendingLogCount, 0);
     }
 
+    private void PublishLogContext()
+    {
+        var now = DateTimeOffset.Now;
+        foreach (var line in logContext?.At(now) ?? [])
+        {
+            EnqueueLog(now, line.Raw, line.Act, isReplay: false);
+        }
+    }
+
     private void RepublishCriticalState()
     {
         if (lastZone is not null)
@@ -1147,6 +1188,8 @@ public sealed class ActHostSupervisor : IManagedHost
             PublishOrderedState(HostMessageTypes.ZoneChanged, lastZone);
             PublishSilverDasherZone(lastZone);
         }
+
+        PublishLogContext();
 
         if (combatStateKnown)
         {

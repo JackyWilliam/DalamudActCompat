@@ -176,6 +176,7 @@ public sealed partial class ControlCenterWindow : Window
     private bool factoryResetFailed;
     private ThirdPartyPluginInstallStatus? openedGenericPermissionStatus;
     private ThirdPartyPluginInstallStatus? openedPluginFailureStatus;
+    private readonly InstallNotice installNotice = new();
     private bool pluginFailureLogCopied;
     private string? genericPluginToDeleteId;
     private string? genericPluginToDeleteName;
@@ -1267,7 +1268,7 @@ public sealed partial class ControlCenterWindow : Window
     private bool DrawExtensions(out bool hostConfigurationChanged)
     {
         var s = DactUi.S;
-        var installLabel = text.Get("安装 DLL / ZIP", "Install DLL / ZIP");
+        var installLabel = text.Get("安装 ACT 插件", "Install ACT plugin");
         var folderLabel = text.Get("打开文件夹", "Open folder");
         var updatesLabel = text.Get("检查更新与来源", "Check updates and sources");
         DactUi.PageHeader(
@@ -1283,12 +1284,16 @@ public sealed partial class ControlCenterWindow : Window
                 ImGui.SameLine(0, 8 * s);
                 if (DactUi.Button(updatesLabel + "##ext-updates", icon: "refresh")) checkBundledPluginUpdates();
             });
-        if (getPluginInstallStatus().State != ThirdPartyPluginInstallState.Idle)
+        var installStatus = getPluginInstallStatus();
+        if (installStatus.State != ThirdPartyPluginInstallState.Idle)
         {
             // Install progress sits in its own card; its failure and consent dialogs open from inside it.
-            DactUi.BeginCard("ext-install-status", null);
-            DrawPluginInstallStatus();
-            DactUi.EndCard();
+            DactUi.Unfold("ext-install-notice", installNotice.Shows(installStatus, ImGui.GetTime()), () =>
+            {
+                DactUi.BeginCard("ext-install-status", null);
+                DrawPluginInstallStatus(installStatus);
+                DactUi.EndCard();
+            });
         }
 
         var changed = false;
@@ -1362,6 +1367,7 @@ public sealed partial class ControlCenterWindow : Window
             Separator();
             changed |= DrawExtensionEntry(installedPlugins, id, name, description, capabilities, out var extensionChanged);
             hostConfigurationChanged |= extensionChanged;
+            changed |= DrawExtensionSettings(installedPlugins, id);
         }
 
         if (installedPlugins.Any(plugin => plugin.Manifest.Id == "simulant"))
@@ -1530,14 +1536,8 @@ public sealed partial class ControlCenterWindow : Window
         return toggled;
     }
 
-    private void DrawPluginInstallStatus()
+    private void DrawPluginInstallStatus(ThirdPartyPluginInstallStatus status)
     {
-        var status = getPluginInstallStatus();
-        if (status.State == ThirdPartyPluginInstallState.Idle)
-        {
-            return;
-        }
-
         var displayName = string.IsNullOrWhiteSpace(status.DisplayName)
             ? text.Get("第三方插件", "Third-party plugin")
             : status.DisplayName;
@@ -1614,8 +1614,8 @@ public sealed partial class ControlCenterWindow : Window
             ? text.Get("导入过程没有返回具体原因。", "The import did not return a specific reason.")
             : text.SystemMessage(status.Detail), palette.Text);
         DactUi.Hint(text.Get(
-            "关闭只会清除本次失败提示，不会删除原始 DLL / ZIP 或已安装插件。",
-            "Closing clears only this failure notice; it does not delete the original DLL / ZIP or installed plugins."));
+            "关闭只会清除本次失败提示，不会删除你选的文件或已安装插件。",
+            "Closing clears only this failure notice; it does not delete the file you picked or installed plugins."));
         if (DactUi.Button(text.Get("复制日志", "Copy log") + "##plugin-failure-copy", icon: "copy"))
         {
             ImGui.SetClipboardText(BuildPluginInstallFailureLog(status));

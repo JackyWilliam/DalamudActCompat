@@ -4,7 +4,7 @@ DACT 只提供用户自行导入的 Simulant 的运行时适配（0.4.3.0 起支
 
 ## 用户手动导入
 
-1. 用户自行取得原版 `Simulant.dll`，通过 DACT 现有「安装 DLL / ZIP」导入。
+1. 用户自行取得原版 `Simulant.dll`，通过 DACT 现有「安装 ACT 插件」导入。
 2. 手动导入后弹出授权提示，确认前保持禁用；确认后才进入对应 Host。扩展页提供启停、打开原版配置及垃圾桶图标删除按钮。删除前正常停止对应 Host，原文件移入备份目录。Simulant 在共享 Host 中排在 PostNamazu、MnFeN Triggernometry 两项依赖之后加载。
 3. 在同页权限区启用 Simulant 的「原生游戏内存」，以及 PostNamazu 的「游戏命令」「原生游戏内存」。原有完整权限决定不会自动为 Simulant 授权。
 4. 打开原版配置，CSV 加载完成后由用户手动初始化。安装、启用、打开配置均不会自动初始化或开启防火墙。

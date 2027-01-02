@@ -7,7 +7,7 @@ using DalamudActCompat.UI.Kit;
 
 namespace DalamudActCompat.UI;
 
-// DACT's own file and folder picker (安装 DLL / ZIP, Cactbot 安装 / 更新, 反馈截图, FFLogs 日志目录,
+// DACT's own file and folder picker (安装 ACT 插件, Cactbot 安装 / 更新, 反馈截图, FFLogs 日志目录,
 // ACT 扩展目录). Dalamud's picker kept its own layout and widgets whatever colours it was given
 // (user: 「明显不适配 DACT 的风格」), so this one is drawn with the DACT kit in every skin: a 48 px
 // header, common places and drives on the left, the folder's contents on the right with a
@@ -489,7 +489,7 @@ internal sealed class DactFilePicker : Window
         var icon = entry.Folder ? "folder" : Path.GetExtension(entry.Path).ToLowerInvariant() switch
         {
             ".dll" => "plug",
-            ".zip" => "download",
+            ".zip" or ".exe" => "download",
             ".png" or ".jpg" or ".jpeg" => "palette",
             _ => "copy",
         };

@@ -176,6 +176,11 @@ internal sealed class AccountClient : IDisposable
         => Require(await SendAsync(new AccountRequest { Operation = AccountProtocol.SubmitFeedback, Feedback = feedback }, CancellationToken.None)
             .ConfigureAwait(false)).FeedbackReceipt!;
 
+    // Returns the list as it is afterwards.
+    public async Task<IReadOnlyList<CloudFeedbackItem>> WithdrawFeedbackAsync(string id)
+        => Require(await SendAsync(new AccountRequest { Operation = AccountProtocol.WithdrawFeedback, Id = id }, CancellationToken.None)
+            .ConfigureAwait(false)).FeedbackItems ?? [];
+
     public async Task<IReadOnlyList<CloudFeedbackItem>> ListFeedbackAsync()
         => Require(await SendAsync(new AccountRequest { Operation = AccountProtocol.ListFeedback }, CancellationToken.None)
             .ConfigureAwait(false)).FeedbackItems ?? [];

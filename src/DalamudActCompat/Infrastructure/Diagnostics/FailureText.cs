@@ -18,6 +18,9 @@ internal static class FailureText
     public const string InstallAndRecovery = "安装中途出错，解析器和 Host 也没有完全恢复。";
     public const string InstallRecovery = "安装已完成，但解析器和 Host 没有完全恢复。";
     public const string InstallAndMatcha = "安装中途出错，抹茶 Host 也没有恢复。";
+    public const string PluginFileNotSupported = "只能选 ACT 插件的 DLL、ZIP 或安装包（.exe）。";
+    public const string PluginNotFoundInPackage = "这个文件里没有找到 ACT 插件，没有安装。请选作者发的插件 DLL、ZIP 或安装包。";
+    public const string SetupProgramNotSupported = "这个安装包的打包方式 DACT 认不出来，里面的插件取不出来，没有安装。请向作者要 DLL 或 ZIP 再导入。";
 
     // The Host's own account of what failed follows it as it is.
     public const string HostPluginsFailed = "扩展 Host 里的插件没有启动成功：";

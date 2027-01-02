@@ -481,6 +481,10 @@ public sealed partial class ControlCenterWindow
                 "触发器会对回放的每一行真的做出反应：语音、画图照常；邮差的标点、标记、喊话、按键会被拦下；但 Triggernometry 自带的「按键」「鼠标」「窗口消息」「启动程序」动作仍会真的执行。开启后，进真实战斗时一定会停止回放。",
                 "Triggers really react to every replayed line: speech and drawings run; PostNamazu waymarks, markers, chat and key presses are blocked; but Triggernometry's own key, mouse, window-message and launch-program actions still run for real. While this is on, a live pull always stops the replay."),
                 DactUi.Danger, DactFonts.Small);
+            DactUi.Wrapped(text.Get(
+                "你自己安装的插件和银山雀儿收不到回放，免得把旧记录当成新数据传出去。",
+                "Plugins you installed yourself and SilverDasher do not receive the replay, so old fights are never uploaded as new data."),
+                DactUi.HintColor, DactFonts.Small);
             if (DactUi.Button(text.Get("确认开启", "Turn on") + "##replay-hosts-confirm", ButtonKind.Primary))
             {
                 replayToExternalHosts = true;

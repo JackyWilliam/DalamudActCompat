@@ -179,7 +179,7 @@ public sealed class SettingsWindow : Window
             }
         }
 
-        if (DactTheme.Button(text.Get("安装 ACT 扩展 DLL 或 ZIP...", "Install ACT plugin DLL or ZIP...")))
+        if (DactTheme.Button(text.Get("安装 ACT 扩展（DLL、ZIP 或安装包）...", "Install ACT plugin (DLL, ZIP or setup program)...")))
         {
             selectPluginPackage();
         }

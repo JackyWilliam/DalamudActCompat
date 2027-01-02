@@ -205,7 +205,7 @@ public static class NetworkLogImporter
         return lineType.Length > 0;
     }
 
-    internal static string RebaseLogLineTimestamp(string line, DateTimeOffset newTimestamp)
+    public static string RebaseLogLineTimestamp(string line, DateTimeOffset newTimestamp)
     {
         var first = line.IndexOf('|');
         if (first < 0)

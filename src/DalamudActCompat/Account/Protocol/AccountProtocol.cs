@@ -65,6 +65,8 @@ public static class AccountProtocol
     public const string ReportSkins = "report-skins";
     public const string SubmitFeedback = "submit-feedback";
     public const string ListFeedback = "list-feedback";
+    // Id names the feedback. The answer carries the whole list again.
+    public const string WithdrawFeedback = "withdraw-feedback";
 
     // 狩猎情报：回复只表示收到，结果从 AccountUpdate.Hunts 返回。不需要登录。
     public const string Hunts = "hunts";

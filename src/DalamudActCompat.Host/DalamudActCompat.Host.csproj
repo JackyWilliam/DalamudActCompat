@@ -20,7 +20,9 @@
          version with modern managed bindings; ICU/native data stay in its import. -->
     <PackageReference Include="Microsoft.ClearScript.V8" Version="7.5.0" />
     <PackageReference Include="Microsoft.ClearScript.V8.ICUData" Version="7.5.0" ExcludeAssets="all" PrivateAssets="all" />
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- Imported plugins get this copy, never the one in their own folder. So it must not be older
+         than what they were built with: 13.0.4 added members that newer plugins already call. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="System.Formats.Nrbf" Version="10.0.10" />
     <PackageReference Include="System.Resources.Extensions" Version="10.0.10" />
     <PackageReference Include="System.Speech" Version="10.0.0" />

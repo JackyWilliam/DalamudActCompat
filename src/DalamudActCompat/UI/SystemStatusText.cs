@@ -212,6 +212,7 @@ internal static class SystemStatusText
         ["请求内容过大。"] = "The request is too large.",
         ["JSON 格式无效。"] = "Invalid JSON.",
         ["今天提交的反馈太多了，请明天再试。"] = "You have sent a lot of feedback today; please try again tomorrow.",
+        ["这条反馈已经处理过了，不能撤回。"] = "This feedback has already been handled and can no longer be withdrawn.",
         ["反馈类型无效。"] = "Invalid feedback type.",
         ["反馈内容需要 1 到 4000 个字符。"] = "Feedback must contain 1–4,000 characters.",
         ["最多只能附 3 张截图。"] = "You can attach up to 3 screenshots.",
@@ -247,6 +248,9 @@ internal static class SystemStatusText
         (FailureText.InstallAndRecovery, "The installation ran into an error, and the parser and Hosts did not fully come back."),
         (FailureText.InstallRecovery, "The installation finished, but the parser and Hosts did not fully come back."),
         (FailureText.InstallAndMatcha, "The installation ran into an error, and the Matcha Host did not come back."),
+        (FailureText.PluginFileNotSupported, "Only an ACT plugin's DLL, ZIP or setup program (.exe) can be imported."),
+        (FailureText.PluginNotFoundInPackage, "No ACT plugin was found in this file, so nothing was installed. Pick the plugin DLL, ZIP or setup program its author published."),
+        (FailureText.SetupProgramNotSupported, "DACT does not recognise how this setup program is packed and cannot take the plugin out of it, so nothing was installed. Ask its author for a DLL or ZIP."),
         (FailureText.HostStoppedWhileStartingFormat, "An extension Host stopped before it had finished starting (state: {0})."),
     }.Select(static sentence => (
         new Regex(Regex.Escape(sentence.Source).Replace(@"\{0}", "([^）]+)", StringComparison.Ordinal),

@@ -423,10 +423,18 @@ public static class NativePostNamazuBridge
 
     public static Task SendWaymarksAsync(
         string payload,
+        bool answersTriggerUserQueries,
         CancellationToken cancellationToken)
     {
         CompatibilityPermissionBroker.Demand("postnamazu", ActCapability.GameCommand);
         var request = PostNamazuSemanticActions.ParseWaymarks(payload);
+
+        // Dropped without an error: the trigger that answers did nothing wrong.
+        if (!answersTriggerUserQueries && TriggerUserReply.Matches(request))
+        {
+            return Task.CompletedTask;
+        }
+
         if (RequiresNativeGameMemory(request))
         {
             CompatibilityPermissionBroker.Demand(

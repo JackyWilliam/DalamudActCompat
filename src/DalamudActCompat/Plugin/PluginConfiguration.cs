@@ -91,6 +91,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
     public bool FriendNotificationsOnRight { get; set; }
     public int FriendNotificationBackgroundTransparency { get; set; } = 25;
 
+    // On by default: trigger packs have always answered a party member's /e ?user.
+    public bool AnswerTriggerUserQueries { get; set; } = true;
+
     public bool HideHtmlOverlaysWhenGameUnfocused { get; set; } = true;
 
     public GameUiFusionSettings OverlayFusion { get; set; } = new();

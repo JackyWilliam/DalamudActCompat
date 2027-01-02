@@ -13,7 +13,7 @@ internal static partial class DactTheme
 
     internal static unsafe void DrawFileDialogSurface(Action draw)
     {
-        // 1.0: the default skin is DACT's own look as well, so Dalamud's picker (安装 DLL / ZIP,
+        // 1.0: the default skin is DACT's own look as well, so Dalamud's picker (安装 ACT 插件,
         // Cactbot 安装 / 更新, 反馈截图) is dressed for every skin. PushFrame leaves the default skin
         // untouched, which left the picker Dalamud-red there.
         var defaultSkin = CurrentSkin == SkinCatalog.Default;

@@ -156,6 +156,8 @@ public sealed partial class ControlCenterWindow
         var extensions = Page.Extensions;
         Setting("plug", "系统插件（FFXIV_ACT_Plugin、OverlayPlugin）", "System plugins", "扩展", "Extensions", extensions, "ext-system");
         Setting("plug", "兼容扩展与权限", "Compatible extensions and permissions", "扩展", "Extensions", extensions, "ext-compat");
+        Setting("plug", "让队友查得到我在用宝宝椅", "Let party members see that I use trigger packs", "扩展", "Extensions", extensions, "ext-compat",
+            null, () => configuration.AnswerTriggerUserQueries, value => { configuration.AnswerTriggerUserQueries = value; saveConfiguration(); });
 
         var cloudPage = Page.Cloud;
         Setting("cloud", "打开游戏后自动同步配置", "Sync configuration after game launch", "账号与云同步 · 同步", "Account & Cloud · Sync", cloudPage, "cloud-summary",
