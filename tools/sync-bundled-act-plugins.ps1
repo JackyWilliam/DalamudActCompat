@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+. (Join-Path $PSScriptRoot "network-retry.ps1")
 
 $projectRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $destinationRoot = Join-Path $projectRoot "vendor/BundledActPlugins"
@@ -28,7 +29,7 @@ function Get-LatestReleaseAsset {
         [string] $AssetPattern
     )
 
-    $release = Invoke-RestMethod `
+    $release = Get-RemoteJson `
         -Uri "https://api.github.com/repos/$Repository/releases/latest" `
         -Headers $headers
     $asset = @($release.assets | Where-Object { $_.name -match $AssetPattern })
@@ -177,10 +178,10 @@ $triggerTranslationUrl = "https://1824544011.v.123pan.cn/1824544011/Triggernomet
 $triggerDll = Join-Path $triggerDirectory "Triggernometry.dll"
 $triggerTranslation = Join-Path $triggerDirectory "zh-CN.triglations.xml"
 $triggerLicense = Join-Path $triggerDirectory "LICENSE.txt"
-Invoke-WebRequest -Uri $triggerDllUrl -OutFile $triggerDll
-Invoke-WebRequest -Uri $triggerTranslationUrl -OutFile $triggerTranslation
+Save-RemoteFile -Uri $triggerDllUrl -OutFile $triggerDll
+Save-RemoteFile -Uri $triggerTranslationUrl -OutFile $triggerTranslation
 Remove-TrailingWhitespace $triggerTranslation
-Invoke-WebRequest `
+Save-RemoteFile `
     -Uri "https://raw.githubusercontent.com/MnFeN/Triggernometry/new/LICENSE" `
     -OutFile $triggerLicense
 
@@ -189,13 +190,13 @@ $foxArchive = Join-Path $foxDirectory $foxRelease.Name
 $foxExpanded = Join-Path $foxDirectory "expanded"
 $foxLicense = Join-Path $foxDirectory "LICENSE.txt"
 New-Item -ItemType Directory -Force -Path $foxExpanded | Out-Null
-Invoke-WebRequest -Uri $foxRelease.DownloadUrl -OutFile $foxArchive
+Save-RemoteFile -Uri $foxRelease.DownloadUrl -OutFile $foxArchive
 tar.exe -xf $foxArchive -C $foxExpanded
 if ($LASTEXITCODE -ne 0) {
     throw "Could not extract $($foxRelease.Name) with tar.exe."
 }
 $foxDll = Join-Path $foxExpanded "ACT.FoxTTS.dll"
-Invoke-WebRequest `
+Save-RemoteFile `
     -Uri "https://raw.githubusercontent.com/Noisyfox/ACT.FoxTTS/master/LICENSE" `
     -OutFile $foxLicense
 

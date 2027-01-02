@@ -4,6 +4,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "network-retry.ps1")
 
 $projectRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $destinationRoot = Join-Path $projectRoot "vendor/BundledCactbot"
@@ -13,7 +14,7 @@ $headers = @{
     "User-Agent" = "DalamudActCompat Cactbot sync"
 }
 
-$release = Invoke-RestMethod `
+$release = Get-RemoteJson `
     -Uri "https://api.github.com/repos/OverlayPlugin/cactbot/releases/latest" `
     -Headers $headers
 $asset = @($release.assets | Where-Object { $_.name -match "^cactbot-[0-9.]+\.zip$" })
@@ -55,8 +56,8 @@ if ($Check) {
 }
 
 New-Item -ItemType Directory -Force -Path $destinationRoot | Out-Null
-Invoke-WebRequest -Uri $asset[0].browser_download_url -Headers $headers -OutFile $archivePath
-Invoke-WebRequest -Uri $licenseUrl -Headers $headers -OutFile $licensePath
+Save-RemoteFile -Uri $asset[0].browser_download_url -Headers $headers -OutFile $archivePath
+Save-RemoteFile -Uri $licenseUrl -Headers $headers -OutFile $licensePath
 
 $actualDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash.ToLowerInvariant()
 if ($actualDigest -ne $expectedDigest) {
