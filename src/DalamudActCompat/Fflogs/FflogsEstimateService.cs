@@ -206,6 +206,8 @@ public sealed class FflogsEstimateService : IAsyncDisposable
         string combatantId,
         string combatantName)
     {
+        // FFLogs ranks whole fights only. Comparing one phase with them would be a made-up number.
+        if (encounter.ShownPhase > 0) return null;
         encounter = ResolveRankedFight(encounter);
         var combatant = ResolveRankingCombatant(encounter, combatantId, combatantName);
         return combatant is null

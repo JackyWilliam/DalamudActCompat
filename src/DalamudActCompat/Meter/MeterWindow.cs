@@ -285,7 +285,7 @@ public sealed class MeterWindow : Window
     public override void Draw()
     {
         var settings = configuration.Meter;
-        var encounter = meterService.DisplayEncounter;
+        var encounter = meterService.ShownEncounter;
         using var fontScale = new FontScaleScope(settings.FontScale);
 
         submittedWindowHeight = null;
@@ -450,16 +450,24 @@ public sealed class MeterWindow : Window
                 : text.Get("场次", "Log");
         var exportWidth = Math.Max(40, ImGui.CalcTextSize(exportLabel).X + 12);
         var historyWidth = Math.Max(40, ImGui.CalcTextSize(historyLabel).X + 12);
-        var titleRoom = rankingStart.X - exportWidth - historyWidth - 16 - start.X - titleOffset;
+        // Only in fights with phases, and the editor's preview has no fight to choose from.
+        var offersPhases = !embeddedPreview && MeterPhaseMenu.IsOffered(meterService);
+        var phaseLabel = offersPhases ? MeterPhaseMenu.ButtonLabel(meterService, text) : string.Empty;
+        var phaseWidth = offersPhases ? Math.Max(40, ImGui.CalcTextSize(phaseLabel).X + 12) : 0;
+        var phaseGap = offersPhases ? 5 : 0;
+        var titleRoom = rankingStart.X - exportWidth - historyWidth - phaseWidth - phaseGap - 16 - start.X - titleOffset;
         var showQuickButtons = !embeddedPreview && ShowsQuickButtons(width, 330, lineHeight, titleRoom);
         if (!showQuickButtons)
         {
-            exportWidth = historyWidth = 0;
+            exportWidth = historyWidth = phaseWidth = phaseGap = 0;
+            offersPhases = false;
         }
         var exportEnd = new Vector2(rankingStart.X - 5, toggleEnd.Y);
         var exportStart = new Vector2(exportEnd.X - exportWidth, toggleStart.Y);
         var historyEnd = new Vector2(exportStart.X - 5, toggleEnd.Y);
         var historyStart = new Vector2(historyEnd.X - historyWidth, toggleStart.Y);
+        var phaseEnd = new Vector2(historyStart.X - phaseGap, toggleEnd.Y);
+        var phaseStart = new Vector2(phaseEnd.X - phaseWidth, toggleStart.Y);
 
         var toggleHovered = !embeddedPreview && CanInteractWithCompactToggle(settings) &&
                             ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
@@ -471,12 +479,14 @@ public sealed class MeterWindow : Window
                             ImGui.IsMouseHoveringRect(exportStart, exportEnd);
         var historyHovered = showQuickButtons && CanInteractWithCompactToggle(settings) &&
                              ImGui.IsMouseHoveringRect(historyStart, historyEnd);
+        var phaseHovered = offersPhases && CanInteractWithCompactToggle(settings) &&
+                           ImGui.IsMouseHoveringRect(phaseStart, phaseEnd);
         ImGui.InvisibleButton("meter-header-drag", new Vector2(width, headerHeight));
         if (!embeddedPreview)
         {
             HandleHeaderDrag(
                 settings,
-                allowStart: !toggleHovered && !rankingHovered && !audienceHovered && !exportHovered && !historyHovered);
+                allowStart: !toggleHovered && !rankingHovered && !audienceHovered && !exportHovered && !historyHovered && !phaseHovered);
             HandleCompactModeToggle(settings, toggleHovered);
             if (exportHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
@@ -501,6 +511,10 @@ public sealed class MeterWindow : Window
             {
                 ImGui.OpenPopup("classic-history-popup");
             }
+            if (phaseHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            {
+                ImGui.OpenPopup("classic-phase-popup");
+            }
             if (!ShouldPassMouseInputThrough(settings) && ImGui.BeginPopupContextItem("classic-header-ctx"))
             {
                 if (meterService.IsViewingHistory || meterService.IsViewingReplay)
@@ -508,6 +522,16 @@ public sealed class MeterWindow : Window
                     if (ImGui.MenuItem(text.Get("返回实时战斗", "Return to live combat")))
                     {
                         meterService.SelectLiveEncounter();
+                    }
+                    ImGui.Separator();
+                }
+                // A narrow header has no room for the button; the choice is still here.
+                if (MeterPhaseMenu.IsOffered(meterService))
+                {
+                    if (ImGui.BeginMenu(text.Get("分 P 数据", "Phase data")))
+                    {
+                        MeterPhaseMenu.DrawItems(meterService, text);
+                        ImGui.EndMenu();
                     }
                     ImGui.Separator();
                 }
@@ -530,7 +554,7 @@ public sealed class MeterWindow : Window
             ImGui.GetColorU32(MeterBackground.Fill(settings.ClassicWindow, NavyRaised)),
             6);
         DrawEncounterStateIcon(drawList, encounter, start + new Vector2(9, 5), stateIconSize);
-        var buttonsLeftEdge = showQuickButtons ? historyStart.X : rankingStart.X;
+        var buttonsLeftEdge = showQuickButtons ? phaseStart.X : rankingStart.X;
         var titleRight = Math.Max(
             start.X + titleOffset,
             buttonsLeftEdge - 6);
@@ -573,6 +597,12 @@ public sealed class MeterWindow : Window
                     "快捷切换实时战斗或历史场次",
                     "Quickly switch between live combat and historical fights"));
             }
+            if (offersPhases)
+            {
+                DrawHeaderActionButton(drawList, settings, phaseStart, phaseEnd, phaseHovered,
+                    encounter.ShownPhase > 0 ? Gold : IceBlue, phaseLabel);
+                if (phaseHovered && !ImGui.IsPopupOpen("classic-phase-popup")) DactUi.Tooltip(MeterPhaseMenu.Tooltip(text));
+            }
             DrawHeaderActionButton(drawList, settings, exportStart, exportEnd, exportHovered, Gold, exportLabel);
             if (exportHovered)
             {
@@ -591,6 +621,7 @@ public sealed class MeterWindow : Window
                 localizeZoneName,
                 saveConfiguration,
                 onOpenHistoryPage);
+            MeterPhaseMenu.DrawPopup("classic-phase-popup", meterService, text);
             MeterQuickActions.DrawExportPopup(
                 "classic-export-popup",
                 encounter,

@@ -51,7 +51,8 @@ internal sealed class PortableConfigurationBackupService
         var destination = EnsureArchiveOutsideConfigurationRoot(
             layout.ConfigurationRoot,
             archivePath);
-        var scopePaths = CactbotUserDirectoryStorage.ScopePaths(layout.ConfigurationRoot);
+        var scopePaths = MovedConfigScopes.Resolve(layout.PluginConfigurationDirectory, PortableScopes,
+            CactbotUserDirectoryStorage.ScopePaths(layout.ConfigurationRoot));
         PortableConfigurationArchiveService.EnsureArchiveOutsideScopes(destination, scopePaths);
         var exported = await archiveService.ExportAsync(
                 layout.ConfigurationRoot,
@@ -107,8 +108,9 @@ internal sealed class PortableConfigurationBackupService
                     layout,
                     cancellationToken)
                 .ConfigureAwait(false);
-            var scopePaths = CactbotUserDirectoryStorage.ScopePaths(layout.ConfigurationRoot, restoring: true, extracted.Directory);
-            await CactbotUserDirectoryStorage.PreserveLocalPathAsync(extracted.Directory, layout.ConfigurationRoot, scopePaths, cancellationToken).ConfigureAwait(false);
+            var cactbotPaths = CactbotUserDirectoryStorage.ScopePaths(layout.ConfigurationRoot, restoring: true, extracted.Directory);
+            await CactbotUserDirectoryStorage.PreserveLocalPathAsync(extracted.Directory, layout.ConfigurationRoot, cactbotPaths, cancellationToken).ConfigureAwait(false);
+            var scopePaths = MovedConfigScopes.Resolve(layout.PluginConfigurationDirectory, PortableScopes, cactbotPaths);
             return await BuildPreviewAsync(
                     extracted.Directory,
                     layout.ConfigurationRoot,
@@ -149,8 +151,9 @@ internal sealed class PortableConfigurationBackupService
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            var scopePaths = CactbotUserDirectoryStorage.ScopePaths(layout.ConfigurationRoot, restoring: true, extracted.Directory);
-            await CactbotUserDirectoryStorage.PreserveLocalPathAsync(extracted.Directory, layout.ConfigurationRoot, scopePaths, cancellationToken).ConfigureAwait(false);
+            var cactbotPaths = CactbotUserDirectoryStorage.ScopePaths(layout.ConfigurationRoot, restoring: true, extracted.Directory);
+            await CactbotUserDirectoryStorage.PreserveLocalPathAsync(extracted.Directory, layout.ConfigurationRoot, cactbotPaths, cancellationToken).ConfigureAwait(false);
+            var scopePaths = MovedConfigScopes.Resolve(layout.PluginConfigurationDirectory, PortableScopes, cactbotPaths);
 
             PortableConfigurationArchiveService.EnsureArchiveOutsideScopes(archivePath, scopePaths);
             await archiveService.ExportAsync(
@@ -246,12 +249,20 @@ internal sealed class PortableConfigurationBackupService
             ?? Path.Combine(layout.PluginConfigurationDirectory, "logs", "ffxiv"));
         SetStringProperty(
             restoredConfiguration,
+            "DebugLogDirectory",
+            ReadStringProperty(currentConfiguration, "DebugLogDirectory") ?? string.Empty);
+        SetStringProperty(
+            restoredConfiguration,
             "ActPluginDirectory",
             ReadStringProperty(currentConfiguration, "ActPluginDirectory") ?? string.Empty);
         // The region override describes the game client on this computer. A backup made
         // beside a CN client must not pin an international one to the CN parser tables, or
         // the other way round; without a local choice the backup's override is dropped (Auto).
         KeepLocalProperty(restoredConfiguration, currentConfiguration, "GameRegionMode");
+        // Whether to download the core components was asked on this computer, and the tour for new
+        // players belongs to the account that was registered here.
+        KeepLocalProperty(restoredConfiguration, currentConfiguration, "CoreComponents");
+        KeepLocalProperty(restoredConfiguration, currentConfiguration, "NewcomerTourPending");
         // Whoever controls the account or the server could otherwise use a backup to send this
         // computer's AI key to another address, or to let an ACT plugin run scripts and game
         // commands the player never allowed here. The AI key itself is never backed up, so a

@@ -46,12 +46,15 @@ public sealed class ResourcePackManager : IDisposable
     // match this plugin exactly. In 1.0.0.0 a failed Host download (GitHub 504, gh-proxy 500) fell
     // back to the previous version's Host, whose rewriter could not load Triggernometry 2.4.3.0,
     // and nothing told the player. Without that fallback the caller reports the failure instead.
+    // allowDownload: false for a player who does not want the core components. What an earlier
+    // version left here stays in use, and nothing newer is fetched.
     public async Task<string> ResolveDirectoryAsync(
         string packId,
         string localDirectoryName,
         CancellationToken cancellationToken,
         IProgress<ResourcePackDownloadProgress>? progress = null,
-        bool allowPreviousVersion = true)
+        bool allowPreviousVersion = true,
+        bool allowDownload = true)
     {
         var localDirectory = Path.Combine(pluginDirectory, localDirectoryName);
         var entry = catalog?.Packs.FirstOrDefault(candidate => string.Equals(
@@ -95,6 +98,12 @@ public sealed class ResourcePackManager : IDisposable
             UpdateState(entry.Id, entry.Sha256);
             logger.Information($"Migrated existing {entry.Id} resources into the immutable pack cache.");
             return Path.Combine(exact, entry.ContentDirectory);
+        }
+
+        if (!allowDownload)
+        {
+            return (allowPreviousVersion ? TryResolvePrevious(entry.Id, entry.Sha256) : null)
+                   ?? throw new FileNotFoundException($"Resource pack {entry.Id} is not installed, and the player chose not to download it.");
         }
 
         try
@@ -195,6 +204,13 @@ public sealed class ResourcePackManager : IDisposable
         directory = allowPreviousVersion ? TryResolvePrevious(entry.Id, entry.Sha256) ?? string.Empty : string.Empty;
         return directory.Length > 0;
     }
+
+    /// <summary>How many bytes are still to be downloaded for these packs.</summary>
+    public long DownloadSize(params string[] packIds)
+        => (catalog?.Packs ?? [])
+            .Where(entry => packIds.Contains(entry.Id, StringComparer.OrdinalIgnoreCase))
+            .Where(entry => !IsInstalledPackValid(entry, GetContentDirectory(entry)))
+            .Sum(static entry => entry.Size);
 
     // Only packs listed in this version's manifest are cleaned. Pinned archives
     // (ResolvePinnedAsync) are not in it: they are shared by every DACT version.

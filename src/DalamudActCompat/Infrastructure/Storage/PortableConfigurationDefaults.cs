@@ -96,6 +96,9 @@ internal static class PortableConfigurationDefaults
         // on construction and carry no layout preference by themselves.
         value.Remove(nameof(PluginConfiguration.Version));
         value.Remove(nameof(PluginConfiguration.LogDirectory));
+        value.Remove(nameof(PluginConfiguration.DebugLogDirectory));
+        value.Remove(nameof(PluginConfiguration.CoreComponents));
+        value.Remove(nameof(PluginConfiguration.NewcomerTourPending));
         value.Remove(nameof(PluginConfiguration.ActPluginDirectory));
         // Pressing "Got it" on a notice is not a setting. Counted as one, a fresh installation
         // would push out the player's real backup right after the first notice.

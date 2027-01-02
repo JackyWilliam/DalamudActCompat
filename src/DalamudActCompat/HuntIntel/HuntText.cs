@@ -30,6 +30,21 @@ internal sealed class HuntText(UiText text, IHuntNames names)
         _ => text.Get("优雷卡", "Eureka"),
     };
 
+    private static readonly string[] Layers = ["一层", "二层", "三层", "四层", "五层"];
+
+    // 岛里的一组 FATE。分层的前面会写是哪张地图。
+    public string Group(HuntIslandGroup group) => group.Kind switch
+    {
+        HuntIslandGroupKind.Layer => text.Format($"{(group.Layer <= Layers.Length ? Layers[group.Layer - 1] : $"第 {group.Layer} 层")}", $"Zone {group.Layer}"),
+        HuntIslandGroupKind.Treasure => group.Island == HuntIsland.OccultCrescent ? text.Get("魔法罐", "Pot FATEs") : text.Get("幸福兔", "Bunny FATEs"),
+        _ => text.Get("其他 FATE", "Other FATEs"),
+    };
+
+    // 两个地方的名字不一样，玩家都叫兔子。别的组看名字就懂，是空的。
+    public string? Explain(HuntIslandGroup group) => group.Kind == HuntIslandGroupKind.Treasure
+        ? text.Get("就是大家说的打兔子，打完会带你找宝箱。", "Afterwards you are led to a hidden treasure coffer.")
+        : null;
+
     // 在看哪些，一个都没选时是空的。
     public string Watching(HuntIntelSettings settings)
     {

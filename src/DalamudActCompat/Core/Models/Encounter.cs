@@ -39,6 +39,16 @@ public sealed record Encounter(
     // wipe never leaks totals into the next attempt.
     public IReadOnlyList<Encounter> SegmentRecords { get; init; } = [];
 
+    // In order, the last one still running while the pull is. Empty for fights whose phases DACT
+    // does not know, and in files from before phases were recorded.
+    public IReadOnlyList<EncounterPhase> Phases { get; init; } = [];
+
+    // The phase these numbers are about when a window shows one phase of a pull; 0 for a whole
+    // pull. Never saved: what is saved is always the whole pull with its Phases.
+    [System.Text.Json.Serialization.JsonIgnore]
+    [Newtonsoft.Json.JsonIgnore]
+    public int ShownPhase { get; init; }
+
     public TimeSpan Duration
     {
         get

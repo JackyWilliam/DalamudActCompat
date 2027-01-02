@@ -33,6 +33,7 @@ public sealed class IinactAdapter : IParserEngine
     private readonly List<EncounterModeSnapshot> missedFrames = [];
     private readonly DutyEncounterAccumulator dutySession = new();
     private readonly DutyEncounterFolderAccumulator dutyFolder = new();
+    private readonly EncounterPhaseLedger dutyPhases = new();
     private readonly DutyWipeTracker dutyWipeTracker = new();
     private readonly HashSet<Guid> finalizedDutySegmentIds = [];
     private readonly Queue<Guid> finalizedDutySegmentOrder = [];
@@ -273,6 +274,7 @@ public sealed class IinactAdapter : IParserEngine
                 // Resetting only the UI lets the next ACT refresh republish the same totals.
                 // Closing the underlying segment keeps the meter empty until a genuinely new pull.
                 dutySession.Reset();
+                dutyPhases.Reset();
                 dutyWipeTracker.Reset(gameState.DutyPartyWiped);
                 accumulatedMode = EncounterModePolicy.AccumulatesSegments(gameState.Mode)
                     ? gameState.Mode
@@ -415,12 +417,14 @@ public sealed class IinactAdapter : IParserEngine
                 }
 
                 accumulatedMode = segmentMode;
+                var now = encounter.TimeAnchor?.Now ?? DateTimeOffset.UtcNow;
                 displayEncounter = dutySession.Update(
                     encounter,
                     finished,
-                    encounter.TimeAnchor?.Now ?? DateTimeOffset.UtcNow,
+                    now,
                     snapshot.CurrentPartyMemberIds,
                     snapshot.PartyCapacity);
+                displayEncounter = dutyPhases.Attach(displayEncounter, snapshot, now);
                 if (finished) dutySession.KeepEstimates(CaptureFflogsEstimatesSafely(displayEncounter));
             }
 
@@ -589,6 +593,8 @@ public sealed class IinactAdapter : IParserEngine
         {
             RememberFinalizedSegmentsUnsafe(dutySession.SegmentIds);
             completedPull = dutySession.Complete(endTime);
+            if (completedPull is null) dutyPhases.Reset();
+            else completedPull = dutyPhases.Complete(completedPull);
             var openWorld = accumulatedMode == EncounterMode.OpenWorld;
             if (completedPull is not null)
             {

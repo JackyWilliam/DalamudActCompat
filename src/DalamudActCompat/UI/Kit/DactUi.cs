@@ -611,10 +611,20 @@ internal static class DactUi
 
     internal readonly record struct StatTileData(string Icon, string Label, string Value, Vector4 Color, string Sub, bool Bold = false);
 
+    /// <summary>The first of the tiles just drawn, in screen coordinates.</summary>
+    public static (Vector2 Min, Vector2 Max) FirstStatTile(int tiles)
+    {
+        // The row is one item as wide as the page.
+        var (min, max) = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+        return (min, new Vector2(min.X + (max.X - min.X - StatTileGap * S * (tiles - 1)) / tiles, max.Y));
+    }
+
+    private const float StatTileGap = 12;
+
     public static void StatTiles(params StatTileData[] tiles)
     {
         if (tiles.Length == 0) return;
-        var gap = 12 * S;
+        var gap = StatTileGap * S;
         var origin = ImGui.GetCursorScreenPos();
         var width = (ImGui.GetContentRegionAvail().X - gap * (tiles.Length - 1)) / tiles.Length;
         var inner = width - 24 * S;
@@ -691,6 +701,26 @@ internal static class DactUi
         highlightScrollPending = true;
     }
 
+    // Where each card or panel was last drawn, as far as its page shows it.
+    private static readonly Dictionary<string, (Vector2 Min, Vector2 Max, int Frame)> CardSpots = new();
+
+    /// <summary>The visible part of a card or panel in screen coordinates, or null while it is not on screen.</summary>
+    public static (Vector2 Min, Vector2 Max)? CardSpot(string id)
+        => CardSpots.TryGetValue(id, out var spot) && ImGui.GetFrameCount() - spot.Frame <= 1 &&
+           spot.Max.X - spot.Min.X > 24 * S && spot.Max.Y - spot.Min.Y > 24 * S
+            ? (spot.Min, spot.Max)
+            : null;
+
+    // Zero and negative sizes count from the far edge of what is left, as in BeginChild.
+    private static void RememberCardSpot(string id, Vector2 size)
+    {
+        var page = ImGuiP.GetCurrentWindow().InnerClipRect;
+        var min = ImGui.GetCursorScreenPos();
+        var left = ImGui.GetContentRegionAvail();
+        var max = min + new Vector2(size.X > 0 ? size.X : left.X + size.X, size.Y > 0 ? size.Y : left.Y + size.Y);
+        CardSpots[id] = (Vector2.Max(min, page.Min), Vector2.Min(max, page.Max), ImGui.GetFrameCount());
+    }
+
     public static bool BeginCard(string id, string? title, float width = 0, float padding = 14, float gap = 12)
     {
         var key = ImGui.GetID(id);
@@ -703,6 +733,7 @@ internal static class DactUi
             ImGui.SetScrollFromPosY(ImGui.GetCursorScreenPos().Y - ImGui.GetWindowPos().Y, .15f);
             highlightScrollPending = false;
         }
+        RememberCardSpot(id, new Vector2(width, Math.Max(1, height)));
         var page = P.Knit ? KnitCardShadow(new Vector2(width, Math.Max(1, height))) : default;
         if (P.Vapor) VaporCardShadow(new Vector2(width, Math.Max(1, height)));
         ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, (P.Vapor ? 2 : 10) * S);
@@ -1060,6 +1091,7 @@ internal static class DactUi
 
     public static bool BeginPanel(string id, Vector2 size, float padding = 14, float gap = 12, ImGuiWindowFlags flags = ImGuiWindowFlags.None)
     {
+        RememberCardSpot(id, size);
         var page = P.Knit ? KnitCardShadow(size) : default;
         if (P.Vapor) VaporCardShadow(size);
         ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, (P.Vapor ? 2 : 10) * S);

@@ -49,6 +49,7 @@ public sealed class FactoryResetService
         CancellationToken runtimeResumeToken = default)
     {
         var configurationSnapshot = configuration.CreateSnapshot();
+        var logDirectoryBefore = paths.LogDirectory;
         var parserWasRunning = parserEngine.Status.State == ParserState.Running;
         var stopAttempted = false;
         string? backupRoot = null;
@@ -85,6 +86,8 @@ public sealed class FactoryResetService
             stage = ResetStage.Staged;
             stage = ResetStage.ApplyingDefaults;
             configuration.ResetToDefaults(paths.CombatLogDirectory);
+            // In use at once, unlike the setting, which is only read when DACT starts.
+            paths.SetLogDirectory(paths.DefaultLogDirectory);
             paths.EnsureCreated();
             cancellationToken.ThrowIfCancellationRequested();
             configurationWriteAttempted = true;
@@ -100,6 +103,7 @@ public sealed class FactoryResetService
             try
             {
                 configuration.RestoreFrom(configurationSnapshot);
+                paths.SetLogDirectory(logDirectoryBefore);
                 configurationRestored = true;
             }
             catch (Exception ex)

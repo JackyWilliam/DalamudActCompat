@@ -11,6 +11,7 @@ internal sealed class HuntIntelService(
     Func<int> programRuns,
     Action<HuntAlert> show,
     Action<string> warn,
+    HuntIslandGroups islands,
     Func<long>? clock = null) : IDisposable
 {
     private const long ReadInterval = 1_000;
@@ -131,12 +132,15 @@ internal sealed class HuntIntelService(
         var scene = game.ReadScene(last, visit) is { } seen ? seen with { Messages = messages } : null;
         // 读条和 PvP 时读不到服务器，沿用之前的，否则页面会闪一下。
         if (scene is { World: > 0 }) (World, DataCenterWorlds) = (scene.World, scene.DataCenterWorlds);
+        // 岛里有没勾的，要知道是哪些 FATE 才能说。先说全部都看，没勾的就会冒出来。
+        var groups = current.HiddenIslandGroups.Count > 0 ? islands.Known : [];
+        if (groups is null) return;
         // 现在交出去只会排队，等程序起来才送到，那时“是不是重启”已经变了：
         // 刚启动的会被当成重启，重启的反而会把报过的目标再报一遍。所以等它准备好再发。
         if (run == 0) return;
         var input = new HuntInput
         {
-            Settings = current.ToMessage(),
+            Settings = current.ToMessage(groups),
             Scene = scene,
             ShowList = time - listShownAt <= ListLinger,
             KillsWorld = time - killsShownAt <= ListLinger ? killsWorld : 0,

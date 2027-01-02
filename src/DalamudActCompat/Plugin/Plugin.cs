@@ -113,6 +113,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly PluginListClicks pluginListClicks;
     private readonly InterfaceFrame interfaceFrame;
     private readonly CoreResourceDownloadWindow coreResourceDownloadWindow;
+    private readonly ConfigFolder configFolder;
+    private readonly CoreComponentConsent coreComponents;
     private readonly ThirdPartyPluginNoticeWindow thirdPartyPluginNoticeWindow;
     private readonly CloudBanNoticeWindow cloudBanNoticeWindow;
     private readonly Day0HookNoticeWindow day0HookNoticeWindow;
@@ -321,10 +323,20 @@ public sealed class Plugin : IDalamudPlugin
             log);
         configuration = pluginInterface.GetPluginConfig() as PluginConfiguration ?? new PluginConfiguration();
         var configurationChanged = configuration.ApplyMigrations();
+        text = new UiText(configuration);
         configuration.Meter.SortMode = MeterSortModeOptions.Normalize(
             configuration.Meter.SortMode);
         logger = new PluginLogger(log);
+        coreComponents = new CoreComponentConsent(() => configuration.CoreComponents, answer =>
+        {
+            configuration.CoreComponents = answer;
+            SaveConfiguration();
+        });
+        // Before anything else touches the settings folder: it can only move while nothing uses it.
+        configFolder = new ConfigFolder(pluginInterface.ConfigDirectory.FullName);
+        new ConfigFolderStartup(configFolder, text, notificationManager, message => chatGui.PrintError(message, "DACT"), logger).Run();
         paths = new PluginPaths(pluginInterface, configuration.ActPluginDirectory);
+        UseSavedDebugLogFolder();
         paths.EnsureCreated();
         // Cloud versions are filed per game region. Until the native client code has been read
         // (and unless the player chose a region by hand) the region counts as unknown, so an
@@ -376,10 +388,10 @@ public sealed class Plugin : IDalamudPlugin
         hostResourcesAvailableAtStartup = hasPackagedHostResources;
         bundledActResourceStatus = hasBundledActPluginResources
             ? ResourcePackOperationStatus.Ready()
-            : ResourcePackOperationStatus.Downloading();
+            : BeforeDownload();
         hostResourceStatus = hasPackagedHostResources
             ? ResourcePackOperationStatus.Ready()
-            : ResourcePackOperationStatus.Downloading();
+            : BeforeDownload();
 
         packageInstaller = new ActPluginPackageInstaller(paths);
         bundledPluginManager = new BundledActPluginManager(
@@ -561,7 +573,8 @@ public sealed class Plugin : IDalamudPlugin
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds),
             zoneNameLocalizer.LocalizeAsAct,
             () => configuration.ParserCaptureMode,
-            () => configuration.OverlayFusion);
+            () => configuration.OverlayFusion,
+            () => progressionTracker.CurrentPhase);
         nativeAudioManager = new NativeAudioManager(
             () => configuration.Audio,
             new EdgeTtsDalamudClient(pluginInterface, commandManager),
@@ -618,7 +631,6 @@ public sealed class Plugin : IDalamudPlugin
             id => dataManager.GetExcelSheet<Lumina.Excel.Sheets.Status>().GetRowOrDefault(id)?.Name.ToString(),
             actRuntime.RestoreLiveOverlayState);
 
-        text = new UiText(configuration);
         DactTheme.GameAssets = new GameSkinAssets(textureProvider, dataManager);
         DactTheme.UltimateAssets = new UltimateSkinAssets(icon =>
             textureProvider.GetFromGameIcon(new GameIconLookup(icon)).TryGetWrap(out var wrap, out _) ? wrap : null);
@@ -828,11 +840,8 @@ public sealed class Plugin : IDalamudPlugin
             OpenPluginDirectory,
             thirdPartyPluginNoticeWindow.OpenManualDisclosure,
             () => StartBundledPluginUpdateCheck(openWindow: true),
-            OpenLogDirectory,
             combatLogButtons.Open,
             () => combatLogDirectory.Saved,
-            combatLogButtons.Choose,
-            combatLogButtons.ResetToDefault,
             ExportDiagnosticReport,
             new InstalledPluginCatalog(
                 // Switches are applied by the catalog on the frame that reads it: this scan may run
@@ -860,7 +869,7 @@ public sealed class Plugin : IDalamudPlugin
             name => _ = actRuntime.ApplyOverlayWindowSettings(name),
             new CloudUiBridge(
                 () => cloudOperationGuard.GetUiSnapshot(accountClient.Snapshot),
-                request => StartAccountRequest(new AccountRequest
+                request => StartRegistration(new AccountRequest
                 {
                     Operation = AccountProtocol.Register,
                     Username = request.Username,
@@ -948,6 +957,10 @@ public sealed class Plugin : IDalamudPlugin
         settingsWindow.GetOverlayWebSocket = () => actRuntime.OverlayWebSocketEndpoint;
         settingsWindow.ApplyOverlayWebSocket = ApplyOverlayWebSocket;
         settingsWindow.Paths = paths;
+        settingsWindow.TourMayStart = NoRequiredWindowIsOpen;
+        helpWindow.StartTour = StartNewcomerTour;
+        helpWindow.CanStartTour = IsDactAccessAllowed;
+        settingsWindow.Folders = CreateFolderChoices(combatLogButtons);
         settingsWindow.GetParserCaptureStatus = () => actRuntime.CaptureStatus;
         settingsWindow.SetParserCaptureMode = SetParserCaptureMode;
         settingsWindow.ApplyOverlayFusion = ApplyOverlayFusionSettings;
@@ -1040,8 +1053,12 @@ public sealed class Plugin : IDalamudPlugin
         coreResourceDownloadWindow = new CoreResourceDownloadWindow(
             text,
             GetHostResourceStatus,
-            StartHostResourceDownload,
-            CancelHostResourceDownload);
+            () => resourcePackManager.DownloadSize("host", "act-plugins"),
+            StartCoreComponentDownload,
+            CancelCoreComponentDownload,
+            DeclineCoreComponents,
+            () => !services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] &&
+                  !services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty]);
         cloudBanNoticeWindow = new CloudBanNoticeWindow(text, logoTexture,
             () => accountClient.Snapshot, accountClient.RecheckBan);
         day0HookNoticeWindow = new Day0HookNoticeWindow(
@@ -1290,6 +1307,7 @@ public sealed class Plugin : IDalamudPlugin
         if (DactTheme.Palette.Vapor) VaporMacSkin.KeepAlive();
         VaporMacSkin.Paused = services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat];
         DactTheme.Palette.Decor?.Heartbeat?.Frame(services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat]);
+        AskForCoreComponentsOnFirstOpen();
         var noticeAccount = appearanceAccount.CanUseDact ? appearanceAccount : CloudClientSnapshot.SignedOut();
         cloudAdministratorNotice.Update(noticeAccount);
         // Serialize the two celebrations so their windows and confirmation buttons
@@ -1553,6 +1571,13 @@ public sealed class Plugin : IDalamudPlugin
     {
         // Resource acquisition is intentionally outside the account gate. These tasks only
         // prepare verified files; authenticated runtime startup is owned separately above.
+        // "Not now" also holds for the next version, whose components would otherwise come by themselves.
+        if (bundledActResourcesAvailableAtStartup || coreComponents.MayDownload) PrepareBundledActResources();
+        if (hostResourcesAvailableAtStartup || coreComponents.MayDownload) PrepareHostResources();
+    }
+
+    private void PrepareBundledActResources()
+    {
         var bundledAttempt = CancellationTokenSource.CreateLinkedTokenSource(
             bundledUpdateCancellation.Token);
         bundledActResourceAttemptCancellation = bundledAttempt;
@@ -1562,7 +1587,10 @@ public sealed class Plugin : IDalamudPlugin
                 bundledAttempt,
                 bundledAttempt.Token),
             CancellationToken.None);
+    }
 
+    private void PrepareHostResources()
+    {
         var hostAttempt = CancellationTokenSource.CreateLinkedTokenSource(
             independentHostStartupCancellation.Token);
         hostResourceAttemptCancellation = hostAttempt;
@@ -1893,7 +1921,7 @@ public sealed class Plugin : IDalamudPlugin
             settingsWindow.LocateAnimated();
             return;
         }
-        if (GetHostResourceStatus().State == ResourcePackOperationState.Unavailable)
+        if (GetHostResourceStatus().State == ResourcePackOperationState.Unavailable && coreComponents.MayDownload)
         {
             coreResourceDownloadWindow.Open();
         }
@@ -1904,6 +1932,12 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
+        settingsWindow.LocateAnimated();
+    }
+
+    private void StartNewcomerTour()
+    {
+        settingsWindow.StartNewcomerTour();
         settingsWindow.LocateAnimated();
     }
 
@@ -2286,6 +2320,13 @@ public sealed class Plugin : IDalamudPlugin
 
     private void StartCompatibilityExtensionResourceDownload()
     {
+        // The question says what they are for and how large they are; the answer starts the download.
+        if (!coreComponents.MayDownload)
+        {
+            coreResourceDownloadWindow.Open();
+            return;
+        }
+
         if (GetBundledActResourceStatus().State != ResourcePackOperationState.Ready)
         {
             StartBundledActResourceDownload();
@@ -2337,6 +2378,41 @@ public sealed class Plugin : IDalamudPlugin
         {
             bundledActResourceAttemptCancellation?.Cancel();
         }
+    }
+
+    private ResourcePackOperationStatus BeforeDownload()
+        => coreComponents.MayDownload ? ResourcePackOperationStatus.Downloading() : ResourcePackOperationStatus.Unavailable();
+
+    // Before sign-in as well: a new player is asked the moment DACT opens for the first time, and
+    // the download is done by the time the account is.
+    private void AskForCoreComponentsOnFirstOpen()
+    {
+        if (!settingsWindow.IsOpen || GetHostResourceStatus().State != ResourcePackOperationState.Unavailable) return;
+        if (coreComponents.TakeFirstQuestion()) coreResourceDownloadWindow.Open();
+    }
+
+    private void StartCoreComponentDownload()
+    {
+        // Asking for them takes back an earlier "not now", so later versions come by themselves again.
+        var heldBack = !coreComponents.MayDownload;
+        coreComponents.Accept();
+        StartHostResourceDownload();
+        if (GetBundledActResourceStatus().State == ResourcePackOperationState.Unavailable) StartBundledActResourceDownload();
+        // An older version's extensions are in use, and were not updated while the answer was no.
+        else if (heldBack && bundledActResourcesAvailableAtStartup) PrepareBundledActResources();
+    }
+
+    private void CancelCoreComponentDownload()
+    {
+        CancelHostResourceDownload();
+        // Also an update that runs in the background while the older version is in use.
+        CancelBundledActResourceDownload();
+    }
+
+    private void DeclineCoreComponents()
+    {
+        coreComponents.Decline();
+        CancelCoreComponentDownload();
     }
 
     private void StartHostResourceDownload()
@@ -2396,7 +2472,8 @@ public sealed class Plugin : IDalamudPlugin
                     "act-plugins",
                     BundledActPluginManager.DirectoryName,
                     cancellationToken,
-                    progress)
+                    progress,
+                    allowDownload: !cachedResourcesAvailable || coreComponents.MayDownload)
                 .ConfigureAwait(false);
             bundledPluginManager.LoadBundle(directory);
             UpdateBundledActResourceStatus(attempt, ResourcePackOperationStatus.Ready());
@@ -2470,7 +2547,7 @@ public sealed class Plugin : IDalamudPlugin
             genericHostSupervisor.SetPackagedHostDirectory(directory);
             UpdateHostResourceStatus(attempt, ResourcePackOperationStatus.Ready());
             await services.Framework.RunOnFrameworkThread(
-                    () => coreResourceDownloadWindow.IsOpen = false)
+                    coreResourceDownloadWindow.Dismiss)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -2510,7 +2587,8 @@ public sealed class Plugin : IDalamudPlugin
         string localDirectoryName,
         CancellationToken cancellationToken,
         IProgress<ResourcePackDownloadProgress>? progress = null,
-        bool allowPreviousVersion = true)
+        bool allowPreviousVersion = true,
+        bool allowDownload = true)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
@@ -2521,7 +2599,8 @@ public sealed class Plugin : IDalamudPlugin
                     localDirectoryName,
                     timeout.Token,
                     progress,
-                    allowPreviousVersion)
+                    allowPreviousVersion,
+                    allowDownload)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (
@@ -2617,7 +2696,7 @@ public sealed class Plugin : IDalamudPlugin
 
         try
         {
-            await services.Framework.RunOnFrameworkThread(coreResourceDownloadWindow.Open)
+            await services.Framework.RunOnFrameworkThread(coreResourceDownloadWindow.OpenWhenQuiet)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -2993,6 +3072,19 @@ public sealed class Plugin : IDalamudPlugin
         });
     }
 
+    // Saved right away: linking Discord comes next, and the game may be closed in between.
+    private void StartRegistration(AccountRequest request)
+        => StartCloudOperation(async token =>
+        {
+            var response = await accountClient.SendAsync(request, token).ConfigureAwait(false);
+            if (!response.Ok) return;
+            await services.Framework.RunOnFrameworkThread(() =>
+            {
+                configuration.NewcomerTourPending = true;
+                SaveConfiguration();
+            }).ConfigureAwait(false);
+        });
+
     private void StartAccountRequest(AccountRequest request)
         => StartCloudOperation(token => accountClient.SendAsync(request, token));
 
@@ -3293,6 +3385,9 @@ public sealed class Plugin : IDalamudPlugin
                        ?? throw new InvalidDataException(
                            "Restored DACT configuration JSON is empty.");
         restored.ApplyMigrations();
+        // An upgrade takes a backup older than the question for an answer. What was said, or not yet
+        // said, on this computer counts.
+        restored.CoreComponents = configuration.CoreComponents;
         configuration.RestoreFrom(restored);
         actRuntime?.ApplyGameUiFusionSettings();
     }
@@ -4161,6 +4256,33 @@ public sealed class Plugin : IDalamudPlugin
             text,
             logger);
 
+    private IReadOnlyList<IFolderChoice> CreateFolderChoices(CombatLogDirectoryButtons combatLogButtons)
+        =>
+        [
+            new CombatLogFolderChoice(combatLogDirectory, combatLogButtons, text),
+            new DebugLogFolderChoice(
+                new DebugLogFolder(paths, path => configuration.DebugLogDirectory = path, TrySaveConfiguration),
+                CombatLogPath.TryPrepare,
+                (title, done) => filePicker.OpenFolder("debug-log", title, done),
+                ShowInExplorer,
+                text),
+            new ConfigFolderChoice(
+                configFolder,
+                (title, done) => filePicker.OpenFolder("config-folder", title, done),
+                ShowInExplorer,
+                text),
+        ];
+
+    // The saved folder can be on a drive that is not there today. The default then serves until the
+    // next start, and the choice stays saved.
+    private void UseSavedDebugLogFolder()
+    {
+        var saved = configuration.DebugLogDirectory;
+        if (string.IsNullOrWhiteSpace(saved)) return;
+        if (CombatLogPath.TryPrepare(saved, out var usable, out var problem)) paths.SetLogDirectory(usable);
+        else logger.Warning($"The saved debug log folder cannot be used, so the default is used for now: {problem}");
+    }
+
     private ActiveParserRestart CreateActiveParserRestart(string operation, TimeSpan deadline)
         => new(
             parserEngine,
@@ -4827,11 +4949,15 @@ public sealed class Plugin : IDalamudPlugin
     // answered before DACT works.
     private bool CanShowNotice()
         => IsDactAccessAllowed() &&
-           !thirdPartyPluginNoticeWindow.IsOpen &&
-           !coreResourceDownloadWindow.IsOpen &&
-           !day0HookNoticeWindow.IsOpen &&
+           !settingsWindow.TourComesFirst &&
+           NoRequiredWindowIsOpen() &&
            !services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] &&
            !services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty];
+
+    private bool NoRequiredWindowIsOpen()
+        => !thirdPartyPluginNoticeWindow.IsOpen &&
+           !coreResourceDownloadWindow.IsVisible &&
+           !day0HookNoticeWindow.IsOpen;
 
     private void AcknowledgeDay0FallbackNotice(string gameVersion)
     {

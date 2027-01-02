@@ -14,9 +14,10 @@ public sealed class PluginPaths
         ConfigDirectory = Path.GetFullPath(configDirectory);
         HistoryFile = Path.Combine(ConfigDirectory, "encounters.json");
         ProgressionFile = Path.Combine(ConfigDirectory, "progression.json");
-        LogDirectory = Path.Combine(ConfigDirectory, "logs");
-        CombatLogDirectory = Path.Combine(LogDirectory, "ffxiv");
-        EncounterLogDirectory = Path.Combine(LogDirectory, "encounters");
+        DefaultLogDirectory = Path.Combine(ConfigDirectory, "logs");
+        LogDirectory = DefaultLogDirectory;
+        // Always the default's: the player chooses the folder for raw logs on its own.
+        CombatLogDirectory = Path.Combine(DefaultLogDirectory, "ffxiv");
         FflogsCacheFile = Path.Combine(ConfigDirectory, "fflogs-estimates.json");
         HostDirectory = Path.Combine(ConfigDirectory, "host");
         ActPluginDirectory = string.IsNullOrWhiteSpace(actPluginDirectory)
@@ -47,11 +48,13 @@ public sealed class PluginPaths
     // otherwise cut a long progression down to the last few pulls.
     public string ProgressionFile { get; }
 
-    public string LogDirectory { get; }
+    public string DefaultLogDirectory { get; }
+
+    public string LogDirectory { get; private set; }
 
     public string CombatLogDirectory { get; }
 
-    public string EncounterLogDirectory { get; }
+    public string EncounterLogDirectory => Path.Combine(LogDirectory, "encounters");
 
     public string FflogsCacheFile { get; }
 
@@ -84,6 +87,9 @@ public sealed class PluginPaths
 
     public void SetActPluginDirectory(string directory)
         => ActPluginDirectory = Path.GetFullPath(directory);
+
+    public void SetLogDirectory(string directory)
+        => LogDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
 
     public void EnsureCreated()
     {

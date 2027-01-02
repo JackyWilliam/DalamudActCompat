@@ -37,7 +37,19 @@ public sealed class MeterService
         // instance so the display policy and the window controls cannot diverge.
         this.getSettings = getSettings;
         this.parserScope = parserScope ?? (() => ParserScope.All);
+        PhaseSelection = new MeterPhaseSelection(() => Settings.PhaseMode);
     }
+
+    internal MeterPhaseSelection PhaseSelection { get; }
+
+    /// <summary>
+    /// What the meter windows show: <see cref="DisplayEncounter"/>, or one phase of it. Whatever
+    /// needs the whole fight, like the combat details, keeps asking for DisplayEncounter.
+    /// </summary>
+    internal Encounter? ShownEncounter
+        => DisplayEncounter is { } whole
+            ? PhaseSelection.Apply(whole, IsViewingHistory || IsViewingReplay)
+            : null;
 
     public bool IsViewingHistory
     {

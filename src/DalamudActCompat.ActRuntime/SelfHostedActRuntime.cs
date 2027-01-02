@@ -66,6 +66,8 @@ public sealed class SelfHostedActRuntime : IDisposable
     private readonly IFramework framework;
     private readonly ICondition condition;
     private readonly Func<EncounterModeSnapshot> encounterModeSnapshot;
+    private readonly Func<int> encounterPhase;
+    private readonly PhaseHighestHits phaseHighestHits = new();
     private readonly IGameInteropProvider gameInteropProvider;
     private readonly INotificationManager notificationManager;
     private readonly Func<bool> localDeathWhilePartyContinues;
@@ -211,7 +213,8 @@ public sealed class SelfHostedActRuntime : IDisposable
         Func<EncounterResetOptions>? getEncounterResetOptions = null,
         Func<uint?, string, string>? localizeZoneName = null,
         Func<ParserCaptureMode>? getParserCaptureMode = null,
-        Func<GameUiFusionSettings>? getGameUiFusionSettings = null)
+        Func<GameUiFusionSettings>? getGameUiFusionSettings = null,
+        Func<int>? encounterPhase = null)
     {
         this.localizeZoneName = localizeZoneName;
         this.getParserCaptureMode = getParserCaptureMode ?? (() => ParserCaptureMode.Auto);
@@ -227,6 +230,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         this.framework = framework;
         this.condition = condition;
         this.encounterModeSnapshot = encounterModeSnapshot;
+        this.encounterPhase = encounterPhase ?? (static () => 0);
         frameworkInCombat = encounterModeSnapshot().InCombat;
         this.gameInteropProvider = gameInteropProvider;
         this.notificationManager = notificationManager;
@@ -3462,6 +3466,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                     {
                         var continuesChatEncounter = chatEncounterId != Guid.Empty;
                         damageHitCounters.Clear();
+                        phaseHighestHits.Clear();
                         activeEncounterIdentities.Clear();
                         parsedPlayerIdentities.Clear();
                         activeEncounterPartyCapacity = 0;
@@ -3493,6 +3498,10 @@ public sealed class SelfHostedActRuntime : IDisposable
                             observedDeaths.BeginEncounter();
                         }
                     }
+
+                    // Read once: the totals and the highest hits of one snapshot must name the same phase.
+                    var phase = encounterPhase();
+                    phaseHighestHits.Enter(phase);
 
                     // Every snapshot, whichever thread asked for it, restarts the coalescing
                     // window and covers the actions that were waiting for one.
@@ -3583,6 +3592,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                                                 playerName(),
                                                 StringComparison.OrdinalIgnoreCase);
                         var totalOverheal = Math.Min(totalHealing, detailTotals.TotalOverheal);
+                        var phaseHighest = phaseHighestHits.Of(item.Combatant.Name);
                         return new ActCombatantSnapshot(
                             displayName,
                             displayName,
@@ -3615,7 +3625,9 @@ public sealed class SelfHostedActRuntime : IDisposable
                             detailTotals.TotalHealingTaken,
                             totalOverheal,
                             detailTotals.HealHits,
-                            detailTotals.CriticalHeals);
+                            detailTotals.CriticalHeals,
+                            phaseHighest.Action,
+                            phaseHighest.Amount);
                     }
                     var combatants = ResolveEncounterCombatants(encounter, identities, cachedIdentities, activeEncounterPartyCapacity)
                         .Select(ToSnapshot).ToArray();
@@ -3646,6 +3658,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         {
                             EncounterMode = activeEncounterMode,
                             TerritoryId = activeEncounterTerritoryId,
+                            Phase = phase,
                             CombatDuration = TimeSpan.FromSeconds(effectiveEncounterSeconds),
                             IsTransitioning = !finished &&
                                               encounterDurationTracker.IsTransitioningAt(
@@ -4210,6 +4223,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                 counter.HighestDamage = damage;
                 counter.HighestDamageAction = swing.AttackType ?? string.Empty;
             }
+            phaseHighestHits.Observe(combatant.Name, swing.AttackType, damage);
         }
 
         counter.ProcessedSwings = itemCount;

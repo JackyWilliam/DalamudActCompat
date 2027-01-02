@@ -182,7 +182,7 @@ public sealed partial class HorizontalMeterWindow : Window
         // mouse through is never hovered. A drag keeps the frame even when the pointer runs ahead.
         pointerInside = ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
         TrackResize();
-        var encounter = meterService.DisplayEncounter;
+        var encounter = meterService.ShownEncounter;
         IReadOnlyList<CombatantRow> ranked = [];
         IReadOnlyList<CombatantRow> rows = [];
         if (encounter is not null)
@@ -354,6 +354,15 @@ public sealed partial class HorizontalMeterWindow : Window
                 meterService.IsViewingHistory || meterService.IsViewingReplay ? Gold : IceBlue,
                 text.Get("快捷切换实时战斗或历史场次", "Quickly switch between live combat and historical fights"),
                 () => ImGui.OpenPopup("horizontal-history-popup")));
+            if (encounter is not null && MeterPhaseMenu.IsOffered(meterService))
+            {
+                controls.Add(new(
+                    "horizontal-phase-btn",
+                    MeterPhaseMenu.ButtonLabel(meterService, text),
+                    encounter.ShownPhase > 0 ? Gold : IceBlue,
+                    MeterPhaseMenu.Tooltip(text),
+                    () => ImGui.OpenPopup("horizontal-phase-popup")));
+            }
             if (encounter is not null)
             {
                 controls.Add(new(
@@ -445,6 +454,7 @@ public sealed partial class HorizontalMeterWindow : Window
             localizeZoneName,
             saveConfiguration,
             onOpenHistoryPage);
+        MeterPhaseMenu.DrawPopup("horizontal-phase-popup", meterService, text);
         MeterQuickActions.DrawExportPopup(
             "horizontal-export-popup",
             encounter,

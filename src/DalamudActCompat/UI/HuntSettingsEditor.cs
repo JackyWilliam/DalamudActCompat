@@ -19,7 +19,7 @@ internal enum HuntSettingsGroup
 // offer the same ones, worded alike. Every group is a short form: the name of a choice on the left,
 // the choice itself on the right. Only what few players need is folded away.
 // Every method that draws returns whether something was changed.
-// In the guide the trees start folded, so that its first step stays as short as the others.
+// In the guide the trees and zones start folded, so that its first step stays as short as the others.
 internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text, bool treesOpen = true)
 {
     private const int FateResults = 12;
@@ -27,6 +27,7 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text, bo
     private const float CheckHeight = 24;
     private const float SegmentHeight = 32;
     private readonly HuntTargetTrees trees = new(hunts, text, treesOpen);
+    private readonly HuntIslandChoices islands = new(hunts, text, treesOpen);
     private readonly HuntTravelSettings travel = new(hunts, text);
     private IReadOnlyList<(string DataCenter, IReadOnlyList<int> Worlds)> worlds = [];
     private bool eachMapOpen;
@@ -89,12 +90,9 @@ internal sealed class HuntSettingsEditor(HuntIntelFeature hunts, UiText text, bo
 
     private bool Island(string island, float column) => Row(hunts.Text.Island(island), column, CheckHeight, () =>
     {
-        var changed = Check("FATE##hunts-fates-" + island, Settings.IslandFates.Contains(island), on => Settings.ShowFates(island, on), first: true);
-        // Eureka has none.
-        if (island != HuntIsland.Eureka)
-            changed |= Check(text.Get("紧急遭遇战", "Critical engagements") + "##hunts-engagements-" + island, Settings.IslandEngagements.Contains(island), on => Settings.ShowEngagements(island, on));
+        var changed = islands.Draw(island);
         // Said once, below the last of the three.
-        else
+        if (island == HuntText.Islands[^1])
             DactUi.Hint(text.Get("这三个地方，你人在里面时才显示和提醒，在外面都不显示。", "These three only show and alert while you are inside them, never while you are elsewhere."));
         return changed;
     });

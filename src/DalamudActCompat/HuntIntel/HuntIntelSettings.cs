@@ -40,6 +40,9 @@ public sealed class HuntIntelSettings
     public SortedSet<string> IslandFates { get; set; } = [HuntIsland.Eureka, HuntIsland.OccultCrescent];
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public SortedSet<string> IslandEngagements { get; set; } = [HuntIsland.Bozja, HuntIsland.OccultCrescent];
+    // 岛里没勾的几组 FATE，HuntIslandGroup.Id。存组而不存 FATE：以后同一组里新出的也不会自己冒出来。
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public SortedSet<string> HiddenIslandGroups { get; set; } = [];
     public HuntIntelArea Area { get; set; }
     // 收不收这个服务器的情报。current 是人所在的，dataCenter 是它那个大区的全部服务器。
     public bool Covers(int world, int current, IReadOnlyList<int> dataCenter)
@@ -102,6 +105,7 @@ public sealed class HuntIntelSettings
         HiddenMarks ??= [];
         IslandFates ??= [];
         IslandEngagements ??= [];
+        HiddenIslandGroups ??= [];
         Worlds ??= [];
         HiddenExpansions ??= [];
         HiddenTerritories ??= [];
@@ -134,6 +138,7 @@ public sealed class HuntIntelSettings
         copy.HiddenMarks = [.. copy.HiddenMarks];
         copy.IslandFates = [.. copy.IslandFates];
         copy.IslandEngagements = [.. copy.IslandEngagements];
+        copy.HiddenIslandGroups = [.. copy.HiddenIslandGroups];
         copy.Worlds = [.. copy.Worlds];
         copy.HiddenExpansions = [.. copy.HiddenExpansions];
         copy.HiddenTerritories = [.. copy.HiddenTerritories];
@@ -163,12 +168,13 @@ public sealed class HuntIntelSettings
     }
 
     // 复制成不会再变的内容：发送在后台进行，那时界面可能正在改设置。
-    internal HuntSettings ToMessage() => new()
+    // 账号程序只认得单个的 FATE，所以没勾的组要换成里面的每一个。groups 是岛里分成的组。
+    internal HuntSettings ToMessage(IReadOnlyList<HuntIslandGroup>? groups = null) => new()
     {
         Share = Share, Receive = Receive,
         RankB = RankB, RankA = RankA, RankS = RankS, RankSs = RankSs,
         Engagements = Engagements, SpecialFates = SpecialFates, AllFates = AllFates,
-        Fates = [.. FavouriteFates], HiddenFates = [.. HiddenFates], HiddenMarks = [.. HiddenMarks],
+        Fates = [.. FavouriteFates], HiddenFates = [.. HiddenFates.Union((groups ?? []).Where(group => HiddenIslandGroups.Contains(group.Id)).SelectMany(group => group.Fates)).Order()], HiddenMarks = [.. HiddenMarks],
         BonusFates = BonusFates, IslandFates = [.. IslandFates], IslandEngagements = [.. IslandEngagements],
         Area = Area switch { HuntIntelArea.World => HuntArea.World, HuntIntelArea.Chosen => HuntArea.Chosen, _ => HuntArea.DataCenter },
         Worlds = [.. Worlds], HiddenExpansions = [.. HiddenExpansions], HiddenTerritories = [.. HiddenTerritories],

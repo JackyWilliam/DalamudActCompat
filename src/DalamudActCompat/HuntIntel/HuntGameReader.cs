@@ -18,8 +18,9 @@ internal interface IHuntGame
     // 以下在主线程调用。asked 是账号程序上一次的回答，里面写着要读哪些；还没有回答过时为空。
     HuntScene? ReadScene(HuntView? asked, int visit);
 
-    // 在后台线程调用。
+    // 以下在后台线程调用。
     HuntSheets ReadSheets();
+    IReadOnlyList<HuntIslandFate> ReadIslandFates();
 }
 
 // 只读取游戏里已有的内容，原样交出去。
@@ -158,6 +159,18 @@ internal sealed class HuntGameReader(
             Events = dataManager.GetExcelSheet<Lumina.Excel.Sheets.DynamicEvent>().Where(row => !row.Name.IsEmpty)
                 .Select(row => new HuntEventRow((int)row.RowId, row.MaxParticipants)).ToArray(),
         };
+    }
+
+    // Fate.Rule 里的一种：找到目标、带着走的那一种。优雷卡和新月岛里的都会带去找宝箱，别处的多半是护送。
+    private const byte TreasureRule = 4;
+
+    public IReadOnlyList<HuntIslandFate> ReadIslandFates()
+    {
+        var maps = dataManager.GetExcelSheet<TerritoryType>().Where(map => HuntFatePlaces.Island(map) is not null).ToDictionary(map => (int)map.RowId);
+        var fates = dataManager.GetExcelSheet<Fate>().Where(row => !row.Name.IsEmpty).ToArray();
+        var places = new HuntFatePlaces(dataManager, warn).Read(fates, maps.Values);
+        return [.. fates.Where(row => places.ContainsKey(row.RowId))
+            .Select(row => new HuntIslandFate((int)row.RowId, HuntFatePlaces.Island(maps[places[row.RowId]])!, places[row.RowId], (int)row.RequiredQuest.RowId, row.Rule == TreasureRule))];
     }
 
     private static int Flags(Fate row)

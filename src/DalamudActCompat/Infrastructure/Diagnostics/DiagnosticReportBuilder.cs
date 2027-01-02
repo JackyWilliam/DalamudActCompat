@@ -123,7 +123,8 @@ internal static class DiagnosticReportBuilder
         AppendLogSection(
             report,
             "External ACT Host log",
-            Path.Combine(paths.LogDirectory, "external-host.log"),
+            // The Host only knows the settings folder, so its log stays there.
+            Path.Combine(paths.DefaultLogDirectory, "external-host.log"),
             relevantOnly: false,
             MaximumHostLogCharacters);
 

@@ -42,6 +42,9 @@ internal sealed class DutyEncounterFolderAccumulator
             EndTime = completedPull.EndTime ?? DateTimeOffset.UtcNow,
             FflogsRankingEncounter = null,
             SegmentRecords = [],
+            // A pull that never left its first phase says the same twice, and on a progression
+            // night those are most of the pulls in the file.
+            Phases = completedPull.Phases.Count > 1 ? completedPull.Phases : [],
         };
         var existingIndex = pulls.FindIndex(item => item.Id == leaf.Id);
         if (existingIndex >= 0)

@@ -241,6 +241,8 @@ public sealed class MeterSettings
 
     public bool AutoReturnToLiveOnCombat { get; set; } = true;
 
+    public MeterPhaseMode PhaseMode { get; set; } = MeterPhaseMode.Off;
+
     public string ExportCustomTemplate { get; set; } = EncounterTextExporter.DefaultCustomTemplate;
 
     public string ExportCustomRowTemplate { get; set; } = EncounterTextExporter.DefaultCustomRowTemplate;
@@ -265,6 +267,11 @@ public sealed class MeterSettings
         if (!Enum.IsDefined(DisplayScope))
         {
             DisplayScope = MeterDisplayScope.MeterSettings;
+            changed = true;
+        }
+        if (!Enum.IsDefined(PhaseMode))
+        {
+            PhaseMode = MeterPhaseMode.Off;
             changed = true;
         }
         ClassicWindow ??= new MeterWindowProfile

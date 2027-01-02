@@ -1,4 +1,5 @@
 using Dalamud.Configuration;
+using DalamudActCompat.Infrastructure.Resources;
 using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Audio;
 using DalamudActCompat.Meter;
@@ -36,6 +37,15 @@ public sealed class PluginConfiguration : IPluginConfiguration
     public HistoryFilter HistoryFilter { get; set; } = HistoryFilter.All;
 
     public string LogDirectory { get; set; } = string.Empty;
+
+    // Diagnostic logs and the saved JSON of each fight; empty means the default folder.
+    // LogDirectory above is the raw logs for FFLogs and only keeps its old name for old files.
+    public string DebugLogDirectory { get; set; } = string.Empty;
+
+    public CoreComponentAnswer CoreComponents { get; set; } = CoreComponentAnswer.NotAsked;
+
+    // Set when an account is registered here, cleared when the tour for new players ends.
+    public bool NewcomerTourPending { get; set; }
 
     public string ActPluginDirectory { get; set; } = string.Empty;
 
@@ -243,6 +253,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
         HistoryLimit = 20;
         HistoryFilter = HistoryFilter.All;
         LogDirectory = defaultLogDirectory;
+        DebugLogDirectory = string.Empty;
+        CoreComponents = CoreComponentAnswer.NotAsked;
+        NewcomerTourPending = false;
         ActPluginDirectory = string.Empty;
         UiLanguage = "zh-CN";
         InterfaceSizePercent = UI.InterfaceSize.Default;
@@ -298,6 +311,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
         HistoryLimit = snapshot.HistoryLimit;
         HistoryFilter = snapshot.HistoryFilter;
         LogDirectory = snapshot.LogDirectory;
+        DebugLogDirectory = snapshot.DebugLogDirectory ?? string.Empty;
+        CoreComponents = snapshot.CoreComponents;
+        NewcomerTourPending = snapshot.NewcomerTourPending;
         ActPluginDirectory = snapshot.ActPluginDirectory;
         UiLanguage = snapshot.UiLanguage;
         InterfaceSizePercent = snapshot.InterfaceSizePercent;

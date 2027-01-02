@@ -10,6 +10,7 @@ internal sealed class HuntIntelFeature : IDisposable
     private readonly PluginConfiguration configuration;
     private readonly HuntAlertOverlay overlay;
     private readonly HuntIntelService service;
+    private readonly HuntIslandGroups islands;
     private readonly Action<HuntItem> openMap;
     private readonly Action<HuntChatLine> print;
     // 说什么，以及相对平时的语速。
@@ -38,7 +39,8 @@ internal sealed class HuntIntelFeature : IDisposable
         guides = new HuntGuides(() => Settings, travelParts.Guides);
         travel = new HuntTravel(() => Settings, travelParts.Player, guides.Choose, Text, text, Say);
         overlay = new HuntAlertOverlay(text, Open, () => OpenList?.Invoke(), StopTravel);
-        service = new HuntIntelService(() => Settings, game, send, programRuns, Show, warn);
+        islands = new HuntIslandGroups(() => game.ReadIslandFates(), warn);
+        service = new HuntIntelService(() => Settings, game, send, programRuns, Show, warn, islands);
         lateLink = new HuntLateLink(() => View, KeepListOpen, world => Settings.Covers(world, World, DataCenterWorlds), () => ServerTime);
     }
 
@@ -51,6 +53,8 @@ internal sealed class HuntIntelFeature : IDisposable
     public IReadOnlyList<HuntChoice>? Choices => View?.Choices ?? lastChoices;
     // 这个 FATE 是不是在名单里，在那里勾选。
     public bool IsChoice(int fate) => Choices?.Any(choice => choice.Kind == HuntKind.Fate && choice.Target == fate) == true;
+    // 岛里的 FATE 可以分开勾的几组。还没读到，或者读不了时是空的。
+    public IReadOnlyList<HuntIslandGroup> IslandGroups => islands.Known ?? [];
     public bool IsUnsupported => service.IsUnsupported;
     public int World => service.World;
     public IReadOnlyList<int> DataCenterWorlds => service.DataCenterWorlds;

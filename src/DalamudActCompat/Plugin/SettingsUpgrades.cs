@@ -1,5 +1,6 @@
 using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Compatibility.PluginHost;
+using DalamudActCompat.Infrastructure.Resources;
 using DalamudActCompat.Meter;
 
 namespace DalamudActCompat.Plugin;
@@ -111,6 +112,13 @@ internal static class SettingsUpgrades
             var place = UI.LauncherPlacement.AfterUpdate(new(settings.LauncherPositionX, settings.LauncherPositionY));
             settings.LauncherPositionX = place.X;
             settings.LauncherPositionY = place.Y;
+        }),
+        // Until 1.0.5.1 the core components came by themselves. Whoever used DACT then goes on
+        // getting them with every update; only new installations are asked. An answer is already
+        // there when a backup older than the question was restored on this computer.
+        new(21, static settings =>
+        {
+            if (settings.CoreComponents == CoreComponentAnswer.NotAsked) settings.CoreComponents = CoreComponentAnswer.Wanted;
         }),
     ];
 

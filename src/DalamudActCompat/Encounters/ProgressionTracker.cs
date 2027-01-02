@@ -42,6 +42,8 @@ internal sealed class ProgressionTracker : IDisposable
     private readonly HashSet<uint> present = [];
     // FFLogs' phase, for the fights FflogsPhases knows.
     private int fflogsPhase;
+    // The same for other threads: the parser asks for it while it publishes a fight.
+    private int currentPhase;
     // The least HP the current FFLogs phase's bosses have shown (see FflogsPhases.Next).
     private double fflogsLowestHp;
     private double bossHp = 1;
@@ -81,6 +83,12 @@ internal sealed class ProgressionTracker : IDisposable
         dutyState.DutyCompleted += OnCompleted;
     }
 
+    /// <summary>
+    /// FFLogs' number of the phase being fought right now, or 0 outside a pull and in fights
+    /// <see cref="FflogsPhases"/> has no table for.
+    /// </summary>
+    public int CurrentPhase => Volatile.Read(ref currentPhase);
+
     public void Dispose()
     {
         framework.Update -= OnUpdate;
@@ -89,6 +97,15 @@ internal sealed class ProgressionTracker : IDisposable
     }
 
     private void OnUpdate(IFramework _)
+    {
+        TrackPull();
+        PublishPhase();
+    }
+
+    private void PublishPhase()
+        => Volatile.Write(ref currentPhase, inPull && FflogsPhases.Covers(territory) ? fflogsPhase : 0);
+
+    private void TrackPull()
     {
         try
         {
@@ -210,6 +227,8 @@ internal sealed class ProgressionTracker : IDisposable
     {
         if (!inPull) return;
         inPull = false;
+        // At once, not with the next frame: the next pull must not start in this one's last phase.
+        PublishPhase();
         // Trash pulls and duties without a boss would only add noise to the chart.
         if (mainBossPhases.Bosses.Count == 0) return;
         store.Add(new ProgressionPull(

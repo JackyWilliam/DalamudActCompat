@@ -821,7 +821,7 @@ public sealed partial class ControlCenterWindow
                     "该日志并非由已验证的原版 Opcode 方式记录，已封锁上传到 FFLogs。",
                     "This log was not captured by the verified original opcode pipeline, so FFLogs upload is blocked."),
                 FflogsUploadProtocol.EngineUnavailable => text.Format($"解析引擎下载失败（{upload.Message}）", $"the parser engine could not be downloaded ({upload.Message})"),
-                FflogsUploadException.HostUnavailable => text.Get("DACT Host 还没有准备好，请稍后再试。", "The DACT Host is not ready yet; try again in a moment."),
+                FflogsUploadException.HostUnavailable => text.Get("核心组件还没有准备好。没下载过的，先到「扩展」页下载；正在下载的，等它下完再试。", "The core components are not ready. Download them on the Extensions page if you have not, or try again once the download is done."),
                 _ => upload.Message,
             }
             : cause!.Message;

@@ -1,3 +1,4 @@
+using DactAccount.Protocol;
 using Dalamud.Plugin.Services;
 using Lumina.Data.Files;
 using Lumina.Excel.Sheets;
@@ -9,8 +10,11 @@ internal sealed class HuntFatePlaces(IDataManager dataManager, Action<string> wa
 {
     // 一张地图里放着这种区域的两个文件。
     private static readonly string[] Files = ["planmap.lgb", "planevent.lgb"];
-    // 优雷卡、博兹雅、新月岛。
-    private static readonly uint[] FieldOperations = [41, 48, 61];
+    // TerritoryType.TerritoryIntendedUse 的编号。
+    private static readonly Dictionary<uint, string> FieldOperations = new() { [41] = HuntIsland.Eureka, [48] = HuntIsland.Bozja, [61] = HuntIsland.OccultCrescent };
+
+    // HuntIsland 里的一个，别的地图为空。
+    public static string? Island(TerritoryType map) => FieldOperations.GetValueOrDefault(map.TerritoryIntendedUse.RowId);
 
     // 按 Fate 的行号给出 TerritoryType 的行号。找不到的不写。
     public IReadOnlyDictionary<uint, int> Read(IReadOnlyCollection<Fate> fates, IEnumerable<TerritoryType> maps)
@@ -19,7 +23,7 @@ internal sealed class HuntFatePlaces(IDataManager dataManager, Action<string> wa
         var found = new Dictionary<uint, int>();
         string? problem = null;
         // 只有野外才有 FATE。全部地图有一千多张，都读一遍要好几秒。
-        foreach (var map in maps.Where(map => map.NotoriousMonsterTerritory.RowId != 0 || FieldOperations.Contains(map.TerritoryIntendedUse.RowId)))
+        foreach (var map in maps.Where(map => map.NotoriousMonsterTerritory.RowId != 0 || Island(map) is not null))
         {
             try
             {

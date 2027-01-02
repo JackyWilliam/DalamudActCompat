@@ -7,7 +7,7 @@ using DalamudActCompat.UI.Kit;
 
 namespace DalamudActCompat.UI;
 
-// 开屏动画 (Figma 11 开屏动画) and 新版导览 (features.js tour).
+// 开屏动画 (Figma 11 开屏动画). The tours are in ControlCenterWindow.Tours.cs.
 // The splash plays when the window opens, as 开屏动画 sets (by default only on the first open of a
 // game launch); closing the window ends it. The logo assembles from its SVG parts:
 // the three cards rise in one after another, the orbit draws itself around them with a glowing
@@ -60,12 +60,11 @@ public sealed partial class ControlCenterWindow
         [(LogoLayer.Bar1, 223, 281, 263, .62), (LogoLayer.Bar2, 274, 249, 314, .69), (LogoLayer.Bar3, 325, 215, 366, .76)];
     private const float SplashBarBottom = 336;
 
-    // 新版导览 targets, refreshed while the shell draws.
+    // Targets of the tours, refreshed while the shell draws.
     private readonly Dictionary<Page, (Vector2 Min, Vector2 Max)> navigationSpots = [];
     private (Vector2 Min, Vector2 Max) navigationAreaSpot;
     private (Vector2 Min, Vector2 Max)? searchSpot;
     private (Vector2 Min, Vector2 Max)? feedbackSpot;
-    private int tourStep = -1;
 
     private bool SplashActive => splashStartedAt >= 0;
 
@@ -372,163 +371,5 @@ public sealed partial class ControlCenterWindow
         draw.AddQuadFilled(center - new Vector2(0, arm), center + new Vector2(waist, 0), center + new Vector2(0, arm), center - new Vector2(waist, 0), ink);
         var ring = EaseOutCubic(progress);
         draw.AddCircle(center, (20 + 70 * ring) * k, DactUi.U32(new Vector4(.85f, .82f, 1, (1 - ring) * .6f)), 48, Math.Max(1, 3 * k));
-    }
-
-    // ---- 新版导览
-
-    private sealed record TourStep(string Title, string Body, Func<(Vector2 Min, Vector2 Max)?> Target);
-
-    public void StartTour()
-    {
-        tourStep = 0;
-        selectedPage = Page.Overview;
-    }
-
-    private List<TourStep> TourSteps() =>
-    [
-        new(text.Get("左侧导航", "Navigation on the left"),
-            text.Get("所有功能都在左边：主页、战斗统计、战斗记录、悬浮窗、扩展、好友和 AI 助手；账号与云同步、设置在分隔线下面。",
-                "Every page lives on the left: home, meter, history, overlays, extensions, friends and AI; account and settings sit below the divider."),
-            () => navigationAreaSpot.Max.X > navigationAreaSpot.Min.X ? navigationAreaSpot : null),
-        new(text.Get("全局搜索", "Search everything"),
-            !configuration.SearchHotkeyActive()
-                ? text.Get("点这里直接在下方搜索：设置项、页面和帮助一起搜；回车直接跳过去，开关可以直接切换。",
-                    "Click here to search right below it: settings, pages and help together; Enter jumps there and switches toggle in place.")
-                : text.Format($"点这里直接在下方搜索；在游戏里随时按 {ShortcutLabel} 也能弹出搜索框。设置项、页面和帮助一起搜，回车直接跳过去，开关可以直接切换。",
-                    $"Click here to search right below it, or press {ShortcutLabel} anywhere in the game for the search box. Settings, pages and help are searched together; Enter jumps there and switches toggle in place."),
-            () => searchSpot),
-        new(text.Get("好友搬到了侧栏", "Friends moved to the sidebar"),
-            text.Get("以前在顶栏右上角，现在和其他页面放在一起；有未读消息时右边会显示数字。",
-                "It used to sit in the top-right corner; now it is a page like the others, with the unread count beside it."),
-            () => navigationSpots.TryGetValue(Page.Friends, out var spot) ? spot : null),
-        new(text.Get("战斗记录变成了页面", "Encounter history is a page now"),
-            text.Get("原来的独立窗口搬进了控制中心，还多了「开荒进度」：每次打到哪里、最常见的团灭点都会记下来。",
-                "The old window moved in here and gained Progression: how far each pull got and where the party usually wipes."),
-            () => navigationSpots.TryGetValue(Page.History, out var spot) ? spot : null),
-        new(text.Get("直接反馈问题", "Report problems directly"),
-            text.Get("遇到问题点这里，开发者会在 好友 ·「官方通知」里回复你。", "Run into a problem? Send it from here; the developer replies in Friends · DACT announcements."),
-            () => feedbackSpot),
-        new(text.Get("设置更好找了", "Settings, tidied up"),
-            text.Get("外观与皮肤、场景方案在设置里；来信提醒移到了好友，AI 设置在 AI 助手下。",
-                "Appearance and scene presets live in Settings; message alerts moved to Friends and AI settings to the AI assistant."),
-            () => navigationSpots.TryGetValue(Page.Diagnostics, out var spot) ? spot : null),
-        new(text.Get("AI 助手", "AI assistant"),
-            text.Get("可以帮你排查问题、复盘战斗、回答使用问题。默认关闭，需要你自己的 API Key，Key 只存在本机。",
-                "It can troubleshoot, review your fights and answer questions. It is off by default and uses your own API key, kept on this PC only."),
-            () => navigationSpots.TryGetValue(Page.Ai, out var spot) ? spot : null),
-    ];
-
-    private void EndTour()
-    {
-        tourStep = -1;
-        if (configuration.ShowNewVersionTour)
-        {
-            configuration.ShowNewVersionTour = false;
-            saveConfiguration();
-        }
-    }
-
-    private void DrawTour(CloudClientSnapshot snapshot)
-    {
-        if (tourStep < 0 && configuration.ShowNewVersionTour && snapshot.CanUseDact && !SplashActive) StartTour();
-        if (tourStep < 0 || SplashActive) return;
-        var steps = TourSteps();
-        // Steps whose target is not on screen (no friends while signed out, …) are skipped.
-        while (tourStep < steps.Count && steps[tourStep].Target() is null) tourStep++;
-        if (tourStep >= steps.Count)
-        {
-            EndTour();
-            return;
-        }
-        var step = steps[tourStep];
-        var spot = step.Target()!.Value;
-        var s = DactUi.S;
-        var palette = DactTheme.Palette;
-        var min = ImGui.GetWindowPos();
-        var max = min + ImGui.GetWindowSize();
-        var hole = (Min: spot.Min - new Vector2(4 * s), Max: spot.Max + new Vector2(4 * s));
-
-        // Four scrim pieces leave a hole around the target, which gets an accent ring. They are
-        // drawn in a child of this window submitted last: above the page, but below the tour card,
-        // which is a window of its own (the foreground list would cover the card as well).
-        ImGui.SetCursorPos(Vector2.Zero);
-        ImGui.BeginChild("##dact-tour-scrim", ImGui.GetWindowSize(), false,
-            ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoSavedSettings);
-        var draw = ImGui.GetWindowDrawList();
-        draw.PushClipRect(min, max, false);
-        var scrim = DactUi.U32(new Vector4(.016f, .024f, .035f, .62f));
-        var rounding = ImGui.GetStyle().WindowRounding;
-        draw.AddRectFilled(min, new Vector2(max.X, hole.Min.Y), scrim, rounding, ImDrawFlags.RoundCornersTop);
-        draw.AddRectFilled(new Vector2(min.X, hole.Max.Y), max, scrim, rounding, ImDrawFlags.RoundCornersBottom);
-        draw.AddRectFilled(new Vector2(min.X, hole.Min.Y), new Vector2(hole.Min.X, hole.Max.Y), scrim);
-        draw.AddRectFilled(new Vector2(hole.Max.X, hole.Min.Y), new Vector2(max.X, hole.Max.Y), scrim);
-        draw.AddRect(hole.Min, hole.Max, DactUi.U32(palette.Accent), 9 * s, ImDrawFlags.None, 2 * s);
-        draw.PopClipRect();
-        ImGui.EndChild();
-
-        // The card sits beside sidebar targets and under header targets, kept inside the window.
-        var width = 320 * s;
-        var inHeader = spot.Max.Y <= min.Y + 60 * s;
-        var position = inHeader
-            ? new Vector2(Math.Clamp(spot.Min.X - 40 * s, min.X + 12 * s, max.X - width - 12 * s), hole.Max.Y + 12 * s)
-            : new Vector2(hole.Max.X + 16 * s, Math.Clamp((spot.Min.Y + spot.Max.Y) * .5f - 60 * s, min.Y + 56 * s, max.Y - 220 * s));
-        ImGui.SetNextWindowPos(position, ImGuiCond.Always);
-        ImGui.SetNextWindowSize(new Vector2(width, 0));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 12 * s);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(16 * s));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, Math.Max(1, s));
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, palette.Raised);
-        ImGui.PushStyleColor(ImGuiCol.Border, palette.Accent);
-        var open = ImGui.Begin("##dact-tour", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings |
-                                              ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoFocusOnAppearing);
-        ImGui.PopStyleColor(2);
-        ImGui.PopStyleVar(3);
-        if (open)
-        {
-            ImGuiP.BringWindowToDisplayFront(ImGuiP.GetCurrentWindow());
-            using (DactUi.Gap(10))
-            {
-                var row = ImGui.GetCursorScreenPos();
-                var inner = ImGui.GetContentRegionAvail().X;
-                var counter = $"{tourStep + 1} / {steps.Count}";
-                var cardDraw = ImGui.GetWindowDrawList();
-                DactUi.DrawText(cardDraw, row, 16 * s, text.Get("1.0 新版导览", "What's new in 1.0"), palette.Accent, DactFonts.Small);
-                DactUi.DrawText(cardDraw, new Vector2(row.X + inner - DactUi.TextWidth(counter, DactFonts.Small), row.Y), 16 * s, counter, palette.Muted, DactFonts.Small);
-                ImGui.Dummy(new Vector2(inner, 16 * s));
-                DactUi.Text(step.Title, size: DactFonts.H2);
-                DactUi.Wrapped(step.Body, palette.Text, DactFonts.Body, inner);
-                var dots = ImGui.GetCursorScreenPos();
-                for (var index = 0; index < steps.Count; index++)
-                {
-                    var active = index == tourStep;
-                    var dotWidth = (active ? 16 : 6) * s;
-                    cardDraw.AddRectFilled(dots, dots + new Vector2(dotWidth, 6 * s), DactUi.U32(active ? palette.Accent : palette.Hover), 3 * s);
-                    dots.X += dotWidth + 5 * s;
-                }
-                ImGui.Dummy(new Vector2(inner, 6 * s));
-                if (DactUi.Button(text.Get("跳过导览", "Skip tour") + "##tour-skip", ButtonKind.Ghost)) EndTour();
-                var last = tourStep == steps.Count - 1;
-                var next = last ? text.Get("完成", "Done") : text.Get("下一步", "Next");
-                var previous = text.Get("上一步", "Back");
-                // Captured before the click changes tourStep, so this frame's layout stays on one line.
-                var hasBack = tourStep > 0;
-                var right = DactUi.ButtonWidth(next, ButtonKind.Primary) + (hasBack ? DactUi.ButtonWidth(previous) + 8 * s : 0);
-                ImGui.SameLine(inner - right + ImGui.GetStyle().WindowPadding.X);
-                if (hasBack && DactUi.Button(previous + "##tour-back"))
-                {
-                    tourStep--;
-                    // Stepping back skips targets that are not on screen, the same way forward does.
-                    while (tourStep > 0 && steps[tourStep].Target() is null) tourStep--;
-                }
-                if (hasBack) ImGui.SameLine(0, 8 * s);
-                if (DactUi.Button(next + "##tour-next", ButtonKind.Primary))
-                {
-                    if (last) EndTour();
-                    else tourStep++;
-                }
-            }
-            if (ImGui.IsKeyPressed(ImGuiKey.Escape)) EndTour();
-        }
-        ImGui.End();
     }
 }

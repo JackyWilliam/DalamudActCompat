@@ -207,7 +207,7 @@ public sealed class RoleSplitMeterWindow : Window
             if (!Compact) BeginWindowHeightAnimation(expandedHeight);
         }
         AdvanceWindowHeightAnimation();
-        var encounter = meterService.DisplayEncounter;
+        var encounter = meterService.ShownEncounter;
         DrawHeader(encounter);
         if (encounter is null)
         {
@@ -307,16 +307,24 @@ public sealed class RoleSplitMeterWindow : Window
                 : text.Get("场次", "Log");
         var exportWidth = encounter is not null ? Math.Max(36, ImGui.CalcTextSize(exportLabel).X + 10) : 0;
         var historyWidth = Math.Max(36, ImGui.CalcTextSize(historyLabel).X + 10);
-        var titleRoom = toggleStart.X - exportWidth - historyWidth - 18 - start.X - 12;
+        // Only in fights with phases, and the editor's preview has no fight to choose from.
+        var offersPhases = !embeddedPreview && encounter is not null && MeterPhaseMenu.IsOffered(meterService);
+        var phaseLabel = offersPhases ? MeterPhaseMenu.ButtonLabel(meterService, text) : string.Empty;
+        var phaseWidth = offersPhases ? Math.Max(36, ImGui.CalcTextSize(phaseLabel).X + 10) : 0;
+        var phaseGap = offersPhases ? 5 : 0;
+        var titleRoom = toggleStart.X - exportWidth - historyWidth - phaseWidth - phaseGap - 18 - start.X - 12;
         var showQuickButtons = !embeddedPreview && MeterWindow.ShowsQuickButtons(size.X, 320, ImGui.GetTextLineHeight(), titleRoom);
         if (!showQuickButtons)
         {
-            exportWidth = historyWidth = 0;
+            exportWidth = historyWidth = phaseWidth = phaseGap = 0;
+            offersPhases = false;
         }
         var exportEnd = new Vector2(toggleStart.X - 5, toggleEnd.Y);
         var exportStart = new Vector2(exportEnd.X - exportWidth, toggleStart.Y);
         var historyEnd = new Vector2((exportWidth > 0 ? exportStart.X : toggleStart.X) - 5, toggleEnd.Y);
         var historyStart = new Vector2(historyEnd.X - historyWidth, toggleStart.Y);
+        var phaseEnd = new Vector2(historyStart.X - phaseGap, toggleEnd.Y);
+        var phaseStart = new Vector2(phaseEnd.X - phaseWidth, toggleStart.Y);
 
         // IsMouseHoveringRect ignores the window's no-input flag: with click-through on, a click
         // meant for the game under the header must not open these menus or fold the meter.
@@ -324,13 +332,14 @@ public sealed class RoleSplitMeterWindow : Window
         var toggleHovered = acceptsMouse && ImGui.IsMouseHoveringRect(toggleStart, toggleEnd);
         var exportHovered = acceptsMouse && exportWidth > 0 && ImGui.IsMouseHoveringRect(exportStart, exportEnd);
         var historyHovered = acceptsMouse && historyWidth > 0 && ImGui.IsMouseHoveringRect(historyStart, historyEnd);
+        var phaseHovered = acceptsMouse && offersPhases && ImGui.IsMouseHoveringRect(phaseStart, phaseEnd);
         var title = group == RoleSplitGroup.Healer
             ? text.Get("治疗", "Healer")
             : text.Get("D / T", "D / T");
         ImGui.InvisibleButton("role-split-drag", size);
         if (!embeddedPreview)
         {
-            headerDrag.HandleItem(enabled: !Profile.IsLocked, allowStart: !toggleHovered && !exportHovered && !historyHovered);
+            headerDrag.HandleItem(enabled: !Profile.IsLocked, allowStart: !toggleHovered && !exportHovered && !historyHovered && !phaseHovered);
             if (exportHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 ImGui.OpenPopup($"role-split-export-{group}");
@@ -338,6 +347,10 @@ public sealed class RoleSplitMeterWindow : Window
             if (historyHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 ImGui.OpenPopup($"role-split-history-{group}");
+            }
+            if (phaseHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            {
+                ImGui.OpenPopup($"role-split-phase-{group}");
             }
         }
         if (!embeddedPreview && toggleHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
@@ -365,7 +378,10 @@ public sealed class RoleSplitMeterWindow : Window
                         ? text.Get("历史场次", "History")
                         : encounter.IsActive
                             ? text.Get("战斗中", "Running")
-                            : text.Get("已结束 · 保留上一场", "Ended · retained");
+                            // An earlier phase has ended while the fight goes on.
+                            : encounter.ShownPhase > 0
+                                ? text.Get("已结束", "Ended")
+                                : text.Get("已结束 · 保留上一场", "Ended · retained");
         var drawList = ImGui.GetWindowDrawList();
         drawList.AddRectFilled(
             start,
@@ -376,7 +392,7 @@ public sealed class RoleSplitMeterWindow : Window
             start + new Vector2(12, 7),
             ImGui.GetColorU32(group == RoleSplitGroup.Healer ? HealingGreen : Gold),
             title);
-        var stateRightEdge = showQuickButtons ? historyStart.X - 8 : toggleStart.X - 8;
+        var stateRightEdge = showQuickButtons ? phaseStart.X - 8 : toggleStart.X - 8;
         var stateSize = ImGui.CalcTextSize(state);
         if (stateRightEdge - (start.X + Math.Max(76, ImGui.CalcTextSize(title).X + 24)) >= stateSize.X)
         {
@@ -392,6 +408,13 @@ public sealed class RoleSplitMeterWindow : Window
             if (historyHovered)
             {
                 DactUi.Tooltip(text.Get("快捷切换实时战斗或历史场次", "Quickly switch between live combat and historical fights"));
+            }
+            if (offersPhases)
+            {
+                DrawRoleHeaderButton(drawList, Profile, phaseStart, phaseEnd, phaseHovered,
+                    encounter!.ShownPhase > 0 ? Gold : IceBlue, phaseLabel);
+                if (phaseHovered && !ImGui.IsPopupOpen($"role-split-phase-{group}")) DactUi.Tooltip(MeterPhaseMenu.Tooltip(text));
+                MeterPhaseMenu.DrawPopup($"role-split-phase-{group}", meterService, text);
             }
             if (exportWidth > 0)
             {

@@ -31,6 +31,26 @@ internal sealed class HuntMarkTicks(HuntIntelSettings settings, IReadOnlyList<Hu
     }
 }
 
+// 岛里按组勾。和上面一样，一组都不勾就关掉整个岛。
+internal sealed class HuntIslandTicks(HuntIntelSettings settings, IReadOnlyList<HuntIslandGroup> all)
+{
+    public bool IsOn(HuntIslandGroup group) => settings.IslandFates.Contains(group.Island) && !settings.HiddenIslandGroups.Contains(group.Id);
+
+    // changed 都在同一个岛里。
+    public void Set(IReadOnlyCollection<HuntIslandGroup> changed, bool on)
+    {
+        var name = changed.First().Island;
+        var island = all.Where(group => group.Island == name).ToArray();
+        var off = island.Where(group => changed.Contains(group) ? !on : !IsOn(group)).Select(group => group.Id).ToArray();
+        var any = off.Length < island.Length;
+        settings.ShowFates(name, any);
+        settings.HiddenIslandGroups.ExceptWith(island.Select(group => group.Id));
+        if (any) settings.HiddenIslandGroups.UnionWith(off);
+        // 和上面一样，收藏的一直会显示，取消勾选就是不要了。
+        if (!on) settings.FavouriteFates.ExceptWith(changed.SelectMany(group => group.Fates));
+    }
+}
+
 internal sealed class HuntFateTicks(HuntIntelSettings settings, IReadOnlyList<HuntChoice> all) : IHuntTicks
 {
     // 收藏的一直会显示，所以也算勾上。

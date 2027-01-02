@@ -43,10 +43,12 @@ internal abstract class CenteredNoticeWindow : Window
 
     // Open but held back (combat, duty, another required window) is not on screen. One that is
     // fading out has been answered.
-    public bool IsVisible => IsOpen && !closing && canShow();
+    public bool IsVisible => IsOpen && !closing && MayShow;
+
+    protected virtual bool MayShow => canShow();
 
     // An answer usually makes canShow false at once, and the window still has to fade out.
-    public override bool DrawConditions() => closing || canShow();
+    public override bool DrawConditions() => closing || MayShow;
 
     // Use these instead of IsOpen, which makes the window pop in and out.
     protected void Show()

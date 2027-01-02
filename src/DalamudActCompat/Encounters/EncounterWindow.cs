@@ -41,7 +41,7 @@ public sealed class EncounterWindow : Window
     private HistoryPage selectedPage;
     private Guid? selectedRecentId;
     private readonly HashSet<Guid> expandedRecentFolderIds = [];
-    private readonly EncounterLogFileList logFiles;
+    private EncounterLogFileList logFiles;
     private string? selectedFile;
     private Encounter? selectedFileEncounter;
     private string rawJson = string.Empty;
@@ -278,6 +278,9 @@ public sealed class EncounterWindow : Window
         }
         ImGui.Spacing();
 
+        // The player can change the folder while this window exists.
+        if (logFiles.Directory != paths.EncounterLogDirectory)
+            logFiles = new EncounterLogFileList(paths.EncounterLogDirectory, TimeProvider.System);
         var files = logFiles.Read();
         if (files.Count == 0)
         {

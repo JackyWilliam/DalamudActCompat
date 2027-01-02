@@ -42,6 +42,12 @@ public sealed partial class HelpWindow : Window
     private readonly PluginLogger logger;
     private readonly Action openRuntimeStatus;
     private readonly Action openLogDirectory;
+
+    // Set by the plugin. The tour goes through the control center, which is closed before sign-in.
+    internal Action? StartTour { get; set; }
+
+    internal Func<bool> CanStartTour { get; set; } = static () => false;
+
     private readonly Action openThirdPartyNotice;
     private readonly Dictionary<string, ISharedImmediateTexture?> images = new(StringComparer.Ordinal);
     private HelpPage selectedPage;
@@ -468,15 +474,27 @@ public sealed partial class HelpWindow : Window
 
     private void DrawGettingStarted()
     {
-        DrawPageHeader(
+        var showAround = text.Get("带我走一遍", "Show me around");
+        var canShowAround = StartTour is not null && CanStartTour();
+        DactUi.PageHeader(
             text.Get("快速上手", "Getting started"),
-            text.Get("第一次使用？按顺序完成下面四步。", "New here? Follow these four steps in order."));
+            text.Get("第一次使用？按顺序完成下面四步。", "New here? Follow these four steps in order."),
+            canShowAround ? DactUi.ButtonWidth(showAround, ButtonKind.Primary) : 0,
+            canShowAround
+                ? () =>
+                {
+                    if (DactUi.Button(showAround + "##help-tour", ButtonKind.Primary)) StartTour!();
+                }
+                : null);
         DrawCard("help-start-sign-in", StepTitle(1, text.Get("登录 DACT 账号", "Sign in to your DACT account")), () =>
         {
             Paragraph(text.Get(
                 "点游戏画面上的 ACT 按钮或输入 /actcompat 打开控制中心。没有账号就点「创建账号」，有账号直接登录；勾选「记住登录状态」后下次会自动登录。",
                 "Open the control center with the ACT button on screen or /actcompat. Choose Create account if you are new, otherwise sign in. Keep Remember sign-in checked to sign in automatically next time."));
             Image("account-login", text.Get("控制中心的登录界面", "The control center sign-in screen"));
+            Callout(CalloutKind.Tip, text.Get(
+                "第一次打开时会问要不要下载核心组件。选「暂不下载」也能用战斗统计和悬浮窗，以后想要，到「扩展」页下载。",
+                "The first time you open DACT, it asks whether to download the core components. The meter and overlays work without them, and you can download them later on the Extensions page."));
         });
         DrawCard("help-start-discord", StepTitle(2, text.Get("绑定 Discord", "Link Discord")), () =>
         {
@@ -550,6 +568,8 @@ public sealed partial class HelpWindow : Window
                 "The share of this fight's hits that crit, direct hit, or both. These are not character sheet values, and small samples move a lot.")),
             ("--", text.Get("还没有有效数值，不等于 0。", "No valid value yet. It does not mean zero."))));
         DrawCard("help-meter-reset", text.Get("统计重置与历史", "Resets and history"), () => Bullets(
+            text.Get("「分 P 数据」：打开后，在绝境战里点统计窗口上的「整场」按钮，可以只看某一个 P 的数据，也可以一直跟着当前 P。FFLogs 预估只比整场，看单个 P 时显示 --。",
+                "Phase data: when on, the Full button on the meter in ultimate raids shows one phase, or keeps following the current one. FFLogs estimates only compare whole fights and read -- for a single phase."),
             text.Get("「DACT默认」：副本里普通脱战和转阶段继续累计，团灭或离开副本才结算。",
                 "DACT default: inside a duty, ordinary combat breaks and phase changes keep accumulating; a wipe or leaving the duty ends the fight."),
             text.Get("「脱战指定秒数后重置」：脱战后倒计时 0–3600 秒再清空；倒计时内重新进战会取消。",
@@ -720,8 +740,8 @@ public sealed partial class HelpWindow : Window
                     "Appearance and skins: click Manage skins to preview and switch. Some skins need a matching sponsor tier."),
                 text.Get("解析器与诊断：重启解析器、打开详细运行状态或查看三方扩展声明。",
                     "Parser and diagnostics: restart the parser, open detailed runtime status or view the third-party extension notice."),
-                text.Get("通用：界面语言和 ACT 快捷按钮；数据与日志：诊断日志、FFLogs 上传日志目录和历史记录上限。",
-                    "General: UI language and the ACT quick button. Data and logs: diagnostic logs, the FFLogs upload log folder and the history limit."),
+                text.Get("通用：界面语言和 ACT 快捷按钮；数据与日志：诊断日志、历史记录上限，还能分别更改战斗日志、调试日志和配置的文件夹。",
+                    "General: UI language and the ACT quick button. Data and logs: diagnostic logs, the history limit, and separate folders for combat logs, debug logs and settings."),
                 text.Get("恢复出厂设置在页面最底部，会移走现有数据，只在最后才用。",
                     "Factory reset is at the very bottom. It moves your existing data away, so use it only as a last resort."));
             Image("control-diagnostics", text.Get("设置页", "The Settings page"));

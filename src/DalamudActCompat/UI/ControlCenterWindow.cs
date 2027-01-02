@@ -62,7 +62,6 @@ public sealed partial class ControlCenterWindow : Window
         ResetPassword,
     }
 
-    private sealed record CombatLogDirectoryFeedback(string Message, bool IsError);
 
     internal static Vector4 Navy => DactTheme.Tone(new Vector4(0.035f, 0.048f, 0.068f, 1), DactTheme.Palette.Surface);
     private static Vector4 NavyRaised => DactTheme.Tone(new Vector4(0.070f, 0.095f, 0.125f, 1), DactTheme.Palette.Raised);
@@ -132,11 +131,8 @@ public sealed partial class ControlCenterWindow : Window
     private readonly Action openPluginDirectory;
     private readonly Action openBundledPluginNotice;
     private readonly Action checkBundledPluginUpdates;
-    private readonly Action openLogDirectory;
     private readonly Func<string> openCombatLogDirectory;
     private readonly Func<string> getCombatLogDirectory;
-    private readonly Action<Action<bool, string>> selectCombatLogDirectory;
-    private readonly Action<Action<bool, string>> resetCombatLogDirectory;
     private readonly Func<DiagnosticReportExport> exportDiagnosticReport;
     private readonly Func<IReadOnlyList<InstalledActPlugin>> discoverPlugins;
     private readonly Action<string> openPluginConfiguration;
@@ -172,7 +168,6 @@ public sealed partial class ControlCenterWindow : Window
     private bool combatLogFolderFeedbackIsError;
     // Parser restart finishes off the draw thread, so replace one immutable snapshot to keep
     // the result text and its success/error color from being observed out of sync.
-    private CombatLogDirectoryFeedback? combatLogDirectoryChangeFeedback;
     private VisibilityTransition visibilityTransition = VisibilityTransition.Closed;
     private long visibilityTransitionStartedAt;
     private bool visibilityStylePushed;
@@ -240,11 +235,8 @@ public sealed partial class ControlCenterWindow : Window
         Action openPluginDirectory,
         Action openBundledPluginNotice,
         Action checkBundledPluginUpdates,
-        Action openLogDirectory,
         Func<string> openCombatLogDirectory,
         Func<string> getCombatLogDirectory,
-        Action<Action<bool, string>> selectCombatLogDirectory,
-        Action<Action<bool, string>> resetCombatLogDirectory,
         Func<DiagnosticReportExport> exportDiagnosticReport,
         Func<IReadOnlyList<InstalledActPlugin>> discoverPlugins,
         Action<string> openPluginConfiguration,
@@ -299,11 +291,8 @@ public sealed partial class ControlCenterWindow : Window
         this.openPluginDirectory = openPluginDirectory;
         this.openBundledPluginNotice = openBundledPluginNotice;
         this.checkBundledPluginUpdates = checkBundledPluginUpdates;
-        this.openLogDirectory = openLogDirectory;
         this.openCombatLogDirectory = openCombatLogDirectory;
         this.getCombatLogDirectory = getCombatLogDirectory;
-        this.selectCombatLogDirectory = selectCombatLogDirectory;
-        this.resetCombatLogDirectory = resetCombatLogDirectory;
         this.exportDiagnosticReport = exportDiagnosticReport;
         this.discoverPlugins = discoverPlugins;
         this.openPluginConfiguration = openPluginConfiguration;
@@ -754,6 +743,8 @@ public sealed partial class ControlCenterWindow : Window
                     ? text.Get("没有未读消息", "No unread messages")
                     : text.Format($"{unreadMessages} 条未读消息", $"{unreadMessages} unread messages")));
 
+        homeParserSpot = DactUi.FirstStatTile(tiles: 4);
+
         DactUi.BeginCard("home-quick-actions", text.Get("快捷入口", "Quick actions"));
         var meterVisible = configuration.Meter.IsVisible;
         var meterLabel = meterVisible ? text.Get("关闭战斗统计", "Close Combat Meter") : text.Get("打开战斗统计", "Open Combat Meter");
@@ -1021,6 +1012,7 @@ public sealed partial class ControlCenterWindow : Window
             DrawResetEncounterConfirmation();
         });
 
+        changed |= MeterPhaseModeSelector.DrawField(text, configuration);
         changed |= EncounterResetSelector.DrawField(text, configuration);
 
         DactUi.BeginField(text.Get("刷新间隔", "Refresh interval"));
@@ -2647,13 +2639,16 @@ public sealed partial class ControlCenterWindow : Window
         skinSettings.PreviewSkinId is SkinCatalog.LiquidGlass or SkinCatalog.RainyWindow &&
         configuration.Appearance.UnlockedEasterEggs.Contains(skinSettings.PreviewSkinId);
 
-    // Paths for 文件位置; set by the plugin (absent in screenshot tests).
+    // Set by the plugin (absent in screenshot tests).
     internal Infrastructure.Storage.PluginPaths? Paths { get; set; }
 
     private readonly InterfaceSizeField interfaceSizeField = new();
 
     private const string FactoryResetDialog = "factory-reset-confirm";
-    private bool fileLocationsOpen;
+    // The folders under 文件位置; set by the plugin.
+    internal IReadOnlyList<IFolderChoice> Folders { get; set; } = [];
+
+    private readonly FolderListView folderList = new();
 
     // 设置 (screens.js settings): two columns of cards, the full-width cards, then the danger zone.
     // 解析器与诊断 sits in the right column: 通用 is much taller than 数据与日志 and 支持 DACT
@@ -2867,35 +2862,18 @@ public sealed partial class ControlCenterWindow : Window
         var s = DactUi.S;
         DactUi.BeginCard("settings-data", text.Get("数据与日志", "Data & logs"));
         DrawHistoryLimitEditor();
-        DrawCombatLogDirectorySettings();
 
         if (DactUi.Button(text.Get("复制诊断日志", "Copy diagnostic log") + "##copy-diagnostics")) CopyDiagnosticReport();
         if (ImGui.IsItemHovered())
             DactUi.Tooltip(text.Get(
-                "把本插件相关的运行状态与近期日志打包成 .txt 文件并复制，在 QQ、Discord 等聊天框里按 Ctrl+V 即可作为文件发送；不含战斗日志和配置文件，并会遮盖用户路径与常见凭据。原始战斗数据问题可使用右侧按钮打开日志文件夹。",
-                "Packs recent plugin diagnostics and runtime state into a .txt file and copies the file, so Ctrl+V in QQ, Discord or another chat sends it as an attachment. Combat logs and configuration files are excluded, and user paths and common credentials are redacted. For raw combat-data issues, use the button on the right to open the log folder."));
-        var openLabel = text.Get("打开日志文件夹", "Open log folder");
-        DactUi.SameLineIfFits(DactUi.ButtonWidth(openLabel, icon: "folder"));
-        if (DactUi.Button(openLabel + "##open-logs", icon: "folder")) openLogDirectory();
+                "把本插件相关的运行状态与近期日志打包成 .txt 文件并复制，在 QQ、Discord 等聊天框里按 Ctrl+V 即可作为文件发送；不含战斗日志和配置文件，并会遮盖用户路径与常见凭据。原始战斗数据在下面的「战斗日志」文件夹里。",
+                "Packs recent plugin diagnostics and runtime state into a .txt file and copies the file, so Ctrl+V in QQ, Discord or another chat sends it as an attachment. Combat logs and configuration files are excluded, and user paths and common credentials are redacted. Raw combat data is in the Combat logs folder below."));
         if (!string.IsNullOrWhiteSpace(diagnosticCopyFeedback))
             DactUi.Wrapped(diagnosticCopyFeedback, diagnosticCopyFeedbackIsError ? DactUi.Danger : DactTheme.Palette.Accent, DactFonts.Small);
 
-        DactUi.Disclosure(text.Get("文件位置（配置、调试日志、战斗日志）", "File locations (config, debug logs, combat logs)"), ref fileLocationsOpen);
-        if (fileLocationsOpen)
-        {
-            var locations = new List<(string Label, string Path)>();
-            if (Paths is { } paths)
-            {
-                locations.Add((text.Get("配置", "Config"), paths.ConfigDirectory));
-                locations.Add((text.Get("调试日志", "Debug logs"), paths.LogDirectory));
-            }
-            locations.Add((text.Get("战斗日志", "Combat logs"), getCombatLogDirectory()));
-            foreach (var (label, location) in locations)
-            {
-                DactUi.Text(label, DactTheme.Palette.Muted, DactFonts.Small);
-                DactUi.PathField(location);
-            }
-        }
+        DactUi.Divider();
+        DactUi.Text(text.Get("文件位置", "File locations"), DactTheme.Palette.Gold);
+        folderList.Draw(Folders, text);
         DactUi.EndCard();
         return false;
     }
@@ -2987,30 +2965,6 @@ public sealed partial class ControlCenterWindow : Window
         DactUi.EndDialog(FactoryResetDialog);
     }
 
-    private void DrawCombatLogDirectorySettings()
-    {
-        var s = DactUi.S;
-        DactUi.BeginField(text.Get("FFLogs 上传日志目录", "FFLogs upload log folder"));
-        DactUi.PathField(getCombatLogDirectory());
-        DactUi.EndField();
-        if (DactUi.Button(text.Get("更改目录...", "Change directory...") + "##log-dir-change")) selectCombatLogDirectory(ReportCombatLogDirectoryChange);
-        if (ImGui.IsItemHovered())
-            DactUi.Tooltip(text.Get(
-                "只更改之后写入的原始 Network 日志；旧日志不会移动或删除。解析器正在运行时会自动重启，战斗中切换可能截断当前战斗。",
-                "Changes only future raw Network log writes; existing logs are not moved or deleted. A running parser restarts automatically, which may split the current encounter."));
-        // Long translations (Standard wiederherstellen) take the next line instead of overflowing the card.
-        DactUi.SameLineIfFits(DactUi.ButtonWidth(text.Get("恢复默认", "Restore default")));
-        if (DactUi.Button(text.Get("恢复默认", "Restore default") + "##log-dir-reset")) resetCombatLogDirectory(ReportCombatLogDirectoryChange);
-        var feedback = Volatile.Read(ref combatLogDirectoryChangeFeedback);
-        if (feedback is not null)
-            DactUi.Wrapped(feedback.Message, feedback.IsError ? DactUi.Danger : DactTheme.Palette.Accent, DactFonts.Small);
-    }
-
-    private void ReportCombatLogDirectoryChange(bool success, string message)
-        => Volatile.Write(
-            ref combatLogDirectoryChangeFeedback,
-            new CombatLogDirectoryFeedback(message, !success));
-
     private void CopyDiagnosticReport()
     {
         try
@@ -3039,8 +2993,8 @@ public sealed partial class ControlCenterWindow : Window
         catch (Exception ex)
         {
             diagnosticCopyFeedback = text.Get(
-                "复制失败，请改用“打开日志文件夹”。",
-                "Copy failed; use Open log folder instead.");
+                "复制失败，请在下面打开「调试日志和战斗 JSON」文件夹。",
+                "Copy failed; open the Debug logs and fight JSON folder below instead.");
             diagnosticCopyFeedbackIsError = true;
             logger.Error(ex, "Failed to copy the diagnostic report.");
         }

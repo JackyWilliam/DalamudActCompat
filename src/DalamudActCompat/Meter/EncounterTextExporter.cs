@@ -90,7 +90,9 @@ public static class EncounterTextExporter
             }
         }
 
-        var title = SanitizeInline(ResolveTitle(target, localizeZoneName, text));
+        // Pasted into a chat there is no button beside it that says these are one phase's numbers.
+        var phase = target.ShownPhase > 0 ? $"P{target.ShownPhase} · " : string.Empty;
+        var title = phase + SanitizeInline(ResolveTitle(target, localizeZoneName, text));
         var zone = SanitizeInline(localizeZoneName?.Invoke(target.TerritoryId, target.ZoneName) ?? target.ZoneName);
         var duration = FormatDuration(useHealing ? target.Duration : target.EffectiveDuration);
         var metricLabel = useHealing ? "HPS" : FormatDpsMetricLabel(settings.DpsMetric);

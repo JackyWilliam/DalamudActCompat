@@ -126,6 +126,7 @@ public sealed partial class ControlCenterWindow
 
         var meter = Page.Meter;
         Setting("meter", "榜单模板（经典榜 / 横版 / 职能分栏）", "Meter template", "战斗统计 · 榜单模板", "Combat Meter · Template", meter, "meter-template");
+        Setting("meter", "分 P 数据", "Phase data", "战斗统计 · 统计", "Combat Meter · Statistics", meter, "meter-stats");
         Setting("meter", "统计重置", "Encounter reset", "战斗统计 · 统计", "Combat Meter · Statistics", meter, "meter-stats");
         Setting("meter", "刷新间隔", "Refresh interval", "战斗统计 · 统计", "Combat Meter · Statistics", meter, "meter-stats");
         Setting("users", "玩家 ID 与代称", "Player names and aliases", "战斗统计 · 显示", "Combat Meter · Display", meter, "meter-display");
@@ -177,7 +178,7 @@ public sealed partial class ControlCenterWindow
         Setting("wrench", "调试模式", "Debug mode", "设置 · 通用", "Settings · General", settings, "settings-general", ResetSettingsSubpages,
             () => configuration.DebugMode, value => { configuration.DebugMode = value; saveConfiguration(); });
         Setting("history", "历史记录上限", "History limit", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", ResetSettingsSubpages);
-        Setting("folder", "FFLogs 上传日志目录", "FFLogs upload log folder", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", ResetSettingsSubpages);
+        Setting("folder", "文件位置（FFLogs 战斗日志、调试日志、配置）", "File locations (FFLogs combat logs, debug logs, settings)", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", ResetSettingsSubpages);
         Setting("copy", "复制诊断日志", "Copy diagnostic log", "设置 · 数据与日志", "Settings · Data and logs", settings, "settings-data", ResetSettingsSubpages);
         Setting("heart", "支持 DACT（爱发电）", "Support DACT", "设置", "Settings", settings, "settings-support", ResetSettingsSubpages);
         Setting("refresh", "重启解析器 / 运行状态", "Restart parser / runtime status", "设置 · 解析器与诊断", "Settings · Parser", settings, "settings-parser", ResetSettingsSubpages);

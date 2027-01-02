@@ -20,6 +20,9 @@ public sealed record ActEncounterSnapshot(
 
     public uint TerritoryId { get; init; }
 
+    // FFLogs' number of the phase the fight was in when this was published; 0 when it is not known.
+    public int Phase { get; init; }
+
     // Combatants contain ACT totals, while this transient roster metadata lets the duty
     // accumulator distinguish a replacement from an additional historical participant.
     public IReadOnlyList<string> CurrentPartyMemberIds { get; init; } = [];
@@ -114,4 +117,6 @@ public sealed record ActCombatantSnapshot(
     long TotalHealingTaken = 0,
     long TotalOverheal = 0,
     int HealHits = 0,
-    int CriticalHeals = 0);
+    int CriticalHeals = 0,
+    string PhaseHighestDamageAction = "",
+    long PhaseHighestDamage = 0);
